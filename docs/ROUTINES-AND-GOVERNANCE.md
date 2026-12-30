@@ -26,6 +26,21 @@
 
 **Enforcement duplo:** o Tech Lead classifica na entrada; ao terminar o código, **`aihaus-studio diff-check`** (zero-IA) lê o diff real e sobe o nível automaticamente se os critérios forem ultrapassados. Portão final validado por **`aihaus-studio verify-gate`** e limpeza por **`aihaus-studio p02`**.
 
+### Caminhos sensíveis no diff
+
+`aihaus-studio diff-check --repo . --base origin/main --config project-config.json --sensitive auth/,billing/` usa a união das regras da ficha e da linha de comando. Com `--input`, o campo `sensitive_paths` do snapshot substitui `--sensitive` quando presente. A ficha sempre se soma ao conjunto resultante.
+
+```json
+{
+  "sensitive_paths": ["auth/", "backend/app/services/payment_service.py", "**/keys/*.json", "substring:payment_"]
+}
+```
+
+- Use caminhos relativos ao repositório. Uma pasta como `auth/` vale em qualquer nível. Um caminho completo identifica o arquivo, e um nome isolado como `.env` vale em qualquer pasta.
+- Nos globs, `*` aceita qualquer sequência, inclusive separadores, `?` aceita um caractere e `**/` aceita zero ou mais diretórios. O prefixo `substring:` procura um trecho literal. As regras ignoram maiúsculas e aceitam ambas as barras.
+- Remoções e renomes também contam. Basta a origem ou o destino corresponder para acionar o Tribunal 3/3. Cada renome conta como um arquivo, com o destino em `files` e os caminhos sensíveis em `triggers`.
+- A opção `--config` é facultativa. Quando usada, exige JSON legível com `sensitive_paths` como lista de textos não vazios. Uma lista vazia não acrescenta regras. Erros de configuração retornam JSON com `ok: false` e saída 2.
+
 ## Atualização, pausa e cancelamento de tarefas
 - **Durante Fazendo / Em Revisão:** ajuste pequeno vai ao mesmo Dev (revalida testes e revisão); mudança grande pausa o Dev na hora e volta para PO, análise prévia e 2 Peneiras.
 - **Homologação vs Concluído:** em Homologação corrige na mesma frente; Concluído nunca reabre — cria nova tarefa vinculada.
