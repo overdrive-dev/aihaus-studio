@@ -20,6 +20,12 @@
           "repo_path": "/caminho/para/coreapp",
           "profile": "complexo",
           "tracker": "external",
+          "observability": {
+            "enabled": false,
+            "providers": ["sentry", "posthog"],
+            "mode": "automation_precheck",
+            "routing": "po"
+          },
           "envs": ["dev", "staging", "prod"],
           "sensitive_paths": ["rls/", "auth/", "migrations/", "billing/"]
         }
