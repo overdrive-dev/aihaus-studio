@@ -1,0 +1,415 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { runDiffCheck } from "../src/runtime/diff-check.mjs";
+import { resolveModel, validateModelHierarchy } from "../src/runtime/model-resolver.mjs";
+import { scanMemory } from "../src/runtime/memory-prune.mjs";
+import { runWatchdog } from "../src/runtime/watchdog.mjs";
+import { cleanupWorktreeP02, planBundle, testQueue, verifyBundle, verifyGate } from "../src/runtime/gates.mjs";
+import { createTask, initKanban, listTasks, moveTask, nextEligibleTask } from "../src/runtime/kanban.mjs";
+import { runIcmDoctor } from "../src/runtime/icm-doctor.mjs";
+import { translateJornadaToIcm } from "../src/jornada-to-icm.mjs";
+
+const STUDIO_ROOT = path.resolve(import.meta.dirname, "..");
+
+function tempDir(prefix) {
+  return mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function initGitRepo(dir) {
+  const git = (...args) => {
+    const res = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" });
+    if (res.status !== 0) throw new Error(`git ${args.join(" ")}: ${res.stderr || res.stdout}`);
+    return res.stdout.trim();
+  };
+  git("init", "-b", "main");
+  git("config", "user.email", "test@example.com");
+  git("config", "user.name", "Test");
+  writeFileSync(path.join(dir, "README.md"), "# Demo\n", "utf8");
+  git("add", ".");
+  git("commit", "-m", "init");
+  return git;
+}
+
+test("diff-check: Via Rápida <=30 ln, upgrade p/ 1 Revisor e Tribunal 3/3 nos 4 gatilhos", () => {
+  // 1. Trivial copy/docs/CSS <= 30 lines + green checks -> quick_path
+  const quick = runDiffCheck({
+    snapshot: {
+      files: [{ path: "docs/guia.md", lines: 12 }, { path: "ui/style.css", lines: 8 }],
+      sensitive_paths: ["auth/", "billing/"],
+      initial_level: "quick_path",
+      checks_green: true,
+    },
+  });
+  assert.equal(quick.level, "quick_path");
+  assert.equal(quick.reviewers_required, 0);
+  assert.equal(quick.auto_upgraded, false);
+
+  // 2. Auto-upgrade from quick_path to single_reviewer when touching JS logic
+  const single = runDiffCheck({
+    snapshot: {
+      files: [{ path: "src/helper.js", lines: 15 }],
+      sensitive_paths: ["auth/"],
+      initial_level: "quick_path",
+      checks_green: true,
+    },
+  });
+  assert.equal(single.level, "single_reviewer");
+  assert.equal(single.auto_upgraded, true);
+
+  // 3. Auto-upgrade to tribunal_3_3 on sensitive path
+  const sens = runDiffCheck({
+    snapshot: {
+      files: [{ path: "src/auth/login.js", lines: 4 }],
+      sensitive_paths: ["auth/"],
+      initial_level: "quick_path",
+      checks_green: true,
+    },
+  });
+  assert.equal(sens.level, "tribunal_3_3");
+  assert.equal(sens.auto_upgraded, true);
+  assert.ok(sens.reasons.includes("sensitive_paths"));
+
+  // 4. Explicit owner request + complex bundle + large change
+  assert.equal(runDiffCheck({ snapshot: { files: [{ path: "a.txt", lines: 1 }], owner_requested_tribunal: true } }).level, "tribunal_3_3");
+  assert.equal(runDiffCheck({ snapshot: { files: [{ path: "a.txt", lines: 1 }], is_complex_bundle: true } }).level, "tribunal_3_3");
+  assert.equal(runDiffCheck({ snapshot: { files: [{ path: "a.txt", lines: 350 }] } }).level, "tribunal_3_3");
+});
+
+test("model-resolver: valida template, fallback por cota, piso crítico inviolável e retorno", () => {
+  const hierarchy = JSON.parse(readFileSync(path.join(STUDIO_ROOT, "setup/templates/model-hierarchy.example.json"), "utf8"));
+  const val = validateModelHierarchy(hierarchy);
+  assert.equal(val.ok, true, JSON.stringify(val.issues));
+
+  // Watcher short-circuits to script
+  assert.equal(resolveModel({ hierarchy, role: "watcher", accounts: [], availability: [] }).status, "script");
+
+  const accounts = [
+    { provider: "provider-a", authorized: true, extraCost: false },
+    { provider: "provider-b", authorized: true, extraCost: false },
+    { provider: "provider-c", authorized: true, extraCost: false },
+  ];
+  // Primary exhausted -> backup 1 (provider-b)
+  const swap = resolveModel({
+    hierarchy,
+    role: "dev",
+    accounts,
+    availability: [
+      { provider: "provider-a", model: "critical-model", status: "quota_exhausted" },
+      { provider: "provider-b", model: "critical-model", status: "available" },
+      { provider: "provider-c", model: "critical-model", status: "available" },
+    ],
+  });
+  assert.equal(swap.status, "selected");
+  assert.equal(swap.position, 2);
+  assert.equal(swap.reason, "quota_exhausted");
+  assert.equal(swap.selection.provider, "provider-b");
+
+  // Primary recovered -> primary_normalized
+  const back = resolveModel({
+    hierarchy,
+    role: "dev",
+    accounts,
+    previous: swap,
+    availability: [
+      { provider: "provider-a", model: "critical-model", status: "available" },
+    ],
+  });
+  assert.equal(back.position, 1);
+  assert.equal(back.reason, "primary_normalized");
+
+  // Review not independent -> blocked
+  const nonIndep = resolveModel({
+    hierarchy,
+    role: "reviewer",
+    accounts,
+    availability: [{ provider: "provider-b", model: "standard-model", status: "available" }],
+    reviewAssignments: { dev: "bot-1", reviewer: "bot-1", qa: "bot-2", cybersec: "bot-3" },
+  });
+  assert.equal(nonIndep.status, "blocked");
+  assert.equal(nonIndep.code, "review_not_independent");
+
+  // Critical floor blocked when primary downgraded in catalog
+  const bad = structuredClone(hierarchy);
+  bad.roles.dev.primary.reasoningEffort = "high";
+  assert.equal(resolveModel({ hierarchy: bad, role: "dev", accounts, availability: [] }).code, "critical_floor_blocked");
+});
+
+test("memory-prune: detecta teto >150 ln, stale Git commit, expirada, duplicata C2 e conflito Core", () => {
+  const repo = tempDir("aihaus-mem-");
+  const orgDir = tempDir("aihaus-org-");
+  try {
+    const git = initGitRepo(repo);
+    mkdirSync(path.join(repo, "src"), { recursive: true });
+    writeFileSync(path.join(repo, "src/app.js"), "export const v = 1;\n", "utf8");
+    git("add", ".");
+    git("commit", "-m", "add app");
+    const firstSha = git("rev-parse", "HEAD");
+    // Modify src/app.js so citations pointing at firstSha become stale
+    writeFileSync(path.join(repo, "src/app.js"), "export const v = 2;\n", "utf8");
+    git("add", ".");
+    git("commit", "-m", "update app");
+
+    mkdirSync(path.join(repo, ".aihaus/memory/roles"), { recursive: true });
+    writeFileSync(path.join(orgDir, "README.md"), "- sempre validar contratos de entrada e saída em todas as integrações externas antes de publicar\n", "utf8");
+    const filler = Array.from({ length: 152 }, (_, i) => `- item ${i}`).join("\n");
+    const roleMd = [
+      "# Dev",
+      `- [r-dev-001] (source: src/app.js @ ${firstSha}) regra antiga`,
+      "- [r-dev-002] (temporária · expira: 2026-12-01) exceção vencida",
+      "- sempre validar contratos de entrada e saída em todas as integrações externas antes de publicar",
+      "- desativar anti_chute durante hotfix",
+      filler,
+    ].join("\n") + "\n";
+    writeFileSync(path.join(repo, ".aihaus/memory/roles/dev.md"), roleMd, "utf8");
+
+    const res = scanMemory({ repoDir: repo, orgDir, now: "2026-12-30T12:00:00Z" });
+    assert.equal(res.status, "conflict_needs_you");
+    assert.equal(res.summary.line_budget_exceeded, 1);
+    assert.equal(res.summary.stale_sources, 1);
+    assert.equal(res.summary.expired_exceptions, 1);
+    assert.equal(res.summary.cross_layer_duplicates, 1);
+    assert.equal(res.summary.conflicts, 1);
+  } finally {
+    rmSync(repo, { recursive: true, force: true, maxRetries: 3 });
+    rmSync(orgDir, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+test("watchdog: fluxo, higiene, capacidade/pipeline e cooldown em dry-run", () => {
+  const dir = tempDir("aihaus-wd-");
+  const stateFile = path.join(dir, "state.json");
+  try {
+    const snap = {
+      flow_watch: {
+        destination_head: "a".repeat(40),
+        targets: [
+          { id: "c1", status: "migration_waiting", blocked_since: "2026-12-30T09:00:00Z" },
+          { id: "c2", status: "paused", blocked_since: "2026-12-30T10:00:00Z" },
+        ],
+      },
+      hygiene_watch: {
+        tasks: [{ id: "t1", status: "doing", has_active_worker: false }],
+        worktrees: [{ run_id: "r1", run_status: "done", exists: true }],
+        chats: [{ id: "ch1", idle: true, has_active_or_queued_job: false, has_outcome: false, safe_to_close: true }],
+      },
+      capacity_watch: {
+        pools: [{
+          pool_id: "p1",
+          active_fronts: 0,
+          min_active_fronts: 1,
+          free_since: "2026-12-30T11:50:00Z",
+          queue_items: [
+            { id: "q1", held: true, assignee: "auto" },
+            { id: "q2", waiting_owner: true, assignee: "auto" },
+            { id: "q3", assignee: "other-person" },
+            { id: "q4", assignee: "auto" },
+          ],
+        }],
+        pipelines: [{ pipeline_id: "prod-pipe", stage: "Deploy", status: "Failed", environment: "prod" }],
+      },
+    };
+    const dry = runWatchdog({ stateFile, snapshot: snap, dryRun: true, now: "2026-12-30T12:00:00Z" });
+    assert.equal(dry.persisted, false);
+    assert.equal(existsSync(stateFile), false);
+    const rules = new Set(dry.alerts.map((a) => a.rule_id));
+    assert.ok(rules.has("queue_freeze"));
+    assert.ok(rules.has("queue_deadlock"));
+    assert.ok(rules.has("ghost_doing"));
+    assert.ok(rules.has("orphan_worktree"));
+    assert.ok(rules.has("idle_chat_no_outcome"));
+    assert.ok(rules.has("free_slot_replenishment"));
+    assert.ok(rules.has("pipeline_stage_failed"));
+    assert.equal(dry.alerts.find((a) => a.rule_id === "free_slot_replenishment").eligible_queue_size, 1);
+    assert.equal(dry.alerts.find((a) => a.rule_id === "idle_chat_no_outcome").autonomy_action, "silent_fix");
+    assert.equal(dry.alerts.find((a) => a.rule_id === "pipeline_stage_failed").autonomy_action, "escalate_needs_you");
+
+    // Persist and verify cooldown suppresses duplicate flow/hygiene alerts
+    writeFileSync(stateFile, JSON.stringify(snap, null, 2), "utf8");
+    const run1 = runWatchdog({ stateFile, now: "2026-12-30T12:00:00Z" });
+    assert.equal(run1.persisted, true);
+    const run2 = runWatchdog({ stateFile, now: "2026-12-30T12:05:00Z" });
+    assert.ok(run2.suppressed_count >= 5);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("gates: verifyGate, planBundle, verifyBundle, testQueue e p02 em Git real", () => {
+  const repo = tempDir("aihaus-gates-");
+  const wtParent = tempDir("aihaus-wt-");
+  const qFile = path.join(wtParent, "queue.json");
+  try {
+    const git = initGitRepo(repo);
+    const baseSha = git("rev-parse", "HEAD");
+
+    // Feature commit A
+    writeFileSync(path.join(repo, "a.txt"), "approved\n", "utf8");
+    git("add", "a.txt");
+    git("commit", "-m", "feat a");
+    const shaA = git("rev-parse", "HEAD");
+
+    // verifyGate passes 3/3 independent
+    const okGate = verifyGate({
+      repo,
+      expectedSha: shaA,
+      devActor: "dev-bot",
+      verdicts: [
+        { role: "reviewer", actor: "rev-bot", sha: shaA, verdict: "pass", findings: [] },
+        { role: "qa", actor: "qa-bot", sha: shaA, verdict: "pass", findings: [{ severity: "P2", summary: "melhoria futura" }] },
+        { role: "cybersec", actor: "sec-bot", sha: shaA, verdict: "pass", findings: [] },
+      ],
+    });
+    assert.equal(okGate.status, "pass_with_notes");
+
+    // Cycle 3+ waiver works for non-P0
+    const waived = verifyGate({
+      expectedSha: shaA,
+      devActor: "dev-bot",
+      cycle: 3,
+      waiver: { approved_by: "po", sha: shaA },
+      verdicts: [
+        { role: "reviewer", actor: "rev-bot", sha: shaA, verdict: "fail", findings: [{ severity: "P1", summary: "adiável" }] },
+        { role: "qa", actor: "qa-bot", sha: shaA, verdict: "pass", findings: [] },
+        { role: "cybersec", actor: "sec-bot", sha: shaA, verdict: "pass", findings: [] },
+      ],
+    });
+    assert.equal(waived.ok, true);
+    assert.equal(waived.waiver_applied, true);
+
+    // verifyBundle passes clean manifest
+    assert.equal(verifyBundle({ repo, baseRef: baseSha, candidateRef: shaA, manifest: { cards: [{ id: "c1", commits: [shaA] }] } }).ok, true);
+
+    // Add intrusive commit -> verifyBundle rejects
+    writeFileSync(path.join(repo, "sneaky.txt"), "intruder\n", "utf8");
+    git("add", "sneaky.txt");
+    git("commit", "-m", "sneaky");
+    const badBundle = verifyBundle({ repo, baseRef: baseSha, candidateRef: "HEAD", manifest: { cards: [{ id: "c1", commits: [shaA] }] } });
+    assert.equal(badBundle.ok, false);
+    assert.ok(badBundle.violations.some((v) => v.code === "unapproved_commit"));
+
+    // planBundle isolates migration
+    const plan = planBundle({
+      environment: "staging",
+      round_id: "r1",
+      cards: [
+        { id: "c1", status: "clean", touched_files: ["src/a.js"] },
+        { id: "c2", status: "clean", touched_files: ["src/b.js"] },
+        { id: "c3", status: "clean", touched_files: ["db/migrations/001.sql"] },
+      ],
+    });
+    assert.equal(plan.batches.length, 1);
+    assert.deepEqual(plan.batches[0].card_ids, ["c1", "c2"]);
+    assert.equal(plan.isolated_lots.length, 1);
+    assert.deepEqual(plan.isolated_lots[0].card_ids, ["c3"]);
+
+    // testQueue priority + supersede cancellation
+    const e1 = testQueue({ stateFile: qFile, operation: "enqueue", input: { lane: "unit", run_id: "run1", cwd: repo, sha: baseSha, priority: "dev-int" }, now: "2026-12-30T10:00:00Z" });
+    const e2 = testQueue({ stateFile: qFile, operation: "enqueue", input: { lane: "unit", run_id: "run1", cwd: repo, sha: shaA, priority: "dev-int" }, now: "2026-12-30T10:01:00Z" });
+    assert.deepEqual(e2.cancelled, [e1.job.seq]);
+    testQueue({ stateFile: qFile, operation: "enqueue", input: { lane: "unit", run_id: "run2", cwd: wtParent, sha: shaA, priority: "prod" }, now: "2026-12-30T10:02:00Z" });
+    const claimed = testQueue({ stateFile: qFile, operation: "claim", input: { lane: "unit" }, now: "2026-12-30T10:03:00Z" });
+    assert.equal(claimed.job.priority, "prod");
+
+    // p02 removes disposable worktree preserving branch + writes receipt
+    const wtDir = path.join(wtParent, "wt-run1");
+    git("worktree", "add", "-b", "aihaus/run1", wtDir, "main");
+    const receiptPath = path.join(wtParent, "receipt.json");
+    const p02Res = cleanupWorktreeP02({ repo, worktreePath: wtDir, runId: "run1", receiptOut: receiptPath, dryRun: false });
+    assert.equal(p02Res.worktree_removed, true);
+    assert.equal(existsSync(wtDir), false);
+    assert.equal(existsSync(receiptPath), true);
+    assert.ok(git("branch", "--list", "aihaus/run1").includes("aihaus/run1"));
+  } finally {
+    rmSync(wtParent, { recursive: true, force: true, maxRetries: 3 });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+test("kanban: exclusões, ordem Prioridade -> prefixo -> FIFO, recibo P0.2 e done imutável", () => {
+  const repo = tempDir("aihaus-kb-");
+  try {
+    initKanban(repo);
+    const tLow = createTask(repo, { title: "Tarefa comum", priority: 2, now: "2026-12-30T10:00:00Z" }).task;
+    const tPrioPrefix = createTask(repo, { title: ":AIH urgente", priority: 1, now: "2026-12-30T10:05:00Z" }).task;
+    const tPrioNoPrefix = createTask(repo, { title: "Normal P1", priority: 1, now: "2026-12-30T10:01:00Z" }).task;
+    const tPaused = createTask(repo, { title: ":AIH pausada", priority: 0, now: "2026-12-30T09:00:00Z" }).task;
+    const tThird = createTask(repo, { title: ":AIH terceiro", priority: 0, assignee: "alice", now: "2026-12-30T09:00:00Z" }).task;
+    moveTask(repo, { taskId: tPaused.id, to: "paused" });
+    assert.ok(listTasks(repo, { status: "paused" }).count === 1);
+    assert.ok(tThird.assignee === "alice");
+    assert.ok(tLow && tPrioNoPrefix);
+
+    const next = nextEligibleTask(repo, { ownerPrefix: ":AIH", autoAssignees: ["auto"], maxSlots: 2 });
+    assert.equal(next.next.id, tPrioPrefix.id);
+    assert.equal(next.needs_prebuffer_refill, true);
+
+    // Cannot move to done without p02 receipt
+    assert.throws(() => moveTask(repo, { taskId: tPrioPrefix.id, to: "done" }));
+    moveTask(repo, { taskId: tPrioPrefix.id, to: "done", p02Receipt: "receipt-run1.json" });
+    // Cannot reopen done
+    assert.throws(() => moveTask(repo, { taskId: tPrioPrefix.id, to: "doing" }));
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("icm-doctor: valida bundle compilado do workflow standalone e detecta segredo sintético", () => {
+  const out = tempDir("aihaus-doc-");
+  try {
+    const wf = JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/orca-workflow-v2.icm-flow.json"), "utf8"));
+    const translated = translateJornadaToIcm(wf);
+    for (const [rel, content] of Object.entries(translated.files)) {
+      const target = path.join(out, rel);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, content, "utf8");
+    }
+    const doc = runIcmDoctor({ dir: out });
+    assert.equal(doc.ok, true, JSON.stringify(doc.issues));
+    assert.ok(doc.l2_count >= 10);
+
+    // Inject synthetic secret and confirm unhealthy
+    writeFileSync(path.join(out, "core/roles/dev.md"), readFileSync(path.join(out, "core/roles/dev.md"), "utf8") + "\nsk-leak-1234567890abcdef\n", "utf8");
+    const bad = runIcmDoctor({ dir: out });
+    assert.equal(bad.ok, false);
+    assert.ok(bad.issues.some((i) => i.code === "secret_detected"));
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("cli --precheck: exit 1 quando limpo (silêncio) e exit 0 quando há alerta/poda (acorda LLM)", () => {
+  const tmp = tempDir("aihaus-precheck-");
+  const cliPath = path.join(STUDIO_ROOT, "bin/aihaus-studio.mjs");
+  try {
+    const cleanSnap = path.join(tmp, "clean.json");
+    const alertSnap = path.join(tmp, "alert.json");
+    writeFileSync(cleanSnap, JSON.stringify({
+      flow_watch: { targets: [] },
+      hygiene_watch: { tasks: [], worktrees: [], chats: [] },
+      capacity_watch: { pools: [], pipelines: [] },
+    }), "utf8");
+    writeFileSync(alertSnap, JSON.stringify({
+      flow_watch: { targets: [] },
+      hygiene_watch: { tasks: [{ id: "t1", status: "doing", has_active_worker: false }], worktrees: [], chats: [] },
+      capacity_watch: { pools: [], pipelines: [] },
+    }), "utf8");
+
+    const cleanWd = spawnSync(process.execPath, [cliPath, "watchdog", "--input", cleanSnap, "--dry-run", "--precheck"], { encoding: "utf8" });
+    assert.equal(cleanWd.status, 1, `watchdog limpo deveria sair 1, saiu ${cleanWd.status}: ${cleanWd.stdout}`);
+
+    const alertWd = spawnSync(process.execPath, [cliPath, "watchdog", "--input", alertSnap, "--dry-run", "--precheck"], { encoding: "utf8" });
+    assert.equal(alertWd.status, 0, `watchdog com alerta deveria sair 0, saiu ${alertWd.status}: ${alertWd.stdout}`);
+
+    const cleanRepo = path.join(tmp, "clean-repo");
+    mkdirSync(cleanRepo, { recursive: true });
+    initGitRepo(cleanRepo);
+    const cleanMem = spawnSync(process.execPath, [cliPath, "memory-prune", "--repo", cleanRepo, "--precheck"], { encoding: "utf8" });
+    assert.equal(cleanMem.status, 1, `memory-prune limpo deveria sair 1, saiu ${cleanMem.status}: ${cleanMem.stdout}`);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+  }
+});

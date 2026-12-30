@@ -1,0 +1,16 @@
+# Harness Guide: Orca
+
+## Mapeamento das 5 primitivas
+1. **Bots dedicados:** crie 1 bot por papel-no-projeto (`PO — <projeto>`, `Dev — <projeto>`, etc.) e 1 bot por agente horizontal na Org (`SRE Infra — <org>`, `Auditor Infra — <org>`), mais `PM Global` e `Otimizador`.
+2. **Isolamento por tarefa:** cada execução de desenvolvimento abre worktree própria (`orca worktree create`) e chat isolado.
+3. **Portão humano:** use cards **`Needs you`** nativos com 3 opções (recomendada marcada) para Peneira 2, conflitos de memória, cancelamento e aprovações diárias do Otimizador.
+4. **Rotinas com precheck zero-IA (Piloto Ativo):** *(no Orca, `--precheck` acorda o LLM somente em exit `0` e pula em exit não-zero)*
+   - `PM Global` diário (18h) — lê L4 em silêncio.
+   - `Vigia` (10–30 min): `orca automations create --name "AIHAUS Vigia" --trigger "*/15 * * * *" --precheck "node <studio>/bin/aihaus-studio.mjs watchdog --state-file <state.json> --precheck" --provider claude --prompt "Tratar alertas do Vigia"`
+   - `Otimizador` diário — analisa L4 + roda `aihaus-studio memory-prune --repo <repo>` (use `--precheck` opcional para acordar só quando houver poda ou conflito).
+   - *(Fase 2)* `aihaus-studio vault check-expiry --days 14 --precheck` (exit `0` acorda alerta quando há segredo vencendo; exit `1` fica em silêncio).
+5. **Backup de modelos:** configure `backupModels.order` conforme `~/.aihaus-agency/model-hierarchy.json`, mantendo piso crítico inviolável.
+
+## Vault local no Orca
+- Os bots podem rodar apenas `node bin/aihaus-studio.mjs vault list` e `vault check-expiry`.
+- Nunca passe `AIHAUS_VAULT_PASSPHRASE` nas instruções dos bots.

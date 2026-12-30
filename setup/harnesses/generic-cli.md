@@ -1,0 +1,23 @@
+# Harness Guide: T3 / Claude Code / Codex / CLI Genérica
+
+## Mapeamento das 5 primitivas
+1. **Contratos por papel:** mantenha `AGENTS.md` (ou `CLAUDE.md` apontando para `@./AGENTS.md`) carregando o L0 compilado em `~/.aihaus-agency/compiled-icm/`, a memória da Org (`.aihaus/orgs/<org>/`) e a memória do papel (`.aihaus/memory/roles/<papel>.md`).
+2. **Worktree isolada:** antes do Dev editar código, rode:
+   ```bash
+   git worktree add ../wt-<run-id> -b aihaus/<run-id> origin/main
+   ```
+   Ao concluir ou cancelar, remova com `git worktree remove` e salve o comprovante.
+3. **Portão humano:** antes de gastar dinheiro, mexer em credencial, regra de negócio ou resolver conflito de memória, pare e apresente 3 opções claras ao Titular.
+4. **Rotinas (Piloto Ativo):** configure `cron` ou Task Scheduler:
+   - Vigia (10–30 min): script zero-IA primeiro; só acorda a CLI se houver anomalia.
+   - PM Global diário (18h) e Otimizador diário (incluindo prune 0-IA).
+   - *(Fase 2)* `node bin/aihaus-studio.mjs vault check-expiry --days 14`.
+5. **Backup de modelos:** quando a CLI usar um único provedor por sessão, envolva o disparo em um script wrapper que lê `~/.aihaus-agency/model-hierarchy.json`: ao detectar erro de cota (`quota_exhausted`), troca para o próximo provedor autorizado respeitando o piso `critical/xhigh` e retorna à posição `1` quando normalizar.
+
+## Vault local na CLI
+- Nunca leia `~/.aihaus-vault/vault.enc.json` com o agente.
+- Injete apenas o necessário no comando autorizado:
+  ```bash
+  # Somente na sessão do Titular/host:
+  export MY_TOKEN="$(node bin/aihaus-studio.mjs vault get --ref vault://org/atlas/api-key | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(d.value)")"
+  ```

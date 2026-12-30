@@ -1,0 +1,2104 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIHAUS Studio — Editor de Fluxograma ICM (v8)</title>
+<style>
+  /* Do NOT redefine Orca tokens on :root. Use --st-* for local visual accents. */
+  :root {
+    --st-bg: var(--background, #0e1116);
+    --st-fg: var(--foreground, #e6edf3);
+    --st-card: var(--card, #161b22);
+    --st-popover: var(--popover, #1c222d);
+    --st-muted: var(--muted, #212836);
+    --st-muted-fg: var(--muted-foreground, #94a3b8);
+    --st-border: var(--border, #2e3747);
+    --st-primary: var(--primary, #3b82f6);
+    --st-primary-fg: var(--primary-foreground, #ffffff);
+    --st-accent: var(--accent, #263042);
+    --st-accent-fg: var(--accent-foreground, #f8fafc);
+    --st-danger: var(--destructive, #ef4444);
+    --st-radius: var(--radius, 10px);
+    --st-sans: var(--font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+    --st-mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+    --st-ok: #22c55e;
+    --st-warn: #f59e0b;
+    --st-role: #3b82f6;
+    --st-wf: #10b981;
+    --st-gate: #f59e0b;
+    --st-tool: #06b6d4;
+    --st-trigger: #ec4899;
+    --st-policy: #64748b;
+    --st-artifact: #14b8a6;
+    --st-purple: #a855f7;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--st-bg);
+    color: var(--st-fg);
+    font-family: var(--st-sans);
+    font-size: 12.5px;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body { padding: 12px; }
+
+  .studio-shell {
+    display: flex;
+    flex-direction: column;
+    height: 760px;
+    min-height: 620px;
+    background: var(--st-card);
+    border: 1px solid var(--st-border);
+    border-radius: var(--st-radius);
+    overflow: hidden;
+  }
+
+  /* Toolbar */
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--st-border);
+    background: var(--st-card);
+    flex: 0 0 auto;
+  }
+  .tb-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .brand { display: flex; align-items: center; gap: 8px; margin-right: 4px; }
+  .brand-mark {
+    width: 24px; height: 24px; border-radius: 7px;
+    background: color-mix(in srgb, var(--st-primary) 18%, transparent);
+    border: 1px solid color-mix(in srgb, var(--st-primary) 45%, transparent);
+    color: var(--st-primary);
+    display: inline-flex; align-items: center; justify-content: center;
+    font-family: var(--st-mono); font-weight: 700; font-size: 11px;
+  }
+  .brand-title { font-weight: 700; font-size: 13.5px; letter-spacing: -0.01em; }
+  .brand-sub { font-size: 10.5px; color: var(--st-muted-fg); font-family: var(--st-mono); }
+
+  .seg {
+    display: inline-flex;
+    background: var(--st-muted);
+    border: 1px solid var(--st-border);
+    border-radius: 8px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg button {
+    appearance: none; border: 1px solid transparent; background: transparent;
+    color: var(--st-muted-fg); font-family: inherit; font-size: 11.5px; font-weight: 600;
+    padding: 4px 9px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+  }
+  .seg button:hover { color: var(--st-fg); }
+  .seg button.active {
+    background: var(--st-card); color: var(--st-fg);
+    border-color: var(--st-border);
+  }
+
+  .btn {
+    appearance: none;
+    border: 1px solid var(--st-border);
+    background: var(--st-muted);
+    color: var(--st-fg);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 4px 9px;
+    border-radius: 7px;
+    cursor: pointer;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .btn:hover { background: var(--st-accent); color: var(--st-accent-fg); }
+  .btn.primary {
+    background: var(--st-primary);
+    color: var(--st-primary-fg);
+    border-color: color-mix(in srgb, var(--st-primary) 80%, #000);
+  }
+  .btn.primary:hover { filter: brightness(1.08); }
+  .btn.active-mode {
+    border-color: var(--st-warn);
+    background: color-mix(in srgb, var(--st-warn) 18%, var(--st-muted));
+    color: var(--st-fg);
+  }
+  .btn.danger {
+    border-color: color-mix(in srgb, var(--st-danger) 55%, var(--st-border));
+    color: var(--st-danger);
+    background: color-mix(in srgb, var(--st-danger) 10%, transparent);
+  }
+  .btn.sm { padding: 3px 7px; font-size: 11px; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .search {
+    width: 148px;
+    background: var(--st-bg);
+    color: var(--st-fg);
+    border: 1px solid var(--st-border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-family: inherit;
+    font-size: 11.5px;
+    outline: none;
+  }
+  .search:focus { border-color: var(--st-primary); }
+
+  .health-pill {
+    appearance: none;
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-family: var(--st-mono);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    border: 1px solid var(--st-border);
+    background: var(--st-muted);
+    color: var(--st-fg);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .health-pill.ok {
+    border-color: color-mix(in srgb, var(--st-ok) 55%, transparent);
+    background: color-mix(in srgb, var(--st-ok) 14%, transparent);
+  }
+  .health-pill.err {
+    border-color: color-mix(in srgb, var(--st-danger) 60%, transparent);
+    background: color-mix(in srgb, var(--st-danger) 16%, transparent);
+  }
+  .health-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--st-ok); }
+  .health-pill.err .health-dot { background: var(--st-danger); }
+
+  /* Main split */
+  .main-area {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+    position: relative;
+  }
+
+  /* Canvas */
+  .canvas-wrap {
+    flex: 1 1 auto;
+    position: relative;
+    overflow: hidden;
+    background:
+      radial-gradient(color-mix(in srgb, var(--st-muted-fg) 22%, transparent) 1px, transparent 1px) 0 0 / 22px 22px,
+      var(--st-bg);
+    cursor: grab;
+    user-select: none;
+  }
+  .canvas-wrap.panning { cursor: grabbing; }
+  .canvas-wrap.connecting { cursor: crosshair; }
+
+  .connect-banner {
+    position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+    z-index: 30;
+    display: none;
+    align-items: center; gap: 8px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: var(--st-popover);
+    border: 1px solid var(--st-warn);
+    color: var(--st-fg);
+    font-size: 11.5px; font-weight: 600;
+  }
+  .connect-banner.visible { display: flex; }
+
+  .viewport {
+    position: absolute;
+    left: 0; top: 0;
+    transform-origin: 0 0;
+    width: 4000px;
+    height: 3000px;
+  }
+
+  .lane-bands { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+  .lane-band {
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    border: 1px dashed color-mix(in srgb, var(--lane-col) 35%, var(--st-border));
+    border-left: 4px solid var(--lane-col);
+    background: color-mix(in srgb, var(--lane-col) 5%, transparent);
+    border-radius: 10px;
+  }
+  .lane-label {
+    position: absolute;
+    top: 6px; left: 10px;
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--st-muted-fg);
+  }
+
+  svg.edge-layer {
+    position: absolute;
+    left: 0; top: 0;
+    width: 4000px; height: 3000px;
+    z-index: 2;
+    overflow: visible;
+    pointer-events: none;
+  }
+  svg.edge-layer path.edge-hit {
+    fill: none;
+    stroke: transparent;
+    stroke-width: 14px;
+    pointer-events: stroke;
+    cursor: pointer;
+  }
+  svg.edge-layer path.edge-line {
+    fill: none;
+    stroke-width: 1.8px;
+    pointer-events: none;
+  }
+  svg.edge-layer path.edge-line.selected { stroke-width: 3px; }
+  svg.edge-layer path.edge-line.dim { opacity: 0.14; }
+  svg.edge-layer path.edge-line.reads_policy { stroke-dasharray: 5 4; }
+  svg.edge-layer path.edge-line.produces { stroke-dasharray: 2 3; }
+  svg.edge-layer path.edge-line.uses_tool { stroke-dasharray: 7 3; }
+
+  .node-layer { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+
+  .fnode {
+    position: absolute;
+    width: 212px;
+    min-height: 76px;
+    background: var(--st-card);
+    border: 1px solid var(--st-border);
+    border-top: 3px solid var(--node-col);
+    border-radius: 9px;
+    padding: 7px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    pointer-events: auto;
+    cursor: move;
+  }
+  .fnode:hover { border-color: color-mix(in srgb, var(--node-col) 70%, var(--st-fg)); }
+  .fnode.selected {
+    border-color: var(--st-primary);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--st-primary) 35%, transparent);
+  }
+  .fnode.has-error {
+    border-color: var(--st-danger);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--st-danger) 30%, transparent);
+  }
+  .fnode.dim { opacity: 0.22; }
+  .fnode.connect-src {
+    border-color: var(--st-warn);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--st-warn) 45%, transparent);
+  }
+  .fnode.search-hit {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--st-ok) 55%, transparent);
+  }
+
+  .fn-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+  .fn-kind {
+    font-family: var(--st-mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--node-col) 18%, transparent);
+    color: var(--st-fg);
+    border: 1px solid color-mix(in srgb, var(--node-col) 40%, transparent);
+  }
+  .fn-layer {
+    font-family: var(--st-mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    color: var(--st-muted-fg);
+  }
+  .fn-title {
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.25;
+    word-break: break-word;
+  }
+  .fn-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    margin-top: auto;
+  }
+  .tok-badge {
+    font-family: var(--st-mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--st-border);
+    background: var(--st-muted);
+    color: var(--st-muted-fg);
+  }
+  .tok-badge.ok {
+    border-color: color-mix(in srgb, var(--st-ok) 50%, transparent);
+    background: color-mix(in srgb, var(--st-ok) 14%, transparent);
+    color: var(--st-fg);
+  }
+  .tok-badge.warn {
+    border-color: color-mix(in srgb, var(--st-warn) 55%, transparent);
+    background: color-mix(in srgb, var(--st-warn) 16%, transparent);
+    color: var(--st-fg);
+  }
+  .tok-badge.error {
+    border-color: color-mix(in srgb, var(--st-danger) 65%, transparent);
+    background: color-mix(in srgb, var(--st-danger) 18%, transparent);
+    color: var(--st-fg);
+  }
+
+  .orca-badge {
+    font-family: var(--st-mono);
+    font-size: 9px;
+    font-weight: 700;
+    text-transform: uppercase;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--st-purple) 18%, transparent);
+    border: 1px solid color-mix(in srgb, var(--st-purple) 45%, transparent);
+    color: var(--st-fg);
+  }
+  .orca-badge.bot { background: color-mix(in srgb, var(--st-role) 20%, transparent); border-color: color-mix(in srgb, var(--st-role) 50%, transparent); }
+  .orca-badge.worker { background: color-mix(in srgb, var(--st-wf) 18%, transparent); border-color: color-mix(in srgb, var(--st-wf) 48%, transparent); }
+  .orca-badge.automation { background: color-mix(in srgb, var(--st-trigger) 20%, transparent); border-color: color-mix(in srgb, var(--st-trigger) 50%, transparent); }
+  .orca-badge.gate_needs_you { background: color-mix(in srgb, var(--st-warn) 24%, transparent); border-color: color-mix(in srgb, var(--st-warn) 65%, transparent); }
+
+  .port {
+    position: absolute;
+    width: 11px; height: 11px;
+    border-radius: 999px;
+    background: var(--st-card);
+    border: 2px solid var(--node-col);
+    cursor: crosshair;
+    z-index: 4;
+  }
+  .port.in { left: -6px; top: 50%; transform: translateY(-50%); }
+  .port.out { right: -6px; top: 50%; transform: translateY(-50%); }
+  .port:hover { transform: translateY(-50%) scale(1.25); background: var(--node-col); }
+
+  /* Floating legend + zoom */
+  .canvas-hud {
+    position: absolute;
+    left: 10px; bottom: 10px;
+    z-index: 20;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 9px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--st-popover) 92%, transparent);
+    border: 1px solid var(--st-border);
+    font-size: 10.5px;
+    color: var(--st-muted-fg);
+  }
+  .leg-item { display: inline-flex; align-items: center; gap: 4px; }
+  .leg-line { width: 16px; height: 0; border-top: 2px solid var(--st-muted-fg); }
+  .leg-line.pol { border-top-style: dashed; border-top-color: #94a3b8; }
+  .leg-line.out { border-top-style: dotted; border-top-color: var(--st-artifact); }
+  .leg-line.tool { border-top-style: dashed; border-top-color: var(--st-tool); }
+
+  .zoom-hud {
+    position: absolute;
+    right: 10px; bottom: 10px;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--st-popover) 92%, transparent);
+    border: 1px solid var(--st-border);
+  }
+  .zoom-lbl { font-family: var(--st-mono); font-size: 10.5px; min-width: 38px; text-align: center; color: var(--st-muted-fg); }
+
+  /* Inspector */
+  .inspector {
+    width: 340px;
+    flex: 0 0 340px;
+    border-left: 1px solid var(--st-border);
+    background: var(--st-card);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .inspector.collapsed { display: none; }
+  .insp-head {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--st-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .insp-title { font-weight: 700; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .insp-tabs {
+    display: flex;
+    border-bottom: 1px solid var(--st-border);
+    background: var(--st-muted);
+    flex: 0 0 auto;
+  }
+  .insp-tabs button {
+    flex: 1 1 0;
+    appearance: none;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--st-muted-fg);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 7px 4px;
+    cursor: pointer;
+  }
+  .insp-tabs button.active {
+    color: var(--st-fg);
+    background: var(--st-card);
+    border-bottom-color: var(--st-primary);
+  }
+  .insp-body {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--st-muted-fg);
+  }
+  .field input, .field select, .field textarea {
+    width: 100%;
+    background: var(--st-bg);
+    color: var(--st-fg);
+    border: 1px solid var(--st-border);
+    border-radius: 7px;
+    padding: 6px 8px;
+    font-family: inherit;
+    font-size: 12px;
+    outline: none;
+    color-scheme: dark light;
+  }
+  .field textarea {
+    font-family: var(--st-mono);
+    font-size: 11px;
+    line-height: 1.45;
+    resize: vertical;
+    min-height: 90px;
+  }
+  .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--st-primary); }
+
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+  .budget-meter {
+    background: var(--st-muted);
+    border: 1px solid var(--st-border);
+    border-radius: 8px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .bm-bar {
+    position: relative;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--st-bg);
+    overflow: hidden;
+  }
+  .bm-zone {
+    position: absolute;
+    top: 0; bottom: 0;
+    background: color-mix(in srgb, var(--st-ok) 25%, transparent);
+  }
+  .bm-fill {
+    position: absolute;
+    top: 0; bottom: 0; left: 0;
+    background: var(--st-ok);
+    border-radius: 999px;
+  }
+  .bm-fill.error { background: var(--st-danger); }
+  .bm-fill.warn { background: var(--st-warn); }
+  .bm-meta { display: flex; justify-content: space-between; font-family: var(--st-mono); font-size: 10.5px; color: var(--st-muted-fg); }
+
+  .item-list { display: flex; flex-direction: column; gap: 6px; }
+  .mini-card {
+    background: var(--st-bg);
+    border: 1px solid var(--st-border);
+    border-radius: 7px;
+    padding: 6px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 11px;
+  }
+  .mini-card-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .mini-card-title { font-weight: 600; word-break: break-word; }
+  .mini-card-sub { font-size: 10.5px; color: var(--st-muted-fg); font-family: var(--st-mono); }
+
+  pre.code-box {
+    margin: 0;
+    padding: 10px;
+    background: var(--st-bg);
+    border: 1px solid var(--st-border);
+    border-radius: 8px;
+    font-family: var(--st-mono);
+    font-size: 11px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--st-fg);
+    overflow-x: auto;
+  }
+
+  .empty-state {
+    color: var(--st-muted-fg);
+    font-size: 12px;
+    padding: 12px;
+    border: 1px dashed var(--st-border);
+    border-radius: 8px;
+    text-align: center;
+  }
+
+  /* Modal / Drawer */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.58);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 100;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: min(1040px, 96vw);
+    max-height: 86%;
+    background: var(--st-card);
+    border: 1px solid var(--st-border);
+    border-radius: var(--st-radius);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .modal-head {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--st-border);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .modal-body {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 360px;
+    max-height: 600px;
+    overflow: hidden;
+  }
+  .file-list {
+    width: 280px;
+    flex: 0 0 280px;
+    border-right: 1px solid var(--st-border);
+    overflow-y: auto;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    background: var(--st-bg);
+  }
+  .file-item {
+    appearance: none;
+    width: 100%;
+    text-align: left;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--st-fg);
+    padding: 5px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-family: var(--st-mono);
+    font-size: 11px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .file-item:hover { background: var(--st-accent); color: var(--st-accent-fg); }
+  .file-item.active {
+    background: color-mix(in srgb, var(--st-primary) 18%, var(--st-muted));
+    border-color: color-mix(in srgb, var(--st-primary) 50%, transparent);
+  }
+  .file-preview {
+    flex: 1 1 auto;
+    padding: 12px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .modal-foot {
+    padding: 8px 14px;
+    border-top: 1px solid var(--st-border);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: var(--st-muted);
+  }
+
+  .issue-row {
+    border: 1px solid var(--st-border);
+    border-left: 3px solid var(--st-danger);
+    border-radius: 6px;
+    padding: 6px 8px;
+    background: var(--st-bg);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .issue-row.warning { border-left-color: var(--st-warn); }
+  .issue-row:hover { background: var(--st-accent); color: var(--st-accent-fg); }
+
+  .toast {
+    position: fixed;
+    bottom: 18px;
+    right: 18px;
+    background: var(--st-popover);
+    color: var(--st-fg);
+    border: 1px solid var(--st-primary);
+    border-radius: 8px;
+    padding: 7px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    z-index: 200;
+    display: none;
+  }
+  .toast.show { display: block; }
+
+  @media (max-width: 860px) {
+    .inspector { width: 280px; flex: 0 0 280px; }
+    .file-list { width: 190px; flex: 0 0 190px; }
+  }
+</style>
+</head>
+<body>
+<div class="studio-shell">
+  <div class="toolbar">
+    <div class="tb-group">
+      <div class="brand">
+        <span class="brand-mark">ICM</span>
+        <div>
+          <div class="brand-title">AIHAUS Studio</div>
+          <div class="brand-sub" id="graph-meta-sub">v8 · Flow → ICM</div>
+        </div>
+      </div>
+      <div class="seg" id="view-mode-seg">
+        <button data-mode="operational" class="active">Fluxo Operacional</button>
+        <button data-mode="icm">Mapa ICM (L0–L4)</button>
+        <button data-mode="orca">Runtime Orca</button>
+      </div>
+    </div>
+
+    <div class="tb-group">
+      <input class="search" id="search-input" type="search" placeholder="Buscar nó..." aria-label="Buscar nó">
+      <button class="btn" id="btn-add-node">+ Nó</button>
+      <button class="btn" id="btn-connect">Conectar</button>
+      <button class="btn" id="btn-autolayout">Auto-Layout</button>
+      <button class="btn" id="btn-undo" disabled>Desfazer</button>
+      <button class="btn" id="btn-import">Importar JSON</button>
+      <input type="file" id="import-file-input" accept=".json" hidden>
+      <button class="btn" id="btn-export">Exportar JSON</button>
+      <button class="btn primary" id="btn-compiled">Código ICM</button>
+      <button class="health-pill ok" id="btn-health" title="Ver diagnóstico ICM">
+        <span class="health-dot"></span>
+        <span id="health-label">Válido</span>
+      </button>
+      <button class="btn sm" id="btn-toggle-insp" title="Mostrar/ocultar inspetor">Painel</button>
+    </div>
+  </div>
+
+  <div class="main-area">
+    <div class="canvas-wrap" id="canvas-wrap">
+      <div class="connect-banner" id="connect-banner">
+        <span id="connect-msg">Selecione o nó de origem…</span>
+        <select id="connect-kind" style="background:var(--st-bg);color:var(--st-fg);border:1px solid var(--st-border);border-radius:6px;padding:2px 6px;font-size:11px;">
+          <option value="flow">flow</option>
+          <option value="reads_policy">reads_policy (L2→L3)</option>
+          <option value="produces">produces (L2→L4)</option>
+          <option value="uses_tool">uses_tool</option>
+        </select>
+        <button class="btn sm" id="btn-cancel-connect">Cancelar</button>
+      </div>
+
+      <div class="viewport" id="viewport">
+        <div class="lane-bands" id="lane-bands"></div>
+        <svg class="edge-layer" id="edge-layer">
+          <defs>
+            <marker id="arr-flow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"></path>
+            </marker>
+            <marker id="arr-pol" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8"></path>
+            </marker>
+            <marker id="arr-out" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#14b8a6"></path>
+            </marker>
+            <marker id="arr-tool" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#06b6d4"></path>
+            </marker>
+            <marker id="arr-sel" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b"></path>
+            </marker>
+          </defs>
+        </svg>
+        <div class="node-layer" id="node-layer"></div>
+      </div>
+
+      <div class="canvas-hud">
+        <span class="leg-item"><span class="leg-line" style="border-top-color:#60a5fa"></span> flow</span>
+        <span class="leg-item"><span class="leg-line tool"></span> tool</span>
+        <span class="leg-item"><span class="leg-line pol"></span> L2→L3</span>
+        <span class="leg-item"><span class="leg-line out"></span> L2→L4</span>
+        <span style="color:var(--st-muted-fg)">· Arraste nós ou fundo · Scroll zoom</span>
+      </div>
+
+      <div class="zoom-hud">
+        <button class="btn sm" id="btn-zoom-out">−</button>
+        <span class="zoom-lbl" id="zoom-lbl">72%</span>
+        <button class="btn sm" id="btn-zoom-in">+</button>
+        <button class="btn sm" id="btn-fit">Fit</button>
+      </div>
+    </div>
+
+    <aside class="inspector" id="inspector">
+      <div class="insp-head">
+        <span class="insp-title" id="insp-title">Inspetor</span>
+        <button class="btn sm" id="btn-reset-graph" title="Restaurar grafo original v8">Restaurar</button>
+      </div>
+      <div class="insp-tabs" id="insp-tabs">
+        <button data-tab="general" class="active">Geral</button>
+        <button data-tab="icm">ICM</button>
+        <button data-tab="orca">Orca</button>
+        <button data-tab="preview">Preview</button>
+      </div>
+      <div class="insp-body" id="insp-body"></div>
+    </aside>
+  </div>
+</div>
+
+<!-- Compiled ICM Modal -->
+<div class="modal-backdrop" id="compiled-modal">
+  <div class="modal">
+    <div class="modal-head">
+      <div class="tb-group">
+        <strong>Código ICM Compilado &amp; Diagnóstico</strong>
+        <span class="brand-sub" id="compiled-summary"></span>
+      </div>
+      <div class="tb-group">
+        <div class="seg" id="modal-tab-seg">
+          <button data-mtab="files" class="active">Arquivos Gerados</button>
+          <button data-mtab="issues">Validação ICM</button>
+        </div>
+        <button class="btn sm" id="btn-close-modal">Fechar</button>
+      </div>
+    </div>
+    <div class="modal-body" id="modal-body-files">
+      <div class="file-list" id="compiled-file-list"></div>
+      <div class="file-preview">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <strong style="font-family:var(--st-mono);font-size:12px;" id="preview-file-path">—</strong>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <span class="brand-sub" id="preview-file-stats"></span>
+            <button class="btn sm" id="btn-copy-file">Copiar arquivo</button>
+          </div>
+        </div>
+        <pre class="code-box" id="preview-file-content"></pre>
+      </div>
+    </div>
+    <div class="modal-body" id="modal-body-issues" style="display:none;flex-direction:column;padding:12px;overflow-y:auto;gap:8px;"></div>
+    <div class="modal-foot">
+      <span class="brand-sub" id="modal-foot-info">Zero dependências · Compatível com aihaus-factory doctor</span>
+      <div class="tb-group">
+        <button class="btn sm" id="btn-download-json">Baixar .icm-flow.json</button>
+        <button class="btn sm" id="btn-download-bundle">Baixar Bundle (.json)</button>
+        <button class="btn sm primary" id="btn-server-save" style="display:none;">Salvar &amp; Compilar</button>
+        <button class="btn sm" id="btn-server-verify" style="display:none;">Validar c/ Factory</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Add Node Modal -->
+<div class="modal-backdrop" id="add-modal">
+  <div class="modal" style="width:min(460px,94vw);max-height:auto;">
+    <div class="modal-head">
+      <strong>Adicionar Nó ao Fluxograma</strong>
+      <button class="btn sm" id="btn-close-add">Fechar</button>
+    </div>
+    <div style="padding:14px;display:flex;flex-direction:column;gap:10px;">
+      <div class="field">
+        <label>ID (slug único)</label>
+        <input id="new-node-id" placeholder="ex.: security_gate ou triage_bot">
+      </div>
+      <div class="field">
+        <label>Título / Label</label>
+        <input id="new-node-label" placeholder="ex.: Triagem de Segurança">
+      </div>
+      <div class="row2">
+        <div class="field">
+          <label>Tipo</label>
+          <select id="new-node-kind">
+            <option value="gate">gate (Decisão/Peneira)</option>
+            <option value="tool">tool (CLI zero-LLM)</option>
+            <option value="workflow">workflow (L2)</option>
+            <option value="role">role (L2)</option>
+            <option value="trigger">trigger (Gatilho)</option>
+            <option value="artifact">artifact (L4)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Raia</label>
+          <select id="new-node-lane"></select>
+        </div>
+      </div>
+      <div class="row2">
+        <div class="field">
+          <label>Runtime Orca</label>
+          <select id="new-node-runtime">
+            <option value="trigger">trigger</option>
+            <option value="worker">worker</option>
+            <option value="bot">bot</option>
+            <option value="automation">automation</option>
+            <option value="gate_needs_you">gate_needs_you</option>
+            <option value="cli_tool">cli_tool</option>
+            <option value="state_l4">state_l4</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>CLI / Agente</label>
+          <select id="new-node-cli">
+            <option value="">(nenhum)</option>
+            <option value="claude">claude</option>
+            <option value="codex">codex</option>
+            <option value="antigravity">antigravity</option>
+            <option value="opencode">opencode</option>
+          </select>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+        <button class="btn" id="btn-cancel-add">Cancelar</button>
+        <button class="btn primary" id="btn-confirm-add">Criar nó</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/*__ICM_CORE__*/
+</script>
+<script>
+(() => {
+  const INITIAL_GRAPH = __INITIAL_GRAPH_JSON__;
+  const STUDIO_CONFIG = __STUDIO_CONFIG_JSON__;
+  const STORAGE_KEY = "aihaus-studio-draft-v1";
+  const NODE_W = 212;
+  const NODE_H = 82;
+
+  const KIND_COLORS = {
+    trigger: "#ec4899",
+    role: "#3b82f6",
+    workflow: "#10b981",
+    gate: "#f59e0b",
+    policy: "#64748b",
+    tool: "#06b6d4",
+    artifact: "#14b8a6",
+  };
+  const EDGE_COLORS = {
+    flow: "#60a5fa",
+    reads_policy: "#94a3b8",
+    produces: "#14b8a6",
+    uses_tool: "#06b6d4",
+  };
+
+  let graph = loadInitialGraph();
+  let history = [];
+  let viewMode = "operational";
+  let selectedNodeId = "tech_lead";
+  let selectedEdgeId = null;
+  let activeTab = "general";
+  let searchQuery = "";
+  let connectMode = false;
+  let connectFromId = null;
+  let activeCompiledFile = "core/CONTEXT.md";
+  let validation = IcmCore.validateGraph(graph);
+  let compiled = IcmCore.compileGraph(graph);
+
+  // Pan & Zoom state
+  let scale = 0.72;
+  let tx = 24;
+  let ty = 18;
+  let rafId = null;
+
+  const $ = (id) => document.getElementById(id);
+  const canvasWrap = $("canvas-wrap");
+  const viewport = $("viewport");
+  const laneBands = $("lane-bands");
+  const edgeLayer = $("edge-layer");
+  const nodeLayer = $("node-layer");
+  const inspBody = $("insp-body");
+
+  function loadInitialGraph() {
+    if (!STUDIO_CONFIG.serverMode) {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed?.schema_version === 1 && Array.isArray(parsed.nodes)) return parsed;
+        }
+      } catch {}
+    }
+    return structuredClone(INITIAL_GRAPH);
+  }
+
+  function saveDraft() {
+    if (STUDIO_CONFIG.serverMode) return;
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(graph)); } catch {}
+  }
+
+  function pushUndo() {
+    history.push(JSON.stringify(graph));
+    if (history.length > 40) history.shift();
+    $("btn-undo").disabled = history.length === 0;
+  }
+
+  function toast(msg) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => el.classList.remove("show"), 2200);
+  }
+
+  function escapeHtml(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function visibleNodes() {
+    if (viewMode === "icm") return graph.nodes;
+    return graph.nodes.filter((n) => n.kind !== "policy" && n.kind !== "artifact");
+  }
+
+  function visibleEdges() {
+    const vis = new Set(visibleNodes().map((n) => n.id));
+    return graph.edges.filter((e) => {
+      if (!vis.has(e.from) || !vis.has(e.to)) return false;
+      if (viewMode === "icm") return true;
+      return e.kind === "flow" || e.kind === "uses_tool";
+    });
+  }
+
+  function recompute({ fullRender = false } = {}) {
+    compiled = IcmCore.compileGraph(graph);
+    validation = IcmCore.validateGraph(graph);
+    saveDraft();
+    updateHealthBadge();
+    $("graph-meta-sub").textContent = `${graph.nodes.length} nós · ${graph.edges.length} arestas · ${compiled.summary.l2_contracts} L2`;
+    if (fullRender) {
+      renderCanvas();
+      renderInspector();
+    } else {
+      updateNodeBadges();
+    }
+  }
+
+  function updateHealthBadge() {
+    const pill = $("btn-health");
+    const lbl = $("health-label");
+    if (validation.error_count === 0) {
+      pill.className = "health-pill ok";
+      lbl.textContent = validation.warning_count > 0
+        ? `ICM OK (${validation.warning_count} aviso)`
+        : "ICM Válido";
+    } else {
+      pill.className = "health-pill err";
+      lbl.textContent = `${validation.error_count} erro(s)`;
+    }
+  }
+
+  function applyTransform() {
+    viewport.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+    $("zoom-lbl").textContent = `${Math.round(scale * 100)}%`;
+  }
+
+  function fitView() {
+    const vis = visibleNodes();
+    if (!vis.length) return;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const n of vis) {
+      minX = Math.min(minX, n.x);
+      minY = Math.min(minY, n.y);
+      maxX = Math.max(maxX, n.x + NODE_W);
+      maxY = Math.max(maxY, n.y + NODE_H);
+    }
+    const cw = canvasWrap.clientWidth || 760;
+    const ch = canvasWrap.clientHeight || 620;
+    const pad = 48;
+    const sx = (cw - pad * 2) / Math.max(200, maxX - minX);
+    const sy = (ch - pad * 2) / Math.max(200, maxY - minY);
+    scale = Math.max(0.32, Math.min(1.15, Math.min(sx, sy)));
+    tx = pad - minX * scale + (cw - pad * 2 - (maxX - minX) * scale) / 2;
+    ty = pad - minY * scale + (ch - pad * 2 - (maxY - minY) * scale) / 2;
+    applyTransform();
+  }
+
+  function autoLayout() {
+    pushUndo();
+    const laneOrder = new Map(graph.lanes.map((l, i) => [l.id, i]));
+    const byLane = new Map();
+    for (const n of graph.nodes) {
+      if (!byLane.has(n.lane)) byLane.set(n.lane, []);
+      byLane.get(n.lane).push(n);
+    }
+    const kindRank = { trigger: 0, role: 1, workflow: 2, gate: 3, tool: 4, policy: 5, artifact: 6 };
+    const sortedLanes = [...byLane.keys()].sort((a, b) => (laneOrder.get(a) ?? 99) - (laneOrder.get(b) ?? 99));
+    let cy = 48;
+    for (const lid of sortedLanes) {
+      const items = byLane.get(lid);
+      items.sort((a, b) => (kindRank[a.kind] ?? 9) - (kindRank[b.kind] ?? 9));
+      const perRow = lid === "governance_l3" || lid === "artifacts_l4" ? 5 : 6;
+      items.forEach((n, i) => {
+        n.x = 48 + (i % perRow) * 248;
+        n.y = cy + Math.floor(i / perRow) * 112;
+      });
+      cy += Math.ceil(items.length / perRow) * 112 + 56;
+    }
+    recompute({ fullRender: true });
+    fitView();
+    toast("Layout reorganizado");
+  }
+
+  function renderLanes() {
+    const vis = visibleNodes();
+    const bounds = new Map();
+    for (const n of vis) {
+      const b = bounds.get(n.lane) ?? { minY: Infinity, maxY: -Infinity, maxX: 0 };
+      b.minY = Math.min(b.minY, n.y);
+      b.maxY = Math.max(b.maxY, n.y + NODE_H);
+      b.maxX = Math.max(b.maxX, n.x + NODE_W);
+      bounds.set(n.lane, b);
+    }
+    let globalMaxX = 1200;
+    for (const b of bounds.values()) globalMaxX = Math.max(globalMaxX, b.maxX + 40);
+
+    let html = "";
+    for (const lane of graph.lanes) {
+      const b = bounds.get(lane.id);
+      if (!b) continue;
+      const top = b.minY - 26;
+      const height = b.maxY - b.minY + 40;
+      html += `<div class="lane-band" style="--lane-col:${escapeHtml(lane.color)};top:${top}px;height:${height}px;width:${globalMaxX}px;">
+        <div class="lane-label">${escapeHtml(lane.label)}</div>
+      </div>`;
+    }
+    laneBands.innerHTML = html;
+  }
+
+  function edgePathD(fromNode, toNode) {
+    const fx = fromNode.x + NODE_W;
+    const fy = fromNode.y + NODE_H / 2;
+    const txp = toNode.x;
+    const typ = toNode.y + NODE_H / 2;
+    const dx = Math.abs(txp - fx);
+    if (txp >= fx - 24) {
+      const c = Math.max(48, Math.min(160, dx * 0.5));
+      return `M ${fx} ${fy} C ${fx + c} ${fy}, ${txp - c} ${typ}, ${txp} ${typ}`;
+    }
+    // Loopback curve (right->left) arching underneath/above
+    const sx = fromNode.x + NODE_W / 2;
+    const sy = fromNode.y + NODE_H;
+    const ex = toNode.x + NODE_W / 2;
+    const ey = toNode.y;
+    const dir = ey >= sy ? 1 : -1;
+    const c1y = sy + dir * 48;
+    const c2y = ey - dir * 48;
+    return `M ${sx} ${sy} C ${sx} ${c1y}, ${ex} ${c2y}, ${ex} ${ey}`;
+  }
+
+  function renderEdges() {
+    const defs = edgeLayer.querySelector("defs");
+    edgeLayer.innerHTML = "";
+    edgeLayer.appendChild(defs);
+    const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+    const edges = visibleEdges();
+    const ns = "http://www.w3.org/2000/svg";
+
+    for (const e of edges) {
+      const fn = byId.get(e.from);
+      const tn = byId.get(e.to);
+      if (!fn || !tn) continue;
+      const d = edgePathD(fn, tn);
+      const isSel = e.id === selectedEdgeId;
+      const relatedToSelNode = selectedNodeId && (e.from === selectedNodeId || e.to === selectedNodeId);
+      const dim = selectedNodeId && !relatedToSelNode && !isSel && viewMode === "icm";
+
+      const line = document.createElementNS(ns, "path");
+      line.setAttribute("d", d);
+      line.setAttribute("class", `edge-line ${e.kind}${isSel ? " selected" : ""}${dim ? " dim" : ""}`);
+      line.setAttribute("stroke", isSel ? "#f59e0b" : (EDGE_COLORS[e.kind] ?? "#64748b"));
+      const mk = isSel ? "arr-sel" : e.kind === "reads_policy" ? "arr-pol" : e.kind === "produces" ? "arr-out" : e.kind === "uses_tool" ? "arr-tool" : "arr-flow";
+      line.setAttribute("marker-end", `url(#${mk})`);
+      edgeLayer.appendChild(line);
+
+      const hit = document.createElementNS(ns, "path");
+      hit.setAttribute("d", d);
+      hit.setAttribute("class", "edge-hit");
+      hit.dataset.edgeId = e.id;
+      hit.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        selectedEdgeId = e.id;
+        selectedNodeId = null;
+        renderEdges();
+        updateNodeSelection();
+        renderInspector();
+      });
+      edgeLayer.appendChild(hit);
+    }
+  }
+
+  function orcaBadgeText(node) {
+    const rk = node.orca?.runtime_kind;
+    if (!rk || ["trigger", "policy_ref", "state_l4", "cli_tool", "worktree"].includes(rk)) return "";
+    if (rk === "gate_needs_you") return "NEEDS YOU";
+    if (rk === "bot") return `BOT · ${node.orca?.agent_cli ?? "cli"}`;
+    if (rk === "worker") return `WORKER · ${node.orca?.agent_cli ?? "cli"}`;
+    if (rk === "automation") return "AUTO · PRECHECK";
+    return rk;
+  }
+
+  function renderNodes() {
+    const vis = visibleNodes();
+    const q = searchQuery.trim().toLowerCase();
+    const connectedToSel = new Set();
+    if (selectedNodeId && viewMode === "icm") {
+      connectedToSel.add(selectedNodeId);
+      for (const e of visibleEdges()) {
+        if (e.from === selectedNodeId) connectedToSel.add(e.to);
+        if (e.to === selectedNodeId) connectedToSel.add(e.from);
+      }
+    }
+
+    nodeLayer.innerHTML = "";
+    for (const n of vis) {
+      const m = validation.nodeMetrics[n.id] ?? { tokens: 0, lines: 0, status: "ok", issues: [] };
+      const col = KIND_COLORS[n.kind] ?? "#64748b";
+      const el = document.createElement("div");
+      const cls = ["fnode"];
+      if (n.id === selectedNodeId) cls.push("selected");
+      if (m.issues?.length) cls.push("has-error");
+      if (connectFromId === n.id) cls.push("connect-src");
+      if (q && (n.label.toLowerCase().includes(q) || n.id.toLowerCase().includes(q))) cls.push("search-hit");
+      if (selectedNodeId && viewMode === "icm" && !connectedToSel.has(n.id)) cls.push("dim");
+      el.className = cls.join(" ");
+      el.dataset.nodeId = n.id;
+      el.style.setProperty("--node-col", col);
+      el.style.left = `${n.x}px`;
+      el.style.top = `${n.y}px`;
+
+      let metricHtml = "";
+      if (n.kind === "role" || n.kind === "workflow") {
+        metricHtml = `<span class="tok-badge ${m.status}">${m.tokens} tok</span>`;
+      } else if (n.kind === "policy") {
+        metricHtml = `<span class="tok-badge ${m.status}">${n.icm?.line_count ?? 0} ln</span>`;
+      } else if (n.kind === "tool") {
+        metricHtml = `<span class="tok-badge ok">0 LLM</span>`;
+      }
+
+      const oText = orcaBadgeText(n);
+      const orcaHtml = oText && (viewMode === "orca" || viewMode === "operational")
+        ? `<span class="orca-badge ${escapeHtml(n.orca?.runtime_kind ?? "")}">${escapeHtml(oText)}</span>`
+        : "";
+
+      const extraOrca = viewMode === "orca" && n.model
+        ? `<div style="font-family:var(--st-mono);font-size:9.5px;color:var(--st-muted-fg);">tier: ${escapeHtml(n.model.agent_tier)} · ${escapeHtml(n.model.reasoningEffort ?? n.model.reasoning_effort)}</div>`
+        : "";
+
+      el.innerHTML = `
+        <div class="port in" data-port="in" title="Conectar entrada"></div>
+        <div class="port out" data-port="out" title="Conectar saída"></div>
+        <div class="fn-top">
+          <span class="fn-kind">${escapeHtml(n.kind)}</span>
+          <span class="fn-layer">${escapeHtml(n.layer)}</span>
+        </div>
+        <div class="fn-title">${escapeHtml(n.label)}</div>
+        ${extraOrca}
+        <div class="fn-foot">
+          ${metricHtml}
+          ${orcaHtml}
+        </div>
+      `;
+
+      // Events
+      el.addEventListener("pointerdown", (ev) => {
+        if (ev.target.dataset?.port) {
+          ev.stopPropagation();
+          startOrFinishConnect(n.id, ev.target.dataset.port);
+          return;
+        }
+        if (connectMode) {
+          ev.stopPropagation();
+          handleConnectClick(n.id);
+          return;
+        }
+        ev.stopPropagation();
+        selectedNodeId = n.id;
+        selectedEdgeId = null;
+        updateNodeSelection();
+        renderEdges();
+        renderInspector();
+        startNodeDrag(ev, n, el);
+      });
+
+      nodeLayer.appendChild(el);
+    }
+  }
+
+  function updateNodeSelection() {
+    for (const el of nodeLayer.querySelectorAll(".fnode")) {
+      el.classList.toggle("selected", el.dataset.nodeId === selectedNodeId);
+      el.classList.toggle("connect-src", el.dataset.nodeId === connectFromId);
+    }
+  }
+
+  function updateNodeBadges() {
+    for (const el of nodeLayer.querySelectorAll(".fnode")) {
+      const id = el.dataset.nodeId;
+      const m = validation.nodeMetrics[id];
+      if (!m) continue;
+      el.classList.toggle("has-error", Boolean(m.issues?.length));
+      const badge = el.querySelector(".tok-badge");
+      const node = graph.nodes.find((n) => n.id === id);
+      if (badge && node && (node.kind === "role" || node.kind === "workflow")) {
+        badge.className = `tok-badge ${m.status}`;
+        badge.textContent = `${m.tokens} tok`;
+      }
+    }
+  }
+
+  function renderCanvas() {
+    renderLanes();
+    renderEdges();
+    renderNodes();
+    applyTransform();
+  }
+
+  function startNodeDrag(ev, node, el) {
+    const startX = ev.clientX;
+    const startY = ev.clientY;
+    const origX = node.x;
+    const origY = node.y;
+    let moved = false;
+    let pushed = false;
+
+    const onMove = (mv) => {
+      const dx = (mv.clientX - startX) / scale;
+      const dy = (mv.clientY - startY) / scale;
+      if (!moved && Math.hypot(dx, dy) < 3) return;
+      moved = true;
+      if (!pushed) { pushUndo(); pushed = true; }
+      node.x = Math.round(origX + dx);
+      node.y = Math.round(origY + dy);
+      el.style.left = `${node.x}px`;
+      el.style.top = `${node.y}px`;
+      if (!rafId) {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          renderEdges();
+          renderLanes();
+        });
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      if (moved) saveDraft();
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }
+
+  // Pan & Wheel zoom on canvasWrap
+  canvasWrap.addEventListener("pointerdown", (ev) => {
+    if (ev.target !== canvasWrap && ev.target !== viewport && ev.target !== laneBands) return;
+    selectedNodeId = null;
+    selectedEdgeId = null;
+    updateNodeSelection();
+    renderEdges();
+    renderInspector();
+
+    const startX = ev.clientX;
+    const startY = ev.clientY;
+    const origTx = tx;
+    const origTy = ty;
+    canvasWrap.classList.add("panning");
+    const onMove = (mv) => {
+      tx = origTx + (mv.clientX - startX);
+      ty = origTy + (mv.clientY - startY);
+      applyTransform();
+    };
+    const onUp = () => {
+      canvasWrap.classList.remove("panning");
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  });
+
+  canvasWrap.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    const rect = canvasWrap.getBoundingClientRect();
+    const mx = ev.clientX - rect.left;
+    const my = ev.clientY - rect.top;
+    const factor = ev.deltaY < 0 ? 1.1 : 0.9;
+    const nextScale = Math.max(0.25, Math.min(2.0, scale * factor));
+    const ratio = nextScale / scale;
+    tx = mx - (mx - tx) * ratio;
+    ty = my - (my - ty) * ratio;
+    scale = nextScale;
+    applyTransform();
+  }, { passive: false });
+
+  // Connect mode
+  function setConnectMode(on, fromId = null) {
+    connectMode = on;
+    connectFromId = fromId;
+    canvasWrap.classList.toggle("connecting", on);
+    $("btn-connect").classList.toggle("active-mode", on);
+    $("connect-banner").classList.toggle("visible", on);
+    $("connect-msg").textContent = fromId
+      ? `Origem: ${fromId} → clique no nó de destino`
+      : "Clique no nó de origem…";
+    updateNodeSelection();
+  }
+
+  function startOrFinishConnect(nodeId, port) {
+    if (!connectMode && port === "out") {
+      setConnectMode(true, nodeId);
+      return;
+    }
+    if (connectMode) handleConnectClick(nodeId);
+  }
+
+  function handleConnectClick(nodeId) {
+    if (!connectFromId) {
+      setConnectMode(true, nodeId);
+      return;
+    }
+    if (connectFromId === nodeId) {
+      toast("Selecione um nó de destino diferente");
+      return;
+    }
+    const kind = $("connect-kind").value;
+    const toNode = graph.nodes.find((n) => n.id === nodeId);
+    pushUndo();
+    const newEdge = {
+      id: `e_${Date.now().toString(36)}`,
+      from: connectFromId,
+      to: nodeId,
+      kind,
+      label: kind === "reads_policy" ? (toNode?.icm?.sections?.[0]?.title ?? "") : kind,
+      condition: null,
+    };
+    if (kind === "reads_policy") {
+      const sec = toNode?.icm?.sections?.[0] ?? { title: "Seção", anchor: "seção" };
+      newEdge.policy_meta = {
+        source_label: toNode?.icm?.short_label ?? toNode?.label ?? nodeId,
+        section: sec.title,
+        anchor: sec.anchor,
+        why: "Referência normativa adicionada no editor visual.",
+      };
+    } else if (kind === "produces") {
+      newEdge.output_meta = {
+        artifact: toNode?.label ?? nodeId,
+        location: toNode?.icm?.default_location ?? "Estado externo do run",
+        format: toNode?.icm?.default_format ?? "JSON",
+      };
+    }
+    graph.edges.push(newEdge);
+    setConnectMode(false, null);
+    selectedEdgeId = newEdge.id;
+    recompute({ fullRender: true });
+    toast("Conexão criada");
+  }
+
+  // Inspector rendering
+  function renderInspector() {
+    if (selectedEdgeId) {
+      renderEdgeInspector();
+      return;
+    }
+    const node = graph.nodes.find((n) => n.id === selectedNodeId);
+    if (!node) {
+      $("insp-title").textContent = "Inspetor";
+      inspBody.innerHTML = `<div class="empty-state">Clique em um nó ou aresta no canvas para editar propriedades, vínculos L3/L4, runtime Orca e ver o código ICM em tempo real.</div>`;
+      return;
+    }
+    $("insp-title").textContent = node.label;
+    if (activeTab === "general") renderNodeGeneralTab(node);
+    else if (activeTab === "icm") renderNodeIcmTab(node);
+    else if (activeTab === "orca") renderNodeOrcaTab(node);
+    else renderNodePreviewTab(node);
+  }
+
+  function renderEdgeInspector() {
+    const edge = graph.edges.find((e) => e.id === selectedEdgeId);
+    if (!edge) { selectedEdgeId = null; renderInspector(); return; }
+    $("insp-title").textContent = `Aresta: ${edge.kind}`;
+    const isPol = edge.kind === "reads_policy";
+    const isOut = edge.kind === "produces";
+    const targetNode = graph.nodes.find((n) => n.id === edge.to);
+    const sections = targetNode?.icm?.sections ?? [];
+
+    inspBody.innerHTML = `
+      <div class="mini-card">
+        <div class="mini-card-sub">${escapeHtml(edge.from)} → ${escapeHtml(edge.to)}</div>
+        <div class="mini-card-title">Tipo: ${escapeHtml(edge.kind)}</div>
+      </div>
+      <div class="field">
+        <label>Rótulo</label>
+        <input id="ed-label" value="${escapeHtml(edge.label ?? "")}">
+      </div>
+      <div class="field">
+        <label>Condição (opcional)</label>
+        <input id="ed-cond" value="${escapeHtml(edge.condition ?? "")}" placeholder="ex.: faixa>=2">
+      </div>
+      ${isPol ? `
+        <div class="field">
+          <label>Seção L3 (âncora real)</label>
+          <select id="ed-pol-sec">
+            ${sections.map((s) => `<option value="${escapeHtml(s.title)}" ${s.title === edge.policy_meta?.section ? "selected" : ""}>${escapeHtml(s.title)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="field">
+          <label>Why (motivo da leitura)</label>
+          <input id="ed-pol-why" value="${escapeHtml(edge.policy_meta?.why ?? "")}">
+        </div>
+      ` : ""}
+      ${isOut ? `
+        <div class="field">
+          <label>Artefato</label>
+          <input id="ed-out-art" value="${escapeHtml(edge.output_meta?.artifact ?? "")}">
+        </div>
+        <div class="field">
+          <label>Localização</label>
+          <input id="ed-out-loc" value="${escapeHtml(edge.output_meta?.location ?? "")}">
+        </div>
+        <div class="field">
+          <label>Formato</label>
+          <input id="ed-out-fmt" value="${escapeHtml(edge.output_meta?.format ?? "")}">
+        </div>
+      ` : ""}
+      <button class="btn danger" id="btn-del-edge">Remover conexão</button>
+    `;
+
+    $("ed-label").addEventListener("input", (e) => { edge.label = e.target.value; saveDraft(); });
+    $("ed-cond").addEventListener("input", (e) => { edge.condition = e.target.value || null; saveDraft(); });
+    if (isPol) {
+      $("ed-pol-sec").addEventListener("change", (e) => {
+        const sec = sections.find((s) => s.title === e.target.value);
+        edge.policy_meta = { ...edge.policy_meta, section: e.target.value, anchor: sec?.anchor ?? IcmCore.headingKey(e.target.value) };
+        edge.label = e.target.value;
+        recompute({ fullRender: false });
+      });
+      $("ed-pol-why").addEventListener("input", (e) => {
+        edge.policy_meta = { ...edge.policy_meta, why: e.target.value };
+        recompute({ fullRender: false });
+      });
+    }
+    if (isOut) {
+      $("ed-out-art").addEventListener("input", (e) => { edge.output_meta = { ...edge.output_meta, artifact: e.target.value }; recompute(); });
+      $("ed-out-loc").addEventListener("input", (e) => { edge.output_meta = { ...edge.output_meta, location: e.target.value }; recompute(); });
+      $("ed-out-fmt").addEventListener("input", (e) => { edge.output_meta = { ...edge.output_meta, format: e.target.value }; recompute(); });
+    }
+    $("btn-del-edge").addEventListener("click", () => {
+      pushUndo();
+      graph.edges = graph.edges.filter((x) => x.id !== edge.id);
+      selectedEdgeId = null;
+      recompute({ fullRender: true });
+      toast("Aresta removida");
+    });
+  }
+
+  function renderNodeGeneralTab(node) {
+    const isL2 = node.kind === "role" || node.kind === "workflow";
+    const laneOpts = graph.lanes.map((l) => `<option value="${escapeHtml(l.id)}" ${l.id === node.lane ? "selected" : ""}>${escapeHtml(l.label)}</option>`).join("");
+    const connected = graph.edges.filter((e) => e.from === node.id || e.to === node.id);
+
+    inspBody.innerHTML = `
+      <div class="field">
+        <label>Título</label>
+        <input id="n-label" value="${escapeHtml(node.label)}">
+      </div>
+      <div class="row2">
+        <div class="field">
+          <label>ID</label>
+          <input value="${escapeHtml(node.id)}" disabled>
+        </div>
+        <div class="field">
+          <label>Raia</label>
+          <select id="n-lane">${laneOpts}</select>
+        </div>
+      </div>
+      ${isL2 ? `
+        <div class="field">
+          <label>Process (seção ## Process do L2)</label>
+          <textarea id="n-process" rows="8">${escapeHtml(node.icm?.process ?? "")}</textarea>
+        </div>
+      ` : ""}
+      ${node.kind === "gate" ? `
+        <div class="field">
+          <label>Regra de decisão</label>
+          <textarea id="n-rule" rows="4">${escapeHtml(node.icm?.decision_rule ?? "")}</textarea>
+        </div>
+      ` : ""}
+      ${node.kind === "tool" ? `
+        <div class="field">
+          <label>Comando CLI (zero-LLM)</label>
+          <textarea id="n-cmd" rows="3">${escapeHtml(node.icm?.command ?? "")}</textarea>
+        </div>
+      ` : ""}
+      ${node.kind === "policy" ? `
+        <div class="field">
+          <label>Arquivo L3 (somente referência)</label>
+          <input value="${escapeHtml(node.icm?.file ?? "")}" disabled>
+        </div>
+        <div class="mini-card">
+          <div class="mini-card-title">Seções / âncoras (${node.icm?.sections?.length ?? 0})</div>
+          <div class="mini-card-sub">${(node.icm?.sections ?? []).map((s) => `#${escapeHtml(s.anchor)}`).join(" · ") || "nenhuma"}</div>
+        </div>
+      ` : ""}
+      <div class="field">
+        <label>Conexões (${connected.length})</label>
+        <div class="item-list">
+          ${connected.slice(0, 14).map((e) => `
+            <div class="mini-card">
+              <div class="mini-card-head">
+                <span class="mini-card-sub">${escapeHtml(e.from === node.id ? "→ " + e.to : "← " + e.from)} (${escapeHtml(e.kind)})</span>
+                <button class="btn sm danger" data-del-edge="${escapeHtml(e.id)}">×</button>
+              </div>
+              ${e.label ? `<div style="font-size:11px;color:var(--st-muted-fg);">${escapeHtml(e.label)}</div>` : ""}
+            </div>
+          `).join("") || `<div class="mini-card-sub">Nenhuma conexão</div>`}
+        </div>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button class="btn sm" id="btn-node-connect">Conectar daqui →</button>
+        <button class="btn sm danger" id="btn-del-node">Excluir nó</button>
+      </div>
+    `;
+
+    $("n-label").addEventListener("input", (e) => { node.label = e.target.value; recompute({ fullRender: false }); $("insp-title").textContent = node.label; const el = nodeLayer.querySelector(`[data-node-id="${node.id}"] .fn-title`); if (el) el.textContent = node.label; });
+    $("n-lane").addEventListener("change", (e) => { pushUndo(); node.lane = e.target.value; recompute({ fullRender: true }); });
+    if (isL2) $("n-process").addEventListener("input", (e) => { node.icm.process = e.target.value; recompute({ fullRender: false }); });
+    if (node.kind === "gate") $("n-rule").addEventListener("input", (e) => { node.icm.decision_rule = e.target.value; saveDraft(); });
+    if (node.kind === "tool") $("n-cmd").addEventListener("input", (e) => { node.icm.command = e.target.value; recompute({ fullRender: false }); });
+
+    inspBody.querySelectorAll("[data-del-edge]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        pushUndo();
+        graph.edges = graph.edges.filter((x) => x.id !== btn.dataset.delEdge);
+        recompute({ fullRender: true });
+      });
+    });
+    $("btn-node-connect").addEventListener("click", () => setConnectMode(true, node.id));
+    $("btn-del-node").addEventListener("click", () => {
+      pushUndo();
+      graph.nodes = graph.nodes.filter((x) => x.id !== node.id);
+      graph.edges = graph.edges.filter((e) => e.from !== node.id && e.to !== node.id);
+      selectedNodeId = null;
+      recompute({ fullRender: true });
+      toast("Nó excluído");
+    });
+  }
+
+  function renderNodeIcmTab(node) {
+    const isL2 = node.kind === "role" || node.kind === "workflow";
+    const m = validation.nodeMetrics[node.id] ?? { tokens: 0, lines: 0, status: "ok", issues: [] };
+    if (!isL2) {
+      inspBody.innerHTML = `<div class="empty-state">Este nó (${escapeHtml(node.kind)}) pertence à camada ${escapeHtml(node.layer)} e não gera um arquivo L2 próprio.</div>`;
+      return;
+    }
+    const maxScale = 600;
+    const pct = Math.min(100, (m.tokens / maxScale) * 100);
+    const zoneLeft = (200 / maxScale) * 100;
+    const zoneWidth = ((500 - 200) / maxScale) * 100;
+    const polEdges = graph.edges.filter((e) => e.kind === "reads_policy" && e.from === node.id);
+    const policies = graph.nodes.filter((n) => n.kind === "policy");
+
+    inspBody.innerHTML = `
+      <div class="budget-meter">
+        <div class="bm-meta">
+          <span>Orçamento L2 (200–500 tok)</span>
+          <strong>${m.tokens} tok · ${m.lines} ln</strong>
+        </div>
+        <div class="bm-bar">
+          <div class="bm-zone" style="left:${zoneLeft}%;width:${zoneWidth}%;"></div>
+          <div class="bm-fill ${m.status}" style="width:${pct}%;"></div>
+        </div>
+        ${m.issues.length ? `<div style="font-size:10.5px;color:var(--st-danger);">${m.issues.map(escapeHtml).join(", ")}</div>` : `<div style="font-size:10.5px;color:var(--st-ok);">Dentro do orçamento ICM</div>`}
+      </div>
+      <div class="row2">
+        <div class="field">
+          <label>route_key (L1)</label>
+          <input id="icm-route" value="${escapeHtml(node.icm?.route_key ?? node.id)}">
+        </div>
+        <div class="field">
+          <label>Arquivo L2</label>
+          <input value="${escapeHtml(node.icm?.file ?? "")}" disabled>
+        </div>
+      </div>
+      <div class="field">
+        <label>Notas de Inputs</label>
+        <textarea id="icm-in-notes" rows="3">${escapeHtml(node.icm?.inputs_notes ?? "")}</textarea>
+      </div>
+      <div class="field">
+        <label>Notas de Outputs</label>
+        <textarea id="icm-out-notes" rows="3">${escapeHtml(node.icm?.outputs_notes ?? "")}</textarea>
+      </div>
+      <div class="field">
+        <label>Políticas L3 vinculadas (${polEdges.length})</label>
+        <div class="item-list">
+          ${polEdges.map((e) => {
+            const p = policies.find((x) => x.id === e.to);
+            return `<div class="mini-card">
+              <div class="mini-card-head">
+                <span class="mini-card-title">${escapeHtml(p?.icm?.short_label ?? e.to)}</span>
+                <button class="btn sm danger" data-rm-pol="${escapeHtml(e.id)}">×</button>
+              </div>
+              <div class="mini-card-sub">#${escapeHtml(e.policy_meta?.anchor ?? "")}</div>
+              <div style="font-size:11px;color:var(--st-muted-fg);">${escapeHtml(e.policy_meta?.why ?? "")}</div>
+            </div>`;
+          }).join("")}
+        </div>
+      </div>
+      <div class="mini-card" style="gap:6px;">
+        <div class="mini-card-title">+ Vincular Política L3</div>
+        <select id="add-pol-node" style="background:var(--st-card);color:var(--st-fg);border:1px solid var(--st-border);border-radius:6px;padding:4px 6px;font-size:11px;">
+          ${policies.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.icm?.short_label ?? p.label)}</option>`).join("")}
+        </select>
+        <select id="add-pol-sec" style="background:var(--st-card);color:var(--st-fg);border:1px solid var(--st-border);border-radius:6px;padding:4px 6px;font-size:11px;"></select>
+        <input id="add-pol-why" placeholder="Why: motivo da leitura" style="background:var(--st-card);color:var(--st-fg);border:1px solid var(--st-border);border-radius:6px;padding:4px 6px;font-size:11px;">
+        <button class="btn sm primary" id="btn-add-pol-link">Adicionar referência L3</button>
+      </div>
+    `;
+
+    $("icm-route").addEventListener("input", (e) => { node.icm.route_key = e.target.value; recompute({ fullRender: false }); });
+    $("icm-in-notes").addEventListener("input", (e) => { node.icm.inputs_notes = e.target.value; recompute({ fullRender: false }); });
+    $("icm-out-notes").addEventListener("input", (e) => { node.icm.outputs_notes = e.target.value; recompute({ fullRender: false }); });
+
+    inspBody.querySelectorAll("[data-rm-pol]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        pushUndo();
+        graph.edges = graph.edges.filter((x) => x.id !== btn.dataset.rmPol);
+        recompute({ fullRender: true });
+      });
+    });
+
+    const polSel = $("add-pol-node");
+    const secSel = $("add-pol-sec");
+    const syncSecs = () => {
+      const p = policies.find((x) => x.id === polSel.value);
+      secSel.innerHTML = (p?.icm?.sections ?? []).map((s) => `<option value="${escapeHtml(s.title)}">${escapeHtml(s.title)}</option>`).join("");
+    };
+    polSel.addEventListener("change", syncSecs);
+    syncSecs();
+    $("btn-add-pol-link").addEventListener("click", () => {
+      const p = policies.find((x) => x.id === polSel.value);
+      if (!p) return;
+      const sec = (p.icm?.sections ?? []).find((s) => s.title === secSel.value) ?? { title: secSel.value, anchor: IcmCore.headingKey(secSel.value) };
+      pushUndo();
+      graph.edges.push({
+        id: `e_pol_${Date.now().toString(36)}`,
+        from: node.id,
+        to: p.id,
+        kind: "reads_policy",
+        label: sec.title,
+        condition: null,
+        policy_meta: {
+          source_label: p.icm?.short_label ?? p.label,
+          section: sec.title,
+          anchor: sec.anchor,
+          why: $("add-pol-why").value.trim() || "Referência normativa do contrato.",
+        },
+      });
+      recompute({ fullRender: true });
+      toast("Referência L3 vinculada");
+    });
+  }
+
+  function renderNodeOrcaTab(node) {
+    const o = node.orca ?? {};
+    const isRole = node.kind === "role";
+    inspBody.innerHTML = `
+      <div class="row2">
+        <div class="field">
+          <label>Runtime Orca</label>
+          <select id="o-kind">
+            ${["bot", "worker", "automation", "gate_needs_you", "cli_tool", "worktree", "trigger", "policy_ref", "state_l4"]
+              .map((k) => `<option value="${k}" ${o.runtime_kind === k ? "selected" : ""}>${k}</option>`).join("")}
+          </select>
+        </div>
+        <div class="field">
+          <label>Agent CLI</label>
+          <select id="o-cli">
+            ${["", "claude", "codex", "antigravity", "opencode", "grok"]
+              .map((c) => `<option value="${c}" ${(o.agent_cli ?? "") === c ? "selected" : ""}>${c || "(nenhum)"}</option>`).join("")}
+          </select>
+        </div>
+      </div>
+      <div class="row2">
+        <div class="field">
+          <label>questions_mode</label>
+          <select id="o-questions">
+            <option value="" ${!o.questions_mode ? "selected" : ""}>(padrão)</option>
+            <option value="needs-you" ${o.questions_mode === "needs-you" ? "selected" : ""}>needs-you</option>
+            <option value="chat" ${o.questions_mode === "chat" ? "selected" : ""}>chat</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>code_work</label>
+          <select id="o-codework">
+            <option value="" ${!o.code_work ? "selected" : ""}>(padrão)</option>
+            <option value="workers" ${o.code_work === "workers" ? "selected" : ""}>workers</option>
+            <option value="self" ${o.code_work === "self" ? "selected" : ""}>self</option>
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label>Propósito / SOUL.md</label>
+        <textarea id="o-purpose" rows="3">${escapeHtml(o.purpose ?? "")}</textarea>
+      </div>
+      <div class="row2">
+        <div class="field">
+          <label>Cron Trigger</label>
+          <input id="o-trigger" value="${escapeHtml(o.automation_trigger ?? "")}" placeholder="*/10 * * * *">
+        </div>
+        <div class="field">
+          <label>Precheck Zero-LLM</label>
+          <input id="o-precheck" value="${escapeHtml(o.precheck_cmd ?? "")}" placeholder="node bin/aihaus-factory.mjs ...">
+        </div>
+      </div>
+      ${isRole && node.model ? `
+        <div class="mini-card">
+          <div class="mini-card-title">Modelo / Hierarquia (L3 hierarchy.json)</div>
+          <div class="mini-card-sub">tier: ${escapeHtml(node.model.agent_tier)} · effort: ${escapeHtml(node.model.reasoningEffort ?? node.model.reasoning_effort)} · provider: ${escapeHtml(node.model.provider)}</div>
+          <div class="mini-card-sub">backups: ${(node.model.backupModels?.order ?? []).map((b) => escapeHtml(b.provider)).join(" → ") || "none"}</div>
+        </div>
+      ` : ""}
+    `;
+    const bind = (id, fn) => $(id).addEventListener("input", (e) => { node.orca = node.orca ?? {}; fn(e.target.value); recompute({ fullRender: false }); });
+    bind("o-kind", (v) => { node.orca.runtime_kind = v; renderNodes(); });
+    bind("o-cli", (v) => { node.orca.agent_cli = v || null; renderNodes(); });
+    bind("o-questions", (v) => { node.orca.questions_mode = v || null; });
+    bind("o-codework", (v) => { node.orca.code_work = v || null; });
+    bind("o-purpose", (v) => { node.orca.purpose = v || null; });
+    bind("o-trigger", (v) => { node.orca.automation_trigger = v || null; });
+    bind("o-precheck", (v) => { node.orca.precheck_cmd = v || null; });
+  }
+
+  function renderNodePreviewTab(node) {
+    let label = "Trecho Blueprint Orca";
+    let content = "";
+    if (node.kind === "role" || node.kind === "workflow") {
+      label = node.icm?.file ?? `${node.id}.md`;
+      content = compiled.files[label] ?? IcmCore.renderL2Contract(node, graph);
+    } else {
+      const bp = JSON.parse(compiled.files["adapters/orca/blueprint.json"]);
+      const entry = [...bp.bots, ...bp.workers, ...bp.automations, ...bp.decision_gates, ...bp.tools].find((x) => x.id === node.id) ?? node;
+      content = JSON.stringify(entry, null, 2);
+    }
+    inspBody.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span class="mini-card-sub">${escapeHtml(label)}</span>
+        <button class="btn sm" id="btn-copy-node-preview">Copiar</button>
+      </div>
+      <pre class="code-box">${escapeHtml(content)}</pre>
+    `;
+    $("btn-copy-node-preview").addEventListener("click", () => {
+      navigator.clipboard?.writeText(content).then(() => toast("Copiado!")).catch(() => toast("Selecione e copie o texto"));
+    });
+  }
+
+  // Compiled Modal
+  function openCompiledModal(tab = "files") {
+    compiled = IcmCore.compileGraph(graph);
+    validation = IcmCore.validateGraph(graph);
+    $("compiled-summary").textContent = `${compiled.summary.total_files} arquivos · ${validation.error_count} erro(s) · ${validation.warning_count} aviso(s)`;
+    $("compiled-modal").classList.add("open");
+    $("btn-server-save").style.display = STUDIO_CONFIG.serverMode ? "inline-flex" : "none";
+    $("btn-server-verify").style.display = STUDIO_CONFIG.serverMode ? "inline-flex" : "none";
+    setModalTab(tab);
+  }
+
+  function setModalTab(tab) {
+    $("modal-tab-seg").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.mtab === tab));
+    $("modal-body-files").style.display = tab === "files" ? "flex" : "none";
+    $("modal-body-issues").style.display = tab === "issues" ? "flex" : "none";
+    if (tab === "files") {
+      const list = $("compiled-file-list");
+      const fileKeys = Object.keys(compiled.files).sort();
+      if (!compiled.files[activeCompiledFile]) activeCompiledFile = fileKeys[0];
+      list.innerHTML = fileKeys.map((f) => {
+        const text = compiled.files[f];
+        const tok = IcmCore.estimateTokens(text);
+        return `<button class="file-item ${f === activeCompiledFile ? "active" : ""}" data-file="${escapeHtml(f)}">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(f)}</span>
+          <span style="color:var(--st-muted-fg);flex:0 0 auto;">${tok}t</span>
+        </button>`;
+      }).join("");
+      list.querySelectorAll(".file-item").forEach((b) => b.addEventListener("click", () => {
+        activeCompiledFile = b.dataset.file;
+        setModalTab("files");
+      }));
+      const txt = compiled.files[activeCompiledFile] ?? "";
+      $("preview-file-path").textContent = activeCompiledFile;
+      $("preview-file-stats").textContent = `${IcmCore.estimateTokens(txt)} tok · ${IcmCore.lineCount(txt)} linhas`;
+      $("preview-file-content").textContent = txt;
+    } else {
+      const box = $("modal-body-issues");
+      if (!validation.issues.length) {
+        box.innerHTML = `<div class="empty-state" style="border-color:var(--st-ok);color:var(--st-fg);">Zero erros e zero avisos! O grafo compila para uma árvore ICM 100% válida segundo as regras do aihaus-factory.</div>`;
+      } else {
+        box.innerHTML = validation.issues.map((i) => `
+          <div class="issue-row ${i.severity}" data-jump="${escapeHtml(i.nodeId ?? "")}">
+            <div style="display:flex;justify-content:space-between;font-family:var(--st-mono);font-size:11px;">
+              <strong>[${escapeHtml(i.severity.toUpperCase())}] ${escapeHtml(i.code)}</strong>
+              <span>${escapeHtml(i.file ?? i.nodeId ?? "")}</span>
+            </div>
+            <div style="font-size:12px;">${escapeHtml(i.message)}</div>
+          </div>
+        `).join("");
+        box.querySelectorAll("[data-jump]").forEach((row) => row.addEventListener("click", () => {
+          const nid = row.dataset.jump;
+          if (nid && graph.nodes.some((n) => n.id === nid)) {
+            selectedNodeId = nid;
+            selectedEdgeId = null;
+            $("compiled-modal").classList.remove("open");
+            renderCanvas();
+            renderInspector();
+          }
+        }));
+      }
+    }
+  }
+
+  function downloadFile(name, text, mime = "application/json") {
+    const blob = new Blob([text], { type: mime });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  }
+
+  // Wire toolbar & controls
+  $("view-mode-seg").querySelectorAll("button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      viewMode = btn.dataset.mode;
+      $("view-mode-seg").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === btn));
+      renderCanvas();
+      fitView();
+    });
+  });
+
+  $("insp-tabs").querySelectorAll("button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeTab = btn.dataset.tab;
+      $("insp-tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === btn));
+      renderInspector();
+    });
+  });
+
+  $("modal-tab-seg").querySelectorAll("button").forEach((btn) => btn.addEventListener("click", () => setModalTab(btn.dataset.mtab)));
+
+  $("search-input").addEventListener("input", (e) => { searchQuery = e.target.value; renderNodes(); });
+  $("btn-connect").addEventListener("click", () => setConnectMode(!connectMode, null));
+  $("btn-cancel-connect").addEventListener("click", () => setConnectMode(false, null));
+  $("btn-autolayout").addEventListener("click", autoLayout);
+  $("btn-fit").addEventListener("click", fitView);
+  $("btn-zoom-in").addEventListener("click", () => { scale = Math.min(2, scale * 1.15); applyTransform(); });
+  $("btn-zoom-out").addEventListener("click", () => { scale = Math.max(0.25, scale / 1.15); applyTransform(); });
+  $("btn-undo").addEventListener("click", () => {
+    if (!history.length) return;
+    graph = JSON.parse(history.pop());
+    $("btn-undo").disabled = history.length === 0;
+    recompute({ fullRender: true });
+    toast("Alteração desfeita");
+  });
+  $("btn-toggle-insp").addEventListener("click", () => {
+    $("inspector").classList.toggle("collapsed");
+    setTimeout(fitView, 60);
+  });
+  $("btn-reset-graph").addEventListener("click", () => {
+    pushUndo();
+    graph = structuredClone(INITIAL_GRAPH);
+    if (!STUDIO_CONFIG.serverMode) localStorage.removeItem(STORAGE_KEY);
+    recompute({ fullRender: true });
+    fitView();
+    toast("Grafo v8 restaurado");
+  });
+
+  $("btn-export").addEventListener("click", () => {
+    downloadFile("factory-v8.icm-flow.json", JSON.stringify(graph, null, 2));
+    toast("JSON exportado");
+  });
+  $("btn-import").addEventListener("click", () => $("import-file-input").click());
+  $("import-file-input").addEventListener("change", (ev) => {
+    const file = ev.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result));
+        if (parsed?.schema_version !== 1 || !Array.isArray(parsed.nodes)) throw new Error("Schema inválido");
+        pushUndo();
+        graph = parsed;
+        recompute({ fullRender: true });
+        fitView();
+        toast("Grafo importado");
+      } catch (err) {
+        toast("Erro ao importar: " + err.message);
+      }
+    };
+    reader.readAsText(file);
+    ev.target.value = "";
+  });
+
+  $("btn-compiled").addEventListener("click", () => openCompiledModal("files"));
+  $("btn-health").addEventListener("click", () => openCompiledModal("issues"));
+  $("btn-close-modal").addEventListener("click", () => $("compiled-modal").classList.remove("open"));
+  $("btn-copy-file").addEventListener("click", () => {
+    const txt = compiled.files[activeCompiledFile] ?? "";
+    navigator.clipboard?.writeText(txt).then(() => toast("Arquivo copiado!")).catch(() => toast("Selecione e copie manualmente"));
+  });
+  $("btn-download-json").addEventListener("click", () => downloadFile("factory-v8.icm-flow.json", JSON.stringify(graph, null, 2)));
+  $("btn-download-bundle").addEventListener("click", () => downloadFile("compiled-icm-bundle.json", JSON.stringify(compiled.files, null, 2)));
+
+  $("btn-server-save").addEventListener("click", async () => {
+    const res = await fetch("/api/compile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ graph }),
+    });
+    const data = await res.json();
+    toast(data.ok ? `Compilados ${data.written_count} arquivos!` : "Falha na validação ao compilar");
+  });
+  $("btn-server-verify").addEventListener("click", async () => {
+    toast("Executando doctor + cold-walk...");
+    const res = await fetch("/api/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ graph }),
+    });
+    const data = await res.json();
+    toast(data.ok ? "doctor: healthy & cold-walk: ready!" : "doctor apontou pendências");
+  });
+
+  // Add node modal
+  $("btn-add-node").addEventListener("click", () => {
+    $("new-node-lane").innerHTML = graph.lanes.map((l) => `<option value="${escapeHtml(l.id)}">${escapeHtml(l.label)}</option>`).join("");
+    $("add-modal").classList.add("open");
+  });
+  const closeAdd = () => $("add-modal").classList.remove("open");
+  $("btn-close-add").addEventListener("click", closeAdd);
+  $("btn-cancel-add").addEventListener("click", closeAdd);
+  $("btn-confirm-add").addEventListener("click", () => {
+    const id = $("new-node-id").value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "_");
+    const label = $("new-node-label").value.trim();
+    const kind = $("new-node-kind").value;
+    const lane = $("new-node-lane").value;
+    if (!id || !label) { toast("Informe ID e título"); return; }
+    if (graph.nodes.some((n) => n.id === id)) { toast("ID já existe"); return; }
+    pushUndo();
+    const layer = (kind === "role" || kind === "workflow") ? "L2" : kind === "artifact" ? "L4" : "runtime";
+    const icm = kind === "role" || kind === "workflow"
+      ? {
+          file: `core/${kind === "role" ? "roles" : "workflows"}/${id}.md`,
+          route_key: id,
+          summary_line: `contrato de ${label}.`,
+          inputs_notes: "",
+          process: `Descreva aqui o rito operacional do contrato ${label}.`,
+          outputs_notes: "",
+        }
+      : kind === "gate" ? { gate_kind: "decision", decision_rule: "Critério do portão." }
+      : kind === "tool" ? { command: "node bin/aihaus-factory.mjs ...", zero_llm: true }
+      : kind === "artifact" ? { default_location: "Estado externo do run", default_format: "JSON" }
+      : { trigger_source: "manual", description: label };
+    const siblingCount = graph.nodes.filter((n) => n.lane === lane).length;
+    const refLaneNode = graph.nodes.find((n) => n.lane === lane);
+    const node = {
+      id, kind, layer, label, lane,
+      x: 48 + (siblingCount % 6) * 248,
+      y: refLaneNode ? refLaneNode.y : 120,
+      icm,
+      model: null,
+      orca: {
+        runtime_kind: $("new-node-runtime").value,
+        agent_cli: $("new-node-cli").value || null,
+        questions_mode: null,
+        code_work: null,
+        automation_trigger: null,
+        precheck_cmd: null,
+        purpose: label,
+      },
+    };
+    graph.nodes.push(node);
+    selectedNodeId = id;
+    selectedEdgeId = null;
+    $("new-node-id").value = "";
+    $("new-node-label").value = "";
+    closeAdd();
+    recompute({ fullRender: true });
+    toast(`Nó "${label}" criado`);
+  });
+
+  // Initial render
+  recompute({ fullRender: true });
+  setTimeout(fitView, 40);
+})();
+</script>
+</body>
+</html>

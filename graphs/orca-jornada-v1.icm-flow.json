@@ -1,0 +1,706 @@
+{
+  "schema_version": 1,
+  "kind": "journey_flowchart",
+  "meta": {
+    "name": "Jornada AIHAUS no Orca — Fluxo de Decisão (v1)",
+    "version": "1.0.0",
+    "description": "Visão inicial editável da jornada Titular -> PM Global -> Tarefa nova vs Acompanhamento -> PO -> Refinamento/2 Peneiras -> Worktree/Dev -> Tribunal 3/3 -> Release -> P0.2, pronta para traduzir em instruções ICM.",
+    "layout": "vertical"
+  },
+  "nodes": [
+    {
+      "id": "n_owner",
+      "shape": "pill",
+      "label": "Titular (Owner)",
+      "sublabel": "Envia pedido, dúvida ou acompanha projetos",
+      "actor": "Titular",
+      "actor_color": "#ec4899",
+      "branch_tags": ["all", "tracking", "new_task"],
+      "x": 420,
+      "y": 30,
+      "orca_action": "Mensagem no chat do bot PM Global",
+      "open_question": null,
+      "icm_binding": {
+        "role": "pm_global",
+        "workflow": null,
+        "policies": [],
+        "process_step": "Recebe solicitação direta do titular (Titular) com escopo, dúvida ou pedido de status.",
+        "output_artifact": null
+      }
+    },
+    {
+      "id": "n_pm_chat",
+      "shape": "action",
+      "label": "Conversa com PM Global",
+      "sublabel": "Recebe mensagem no chat principal leve do portfólio",
+      "actor": "PM Global · Bot",
+      "actor_color": "#3b82f6",
+      "branch_tags": ["all", "tracking", "new_task"],
+      "x": 420,
+      "y": 140,
+      "orca_action": "Bot durável PM Global (chat leve, sem tocar código)",
+      "open_question": null,
+      "icm_binding": {
+        "role": "pm_global",
+        "workflow": null,
+        "policies": [
+          {
+            "file": "core/governance/fluxo-enxuto.md",
+            "section": "Tópicos paralelos e escala",
+            "why": "Manter o chat principal leve apenas como roteador de decisões."
+          }
+        ],
+        "process_step": "Enquadra o pedido no projeto correto mantendo o chat principal leve (< 30s, sem executar código).",
+        "output_artifact": {
+          "artifact": "Triagem inicial",
+          "location": "Estado externo do run",
+          "format": "Registro curto (tipo, projeto, prioridade)"
+        }
+      }
+    },
+    {
+      "id": "n_dec_tipo",
+      "shape": "decision",
+      "label": "É tarefa nova ou acompanhamento?",
+      "sublabel": "Classifica intenção do Titular",
+      "actor": "PM Global · Bot",
+      "actor_color": "#f59e0b",
+      "branch_tags": ["all", "tracking", "new_task"],
+      "x": 420,
+      "y": 270,
+      "orca_action": "Roteamento lógico no prompt ICM do PM Global",
+      "open_question": null,
+      "icm_binding": {
+        "role": "pm_global",
+        "workflow": null,
+        "policies": [
+          {
+            "file": "core/governance/operacao-continua.md",
+            "section": "Gatilhos",
+            "why": "Distinguir acompanhamento por prontidão/tempo decorrido de nova demanda."
+          }
+        ],
+        "process_step": "Decide se o pedido é acompanhamento de frente existente ou abertura de tarefa nova.",
+        "output_artifact": null
+      }
+    },
+    {
+      "id": "n_acomp_check",
+      "shape": "action",
+      "label": "Consulta Estado L4 / Painel",
+      "sublabel": "Lê runs, bloqueios e fila sem abrir worktree nem gastar workers",
+      "actor": "PM Global / SM · Bot",
+      "actor_color": "#06b6d4",
+      "branch_tags": ["all", "tracking"],
+      "x": 80,
+      "y": 425,
+      "orca_action": "Leitura determinística de estado L4 / orca worktree ps",
+      "open_question": null,
+      "icm_binding": {
+        "role": "pm_global",
+        "workflow": null,
+        "policies": [
+          {
+            "file": "core/governance/ICM-GUIDE.md",
+            "section": "Docs > Outputs",
+            "why": "Ler fatos observados em L4 sem confundir histórico com regra."
+          }
+        ],
+        "process_step": "No acompanhamento, lê estado externo L4 (runs, bloqueios, fila e recibos) antes de acionar outros bots.",
+        "output_artifact": null
+      }
+    },
+    {
+      "id": "n_dec_acomp_ok",
+      "shape": "decision",
+      "label": "Precisa acionar PO / SM?",
+      "sublabel": "Falta contexto ou decisão viva?",
+      "actor": "PM Global · Bot",
+      "actor_color": "#f59e0b",
+      "branch_tags": ["all", "tracking", "discuss"],
+      "x": 80,
+      "y": 565,
+      "orca_action": "Decisão de escalonamento para PO/SM",
+      "open_question": "DISCUSSÃO 2: Consultar estado L4 direto primeiro (mais rápido e barato) ou sempre pedir atualização ao PO do projeto?",
+      "icm_binding": {
+        "role": "pm_global",
+        "workflow": null,
+        "policies": [],
+        "process_step": "Se o estado L4 já responder com evidência atual, responde direto; caso contrário, solicita posição ao PO/SM do projeto.",
+        "output_artifact": null
+      }
+    },
+    {
+      "id": "n_acomp_po",
+      "shape": "action",
+      "label": "Solicita posição ao PO / SM",
+      "sublabel": "Pede status objetivo no chat do projeto (sem tocar Git)",
+      "actor": "PO / SM · Bot",
+      "actor_color": "#3b82f6",
+      "branch_tags": ["all", "tracking"],
+      "x": 80,
+      "y": 715,
+      "orca_action": "send para chat do PO ou Scrum Master do projeto",
+      "open_question": null,
+      "icm_binding": {
+        "role": "po",
+        "workflow": null,
+        "policies": [
+          {
+            "file": "core/governance/POLICY.md",
+            "section": "Ficou pronto, sobe",
+            "why": "Identificar o que está livre para subir vs. espera isolada."
+          }
+        ],
+        "process_step": "Consolidar status objetivo da frente, bloqueios ativos e próximo gate (sem tocar Git ou worktree).",
+        "output_artifact": {
+          "artifact": "Posição de acompanhamento",
+          "location": "Chat PM Global / L4",
+          "format": "Resumo curto (estado, bloqueio, próximo passo)"
+        }
+      }
+    },
+    {
+      "id": "n_acomp_resp",
+      "shape": "pill",
+      "label": "Responde resumo ao Titular",
+      "sublabel": "Status consolidado, pendências e próximos passos",
+      "actor": "PM Global → Titular",
+      "actor_color": "#14b8a6",
+      "branch_tags": ["all", "tracking"],
+      "x": 80,
+      "y": 845,
+      "orca_action": "Resposta direta no chat do PM Global",
+      "open_question": null,
+      "icm_binding": {
+        "role": "pm_global",
+        "workflow": null,
+        "policies": [],
+        "process_step": "Devolve resumo consolidado ao titular com evidência datada e itens que dependem dele.",
+        "output_artifact": {
+          "artifact": "Resumo de acompanhamento",
+          "location": "Chat do titular",
+          "format": "Markdown curto"
+        }
+      }
+    },
+    {
+      "id": "n_dec_wt_timing",
+      "shape": "decision",
+      "label": "Worktree agora ou pós-Peneiras?",
+      "sublabel": "Ponto de alinhamento do fluxo",
+      "actor": "Decisão de Fluxo [?]",
+      "actor_color": "#f59e0b",
+      "branch_tags": ["all", "new_task", "discuss"],
+      "x": 760,
+      "y": 425,
+      "orca_action": "Definir momento exato de orca worktree create",
+      "open_question": "DISCUSSÃO 1 (PRINCIPAL): No seu exemplo a worktree abre antes do PO; na v8 do OpenBot só abre após Refinamento + 2 Peneiras (evita acumular centenas de worktrees paradas em projetos grandes). No Orca, prefere abrir só Chat/Task agora e a Git Worktree pós-Peneiras?",
+      "icm_binding": {
+        "role": "tech_lead",
+        "workflow": "worktree",
+        "policies": [
+          {
+            "file": "core/governance/branches.md",
+            "section": "Origem e integração",
+            "why": "Garantir que a branch/worktree nasça sempre da base explícita origin/main."
+          }
+        ],
+        "process_step": "Decidir se a criação da worktree ocorre na admissão (imediata) ou somente após Refinamento e 2 Peneiras (recomendado).",
+        "output_artifact": null
+      }
+    },
+    {
+      "id": "n_open_chat_task",
+      "shape": "action",
+      "label": "Abre Chat / Task do Projeto",
+      "sublabel": "Cria frente isolada sem alocar worktree ainda (ou abre se escolhido)",
+      "actor": "Orca · Task/Chat",
+      "actor_color": "#3b82f6",
+      "branch_tags": ["all", "new_task"],
+      "x": 760,
+      "y": 575,
+      "orca_action": "orca orchestration run-create + task-create (sem worktree ainda)",
+      "open_question": null,
+      "icm_binding": {
+        "role": "pm_global",
+        "workflow": null,
+        "policies": [],
+        "process_step": "Abre uma frente isolada (Run/Task) para a nova demanda antes de alocar recursos de Git/disco.",
+        "output_artifact": {
+          "artifact": "Run registrado",
+          "location": "Estado externo L4",
+          "format": "JSON (run_id, projeto, origem)"
+        }
+      }
+    },
+    {
+      "id": "n_trig_auto",
+      "shape": "pill",
+      "label": "Evento Linear / GitHub / Vigia",
+      "sublabel": "Acorda PO (card {{owner_prefix}}) ou Vigia só quando precheck zero-LLM sinaliza",
+      "actor": "Orca Automation · --precheck",
+      "actor_color": "#ec4899",
+      "branch_tags": ["all", "new_task", "discuss"],
+      "x": 1100,
+      "y": 575,
+      "orca_action": "orca automations create --on / --precheck watchdog",
+      "open_question": "DISCUSSÃO 4: Quer ligar gatilhos automáticos (Linear/GitHub/Vigia) já no primeiro piloto do Orca ou começar 100% acionado por você no chat?",
+      "icm_binding": {
+        "role": "watcher",
+        "workflow": null,
+        "policies": [
+          {
+            "file": "core/governance/POLICY.md",
+            "section": "Prefixo do titular",
+            "why": "Aplicar tratamento {{owner_prefix}} somente para pular QA humano mantendo Tribunal 3/3."
+          }
+        ],
+        "process_step": "Eventos externos e vigia determinístico (--precheck) só acordam o PO/Tech Lead quando há alerta real.",
+        "output_artifact": {
+          "artifact": "Alerta deduplicado",
+          "location": "Estado externo L4",
+          "format": "JSON"
+        }
+      }
+    },
+    {
+      "id": "n_po_intake",
+      "shape": "action",
+      "label": "Dispara para o PO",
+      "sublabel": "Valida escopo, registra fila (Linear ou .aihaus) e aciona SM + Tech Lead",
+      "actor": "PO do Projeto · Bot",
+      "actor_color": "#3b82f6",
+      "branch_tags": ["all", "new_task"],
+      "x": 760,
+      "y": 690,
+      "orca_action": "Bot PO recebe a demanda (nunca pula o PO)",
+      "open_question": null,
+      "icm_binding": {
+        "role": "po",
+        "workflow": null,
+        "policies": [
+          {
+            "file": "core/governance/POLICY.md",
+            "section": "Alçada e autonomia operacional",
+            "why": "Separar decisões autônomas do agente das reservas ao titular."
+          }
+        ],
+        "process_step": "Valida escopo, prioridade e autoridade de fila (nativa .aihaus ou externa Linear) e despacha ao Tech Lead e SM.",
+        "output_artifact": {
+          "artifact": "Demanda admitida",
+          "location": "Fila autorizada / L4",
+          "format": "Card / run_id + critérios"
+        }
+      }
+    },
+    {
+      "id": "n_tl_refina",
+      "shape": "action",
+      "label": "Refinamento & Leitura Prévia",
+      "sublabel": "Lê código + .aihaus somente leitura e classifica risco",
+      "actor": "Tech Lead · Bot",
+      "actor_color": "#10b981",
+      "branch_tags": ["all", "new_task"],
+      "x": 760,
+      "y": 805,
+      "orca_action": "Bot Tech Lead em leitura (preflight CLI zero-LLM)",
+      "open_question": null,
+      "icm_binding": {
+        "role": "tech_lead",
+        "workflow": "preflight",
+        "policies": [
+          {
+            "file": "core/governance/fluxo-enxuto.md",
+            "section": "Pacote de acessos",
+            "why": "Conferir leituras, escritas e recuo de uma vez antes de avançar."
+          }
+        ],
+        "process_step": "Lê código, .aihaus, RLS e migrações em modo somente leitura e roda preflight antes de abrir worktree.",
+        "output_artifact": {
+          "artifact": "Checklist de pré-voo",
+          "location": "Estado externo L4",
+          "format": "Markdown (escopo, faixa, riscos)"
+        }
+      }
+    },
+    {
+      "id": "n_dec_faixa",
+      "shape": "decision",
+      "label": "Faixa de Risco 1, 2 ou 3?",
+      "sublabel": "Define necessidade de pré-voo 3/3",
+      "actor": "Tech Lead · Bot",
+      "actor_color": "#f59e0b",
+      "branch_tags": ["all", "new_task"],
+      "x": 760,
+      "y": 935,
+      "orca_action": "Classificação de risco no contrato L2 preflight",
+      "open_question": null,
+      "icm_binding": {
+        "role": "tech_lead",
+        "workflow": "preflight",
+        "policies": [
+          {
+            "file": "core/governance/criticidade.md",
+            "section": "Critérios e veredictos",
+            "why": "Aplicar rigor proporcional ao risco real da mudança."
+          }
+        ],
+        "process_step": "Classifica a mudança em Faixa 1 (baixo risco), Faixa 2 (médio) ou Faixa 3 (auth/dinheiro/migração/segurança).",
+        "output_artifact": null
+      }
+    },
+    {
+      "id": "n_prevoo_3",
+      "shape": "parallel",
+      "label": "Pré-voo 1 Rodada (Faixa 2/3)",
+      "sublabel": "Revisor + QA + CyberSec em paralelo fecham Contrato de Aceite",
+      "actor": "Workers · Read-Only",
+      "actor_color": "#a855f7",
+      "branch_tags": ["all", "new_task"],
+      "x": 1100,
+      "y": 935,
+      "orca_action": "orca orchestration worker-start paralelo (read-only)",
+      "open_question": null,
+      "icm_binding": {
+        "role": "reviewer",
+        "workflow": "preflight",
+        "policies": [
+          {
+            "file": "core/governance/criticidade.md",
+            "section": "Critérios e veredictos",
+            "why": "Fechar invariantes, cenários e armadilhas antes do Dev codificar."
+          }
+        ],
+        "process_step": "Em Faixas 2 e 3, Revisor, QA e CyberSec respondem em 1 única rodada curta para fechar o Contrato de Aceite.",
+        "output_artifact": {
+          "artifact": "Contrato de Aceite Fechado",
+          "location": "Estado externo L4",
+          "format": "Markdown (invariantes + testes)"
+        }
+      }
+    },
+    {
+      "id": "n_peneira_1",
+      "shape": "action",
+      "label": "Peneira 1 (PO)",
+      "sublabel": "Clarifica requisitos já pedidos; proibido alterar regra de negócio",
+      "actor": "PO do Projeto · Bot",
+      "actor_color": "#3b82f6",
+      "branch_tags": ["all", "new_task"],
+      "x": 760,
+      "y": 1080,
+      "orca_action": "Bot PO resolve dúvidas técnicas/UX dentro do pedido original",
+      "open_question": null,
+      "icm_binding": {
+        "role": "po",
+        "workflow": null,
+        "policies": [
+          {
+            "file": "core/governance/POLICY.md",
+            "section": "Reservas ao titular",
+            "why": "Impedir decisão ou sugestão unilateral em regra de negócio ou §4."
+          }
+        ],
+        "process_step": "Esclarece apenas requisitos já pedidos por humano/produto; dúvidas de regra de negócio sobem como pergunta aberta.",
+        "output_artifact": null
+      }
+    },
+    {
+      "id": "n_dec_peneira_2",
+      "shape": "decision",
+      "label": "Envolve §4 ou Regra de Negócio?",
+      "sublabel": "Gasto, credencial, prod, migração destrutiva",
+      "actor": "PO / PM Global",
+      "actor_color": "#f59e0b",
+      "branch_tags": ["all", "new_task", "discuss"],
+      "x": 760,
+      "y": 1215,
+      "orca_action": "Filtro anti-ruído antes de incomodar o Titular",
+      "open_question": "DISCUSSÃO 3: No Orca, toda Peneira 2 sobe automaticamente como card 'Needs you' com 3 opções (recomendada marcada)?",
+      "icm_binding": {
+        "role": "po",
+        "workflow": null,
+        "policies": [
+          {
+            "file": "core/governance/POLICY.md",
+            "section": "Reservas ao titular",
+            "why": "Subir ao titular apenas matérias exclusivas §4 ou regra de negócio."
+          }
+        ],
+        "process_step": "Verifica se há matéria §4 ou mudança de regra de negócio; se não houver, segue autônomo.",
+        "output_artifact": null
+      }
+    },
+    {
+      "id": "n_needs_you",
+      "shape": "action",
+      "label": "Peneira 2 — Card 'Needs you'",
+      "sublabel": "Titular aprova gasto, credencial, migração destrutiva ou regra de negócio",
+      "actor": "Titular · Orca Needs you",
+      "actor_color": "#ec4899",
+      "branch_tags": ["all", "new_task"],
+      "x": 1100,
+      "y": 1215,
+      "orca_action": "orca bot set --questions needs-you (3 opções, recomendada primeiro)",
+      "open_question": null,
+      "icm_binding": {
+        "role": "pm_global",
+        "workflow": null,
+        "policies": [
+          {
+            "file": "core/governance/POLICY.md",
+            "section": "Reservas ao titular",
+            "why": "Registrar aprovação explícita do titular antes de liberar Dev/Infra."
+          }
+        ],
+        "process_step": "Envia 1 bloco consolidado com 3 opções (recomendada marcada) e segura apenas o item dependente até aprovação.",
+        "output_artifact": {
+          "artifact": "Decisão do titular",
+          "location": "Needs you / Estado L4",
+          "format": "JSON (decisao_ref)"
+        }
+      }
+    },
+    {
+      "id": "n_open_wt_dev",
+      "shape": "action",
+      "label": "Abre Worktree + Worker Dev",
+      "sublabel": "Branch aihaus/<run_id> de origin/main; Dev implementa e roda fila de testes",
+      "actor": "Orca Worktree + Worker Dev",
+      "actor_color": "#10b981",
+      "branch_tags": ["all", "new_task"],
+      "x": 760,
+      "y": 1365,
+      "orca_action": "orca worktree create + worker-start (codex/claude) + test-queue CLI",
+      "open_question": null,
+      "icm_binding": {
+        "role": "dev",
+        "workflow": "worktree",
+        "policies": [
+          {
+            "file": "core/governance/branches.md",
+            "section": "Origem e integração",
+            "why": "Criar branch isolada sempre a partir de origin/main explícito."
+          },
+          {
+            "file": "core/governance/POLICY.md",
+            "section": "Validação pelo Dev",
+            "why": "Rodar testes do diff via fila local e entregar SHA limpo."
+          }
+        ],
+        "process_step": "Cria worktree isolada de origin/main, implementa o escopo aprovado, roda testes pela fila local e congela candidate_sha limpo.",
+        "output_artifact": {
+          "artifact": "Entrega do Dev",
+          "location": "Worktree / Estado L4",
+          "format": "candidate_sha + logs/hashes"
+        }
+      }
+    },
+    {
+      "id": "n_tribunal",
+      "shape": "parallel",
+      "label": "Tribunal 3/3 no mesmo SHA",
+      "sublabel": "Revisor + QA + CyberSec independentes (ou dev-light em bundle)",
+      "actor": "Workers · 3/3 Read-Only",
+      "actor_color": "#a855f7",
+      "branch_tags": ["all", "new_task"],
+      "x": 760,
+      "y": 1485,
+      "orca_action": "3 workers efêmeros independentes em paralelo no mesmo candidate_sha",
+      "open_question": null,
+      "icm_binding": {
+        "role": "reviewer",
+        "workflow": "tribunal",
+        "policies": [
+          {
+            "file": "core/governance/criticidade.md",
+            "section": "Critérios e veredictos",
+            "why": "Classificar achados em P0-P3 com cenário realista e origem no diff."
+          }
+        ],
+        "process_step": "Reúne pareceres independentes de Revisor Técnico, QA Independente e CyberSec no mesmo SHA limpo.",
+        "output_artifact": {
+          "artifact": "Três pareceres independentes",
+          "location": "Estado externo L4",
+          "format": "JSON (veredito, achados, SHA)"
+        }
+      }
+    },
+    {
+      "id": "n_dec_tribunal",
+      "shape": "decision",
+      "label": "Tribunal 3/3 passou?",
+      "sublabel": "P0/P1 real = Fail · P2/P3 = Pass c/ backlog",
+      "actor": "CLI verify-gate",
+      "actor_color": "#06b6d4",
+      "branch_tags": ["all", "new_task"],
+      "x": 760,
+      "y": 1620,
+      "orca_action": "aihaus-factory verify-gate (zero-LLM, determinístico)",
+      "open_question": null,
+      "icm_binding": {
+        "role": "tech_lead",
+        "workflow": "tribunal",
+        "policies": [
+          {
+            "file": "core/governance/criticidade.md",
+            "section": "Critérios e veredictos",
+            "why": "Somente P0/P1 real bloqueia; P2/P3 segue com ressalvas e backlog."
+          }
+        ],
+        "process_step": "Executa verify-gate determinístico conferindo HEAD limpo, 3 revisores distintos e matriz P0-P3.",
+        "output_artifact": {
+          "artifact": "Resultado 3/3",
+          "location": "Estado externo L4",
+          "format": "JSON (gate PASS/FAIL)"
+        }
+      }
+    },
+    {
+      "id": "n_dec_ciclo3",
+      "shape": "decision",
+      "label": "Ciclo 3+ sem P0/§4?",
+      "sublabel": "Evita espiral infinita de revisões",
+      "actor": "Tech Lead / PO",
+      "actor_color": "#f59e0b",
+      "branch_tags": ["all", "new_task"],
+      "x": 1100,
+      "y": 1620,
+      "orca_action": "send Delta-Only para mesmo worker ou pedido de waiver ao PO",
+      "open_question": null,
+      "icm_binding": {
+        "role": "tech_lead",
+        "workflow": "tribunal",
+        "policies": [
+          {
+            "file": "core/governance/criticidade.md",
+            "section": "Delta-Only e waiver",
+            "why": "No Ciclo 3+, submeter bloqueio fora de P0/§4 ao PO em 1 turno."
+          }
+        ],
+        "process_step": "A partir do Ciclo 2 aplica Delta-Only; no Ciclo 3+, bloqueio não-P0 fora de §4 vai ao PO para correção objetiva ou waiver.",
+        "output_artifact": null
+      }
+    },
+    {
+      "id": "n_release",
+      "shape": "action",
+      "label": "Lote, verify-bundle & Deploy",
+      "sublabel": "Trava Regra 6 + merge/deploy (SRE + Auditor Infra quando aplicável)",
+      "actor": "Release Manager / Infra",
+      "actor_color": "#06b6d4",
+      "branch_tags": ["all", "new_task"],
+      "x": 760,
+      "y": 1765,
+      "orca_action": "aihaus-factory verify-bundle + Bot RM / Squad Infra",
+      "open_question": null,
+      "icm_binding": {
+        "role": "release_manager",
+        "workflow": null,
+        "policies": [
+          {
+            "file": "core/governance/branches.md",
+            "section": "Lotes e trava local",
+            "why": "Reprovar commit/cherry-pick/squash fora do manifesto do lote."
+          },
+          {
+            "file": "core/governance/POLICY.md",
+            "section": "Ficou pronto, sobe",
+            "why": "Promover assim que gates estiverem verdes sem janelas artificiais."
+          }
+        ],
+        "process_step": "Aplica trava local verify-bundle, integra por prontidão e coordena SRE + Auditor Infra quando houver servidor.",
+        "output_artifact": {
+          "artifact": "Plano e recibo de lote",
+          "location": "Estado externo L4",
+          "format": "JSON (manifesto + verificação)"
+        }
+      }
+    },
+    {
+      "id": "n_p02",
+      "shape": "action",
+      "label": "Limpeza P0.2 & Baixa Adm.",
+      "sublabel": "Remove worktree descartável, grava recibo L4, SM dá baixa na fila",
+      "actor": "Tech Lead + SM",
+      "actor_color": "#10b981",
+      "branch_tags": ["all", "new_task"],
+      "x": 760,
+      "y": 1880,
+      "orca_action": "aihaus-factory p02 + orca worktree rm + baixa SM",
+      "open_question": null,
+      "icm_binding": {
+        "role": "scrum_master",
+        "workflow": "p02",
+        "policies": [
+          {
+            "file": "core/governance/fluxo-enxuto.md",
+            "section": "Saneamento e fechamento P0.2",
+            "why": "Separar limpeza técnica (Tech Lead) de baixa administrativa (SM)."
+          }
+        ],
+        "process_step": "Tech Lead limpa worktree descartável e grava recibo P0.2 preservando branch; só então SM dá baixa na fila.",
+        "output_artifact": {
+          "artifact": "Recibo Final P0.2",
+          "location": "Estado externo L4",
+          "format": "Markdown + JSON"
+        }
+      }
+    },
+    {
+      "id": "n_fim_entregue",
+      "shape": "pill",
+      "label": "Entrega Consolidada ao Titular",
+      "sublabel": "Recibo final, SHA, evidências e itens de backlog sugerido",
+      "actor": "PO → PM Global → Titular",
+      "actor_color": "#14b8a6",
+      "branch_tags": ["all", "new_task"],
+      "x": 760,
+      "y": 1995,
+      "orca_action": "PO consolida e devolve resultado final ao PM Global/Titular",
+      "open_question": null,
+      "icm_binding": {
+        "role": "po",
+        "workflow": null,
+        "policies": [],
+        "process_step": "Devolve entrega consolidada ao PM Global e a Titular com SHA, evidências e backlog sugerido.",
+        "output_artifact": {
+          "artifact": "Entrega consolidada",
+          "location": "Chat PM Global / L4",
+          "format": "Resumo final"
+        }
+      }
+    }
+  ],
+  "edges": [
+    { "id": "e01", "from": "n_owner", "to": "n_pm_chat", "label": "Mensagem", "tone": "default", "branch_tags": ["all", "tracking", "new_task"] },
+    { "id": "e02", "from": "n_pm_chat", "to": "n_dec_tipo", "label": "Classifica", "tone": "default", "branch_tags": ["all", "tracking", "new_task"] },
+    { "id": "e03", "from": "n_dec_tipo", "to": "n_acomp_check", "label": "Acompanhamento", "tone": "track", "branch_tags": ["all", "tracking"] },
+    { "id": "e04", "from": "n_acomp_check", "to": "n_dec_acomp_ok", "label": "Confere estado", "tone": "track", "branch_tags": ["all", "tracking"] },
+    { "id": "e05", "from": "n_dec_acomp_ok", "to": "n_acomp_resp", "label": "Não (já basta)", "tone": "yes", "branch_tags": ["all", "tracking"] },
+    { "id": "e06", "from": "n_dec_acomp_ok", "to": "n_acomp_po", "label": "Sim (detalhe)", "tone": "warn", "branch_tags": ["all", "tracking", "discuss"] },
+    { "id": "e07", "from": "n_acomp_po", "to": "n_acomp_resp", "label": "Status PO", "tone": "track", "branch_tags": ["all", "tracking"] },
+    { "id": "e08", "from": "n_dec_tipo", "to": "n_dec_wt_timing", "label": "Tarefa nova", "tone": "yes", "branch_tags": ["all", "new_task"] },
+    { "id": "e09", "from": "n_dec_wt_timing", "to": "n_open_chat_task", "label": "Pós-Peneiras (rec.) / Imediata", "tone": "warn", "branch_tags": ["all", "new_task", "discuss"] },
+    { "id": "e10", "from": "n_open_chat_task", "to": "n_po_intake", "label": "Dispara pro PO", "tone": "default", "branch_tags": ["all", "new_task"] },
+    { "id": "e11", "from": "n_trig_auto", "to": "n_po_intake", "label": "Evento / {{owner_prefix}}", "tone": "parallel", "branch_tags": ["all", "new_task", "discuss"] },
+    { "id": "e12", "from": "n_po_intake", "to": "n_tl_refina", "label": "Demanda admitida", "tone": "default", "branch_tags": ["all", "new_task"] },
+    { "id": "e13", "from": "n_tl_refina", "to": "n_dec_faixa", "label": "Avalia risco", "tone": "default", "branch_tags": ["all", "new_task"] },
+    { "id": "e14", "from": "n_dec_faixa", "to": "n_peneira_1", "label": "Faixa 1 (direto)", "tone": "yes", "branch_tags": ["all", "new_task"] },
+    { "id": "e15", "from": "n_dec_faixa", "to": "n_prevoo_3", "label": "Faixa 2 / 3", "tone": "warn", "branch_tags": ["all", "new_task"] },
+    { "id": "e16", "from": "n_prevoo_3", "to": "n_peneira_1", "label": "Contrato de Aceite", "tone": "parallel", "branch_tags": ["all", "new_task"] },
+    { "id": "e17", "from": "n_peneira_1", "to": "n_dec_peneira_2", "label": "Dúvidas filtradas", "tone": "default", "branch_tags": ["all", "new_task"] },
+    { "id": "e18", "from": "n_dec_peneira_2", "to": "n_needs_you", "label": "Sim (§4 / Negócio)", "tone": "warn", "branch_tags": ["all", "new_task", "discuss"] },
+    { "id": "e19", "from": "n_needs_you", "to": "n_open_wt_dev", "label": "Titular aprovou", "tone": "yes", "branch_tags": ["all", "new_task"] },
+    { "id": "e20", "from": "n_dec_peneira_2", "to": "n_open_wt_dev", "label": "Não (autônomo)", "tone": "yes", "branch_tags": ["all", "new_task"] },
+    { "id": "e21", "from": "n_open_wt_dev", "to": "n_tribunal", "label": "SHA limpo + testes", "tone": "default", "branch_tags": ["all", "new_task"] },
+    { "id": "e22", "from": "n_tribunal", "to": "n_dec_tribunal", "label": "3 pareceres", "tone": "parallel", "branch_tags": ["all", "new_task"] },
+    { "id": "e23", "from": "n_dec_tribunal", "to": "n_dec_ciclo3", "label": "Fail (P0/P1)", "tone": "no", "branch_tags": ["all", "new_task"] },
+    { "id": "e24", "from": "n_dec_ciclo3", "to": "n_open_wt_dev", "label": "Retrabalho Delta-Only", "tone": "no", "branch_tags": ["all", "new_task"] },
+    { "id": "e25", "from": "n_dec_ciclo3", "to": "n_release", "label": "Waiver PO (não-P0)", "tone": "warn", "branch_tags": ["all", "new_task"] },
+    { "id": "e26", "from": "n_dec_tribunal", "to": "n_release", "label": "Pass / Pass c/ notas", "tone": "yes", "branch_tags": ["all", "new_task"] },
+    { "id": "e27", "from": "n_release", "to": "n_p02", "label": "Publicado", "tone": "yes", "branch_tags": ["all", "new_task"] },
+    { "id": "e28", "from": "n_p02", "to": "n_fim_entregue", "label": "Recibo P0.2", "tone": "yes", "branch_tags": ["all", "new_task"] }
+  ]
+}

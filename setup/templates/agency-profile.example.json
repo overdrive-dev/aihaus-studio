@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "owner_display_name": "Titular",
+  "default_owner_prefix": ":AIH",
+  "primary_harness": "orca",
+  "vault_dir": "~/.aihaus-vault",
+  "pilot_project_id": "studio-portal",
+  "organizations": [
+    {
+      "id": "atlas",
+      "name": "Atlas",
+      "org_mode": "org_multi",
+      "owner_prefix": "OWN:",
+      "horizontal_agents": ["sre_infra", "auditor_infra"],
+      "projects": [
+        {
+          "id": "atlas-coreapp",
+          "name": "CoreApp",
+          "repo_path": "/caminho/para/coreapp",
+          "profile": "complexo",
+          "tracker": "external",
+          "envs": ["dev", "staging", "prod"],
+          "sensitive_paths": ["rls/", "auth/", "migrations/", "billing/"]
+        }
+      ]
+    },
+    {
+      "id": "studio",
+      "name": "Studio",
+      "org_mode": "org_multi",
+      "owner_prefix": ":AIH",
+      "horizontal_agents": ["sre_infra", "auditor_infra"],
+      "projects": [
+        {
+          "id": "studio-portal",
+          "name": "Portal",
+          "repo_path": "/caminho/para/portal",
+          "profile": "padrao",
+          "tracker": "native",
+          "envs": ["homolog", "prod"],
+          "sensitive_paths": ["auth/", "storage/", "billing/", "migrations/"]
+        }
+      ]
+    },
+    {
+      "id": "commerce",
+      "name": "Commerce",
+      "org_mode": "isolado",
+      "owner_prefix": ":AIH",
+      "horizontal_agents": [],
+      "projects": [
+        {
+          "id": "commerce-oms",
+          "name": "OMS",
+          "repo_path": "/caminho/para/oms",
+          "profile": "padrao",
+          "tracker": "native",
+          "envs": ["homolog", "prod"],
+          "sensitive_paths": ["fiscal/", "payments/", "orders/", "migrations/"]
+        }
+      ]
+    },
+    {
+      "id": "pessoal",
+      "name": "Pessoal",
+      "org_mode": "isolado",
+      "owner_prefix": ":AIH",
+      "horizontal_agents": [],
+      "projects": [
+        {
+          "id": "personal-simple",
+          "name": "App Pessoal",
+          "repo_path": "/caminho/para/app-pessoal",
+          "profile": "simples",
+          "tracker": "native",
+          "envs": ["main"],
+          "sensitive_paths": ["auth/", ".env"]
+        }
+      ]
+    }
+  ],
+  "active_routines_phase": "pilot_only"
+}

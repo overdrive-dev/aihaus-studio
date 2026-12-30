@@ -1,0 +1,9 @@
+dist/compiled-icm/
+tmp/
+*.log
+.aihaus-vault/
+*.enc.json
+agency-profile.local.json
+.env
+.env.*
+!.env.example

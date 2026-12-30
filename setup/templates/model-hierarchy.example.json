@@ -1,0 +1,112 @@
+{
+  "schema_version": 1,
+  "note": "Substitua os provedores/modelos sintéticos pelos modelos autorizados da sua assinatura/API. Mantenha provedores diferentes entre primary e backup_1 e nunca reduza o piso critical/xhigh.",
+  "chain_positions": {
+    "1": "primary",
+    "2": "backup_1",
+    "3": "backup_2"
+  },
+  "policy": {
+    "extra_cost_allowed": false,
+    "critical_floor_inviolable": true,
+    "provider_diversity_preferred": true,
+    "return_when_normalized": "primary_normalized"
+  },
+  "roles": {
+    "pm_global": {
+      "agent_tier": "standard",
+      "reasoning_effort": "high",
+      "primary": { "provider": "provider-a", "model": "standard-model", "reasoningEffort": "high" },
+      "backupModels": {
+        "automatic": true,
+        "order": [
+          { "provider": "provider-b", "model": "standard-model", "reasoningEffort": "high" },
+          { "provider": "provider-c", "model": "standard-model", "reasoningEffort": "high" }
+        ]
+      }
+    },
+    "optimizer": {
+      "agent_tier": "standard",
+      "reasoning_effort": "high",
+      "primary": { "provider": "provider-b", "model": "standard-model", "reasoningEffort": "high" },
+      "backupModels": {
+        "automatic": true,
+        "order": [
+          { "provider": "provider-a", "model": "standard-model", "reasoningEffort": "high" },
+          { "provider": "provider-c", "model": "standard-model", "reasoningEffort": "high" }
+        ]
+      }
+    },
+    "dev": {
+      "agent_tier": "critical",
+      "reasoning_effort": "xhigh",
+      "primary": { "provider": "provider-a", "model": "critical-model", "reasoningEffort": "xhigh" },
+      "backupModels": {
+        "automatic": true,
+        "order": [
+          { "provider": "provider-b", "model": "critical-model", "reasoningEffort": "xhigh" },
+          { "provider": "provider-c", "model": "critical-model", "reasoningEffort": "xhigh" }
+        ]
+      }
+    },
+    "reviewer": {
+      "agent_tier": "standard",
+      "reasoning_effort": "high",
+      "primary": { "provider": "provider-b", "model": "standard-model", "reasoningEffort": "high" },
+      "backupModels": {
+        "automatic": true,
+        "order": [
+          { "provider": "provider-a", "model": "standard-model", "reasoningEffort": "high" },
+          { "provider": "provider-c", "model": "standard-model", "reasoningEffort": "high" }
+        ]
+      }
+    },
+    "cybersec": {
+      "agent_tier": "critical",
+      "reasoning_effort": "xhigh",
+      "primary": { "provider": "provider-c", "model": "critical-model", "reasoningEffort": "xhigh" },
+      "backupModels": {
+        "automatic": true,
+        "order": [
+          { "provider": "provider-a", "model": "critical-model", "reasoningEffort": "xhigh" },
+          { "provider": "provider-b", "model": "critical-model", "reasoningEffort": "xhigh" }
+        ]
+      }
+    },
+    "sre_infra": {
+      "agent_tier": "critical",
+      "reasoning_effort": "xhigh",
+      "primary": { "provider": "provider-b", "model": "critical-model", "reasoningEffort": "xhigh" },
+      "backupModels": {
+        "automatic": true,
+        "order": [
+          { "provider": "provider-a", "model": "critical-model", "reasoningEffort": "xhigh" },
+          { "provider": "provider-c", "model": "critical-model", "reasoningEffort": "xhigh" }
+        ]
+      }
+    },
+    "auditor_infra": {
+      "agent_tier": "critical",
+      "reasoning_effort": "xhigh",
+      "primary": { "provider": "provider-c", "model": "critical-model", "reasoningEffort": "xhigh" },
+      "backupModels": {
+        "automatic": true,
+        "order": [
+          { "provider": "provider-a", "model": "critical-model", "reasoningEffort": "xhigh" },
+          { "provider": "provider-b", "model": "critical-model", "reasoningEffort": "xhigh" }
+        ]
+      }
+    },
+    "watcher": {
+      "agent_tier": "light",
+      "reasoning_effort": "low",
+      "primary": { "provider": "provider-a", "model": "light-model", "reasoningEffort": "low" },
+      "backupModels": {
+        "automatic": true,
+        "order": [
+          { "provider": "provider-b", "model": "light-model", "reasoningEffort": "low" }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,946 @@
+/* Pure ICM engine shared between Node CLI and standalone browser HTML.
+ * Zero Node-specific imports so it runs verbatim inside dist/aihaus-studio.html.
+ */
+
+const ROLE_FLOORS = {
+  dev: "xhigh",
+  cybersec: "xhigh",
+  sre_infra: "xhigh",
+  auditor_infra: "xhigh",
+  pm_global: "high",
+  po: "high",
+  scrum_master: "high",
+  tech_lead: "high",
+  reviewer: "high",
+  qa: "high",
+  release_manager: "high",
+  watcher: "low",
+};
+
+const KNOWN_MODEL_ROLES = Object.keys(ROLE_FLOORS);
+const VALID_TIERS = ["light", "standard", "critical"];
+const VALID_EFFORTS = ["low", "high", "xhigh"];
+const POLICY_DOC_RE = /^core\/(?:governance|models)\/(?!CONTEXT\.md$)[a-z0-9_.-]+\.md$/i;
+const POLICY_PATH_RE = /^core\/(?:governance|models)\/(?!CONTEXT\.md$)[a-z0-9_.-]+\.(?:md|json)$/i;
+const CONTRACT_PATH_RE = /^core\/(?:roles|workflows)\/(?!CONTEXT\.md$)[a-z0-9_-]+\.md$/;
+const DIRECT_LINK_RE = /\[[^\]\n]+\]\((?:<([^>\n]+)>|([^\s)]+))\)/g;
+const SECRET_PATTERNS = [
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,
+  /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}\b/,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bxox[baprs]-[A-Za-z0-9-]{20,}\b/,
+];
+
+export function estimateTokens(text) {
+  const trimmed = String(text ?? "").trim();
+  return Math.ceil((trimmed ? trimmed.split(/\s+/u).length : 0) * 1.3);
+}
+
+export function lineCount(text) {
+  if (!text) return 0;
+  const normalized = String(text).replace(/\r\n/g, "\n");
+  const body = normalized.endsWith("\n") ? normalized.slice(0, -1) : normalized;
+  return body.split("\n").length;
+}
+
+export function headingKey(value) {
+  return String(value ?? "")
+    .replace(/^\s*#+\s*|^\s*#\s*|\s*#+\s*$/g, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+    .replace(/\s+/gu, "-");
+}
+
+function markdownLines(text) {
+  const lines = [];
+  let fence = "";
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const marker = /^ {0,3}([`]{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) {
+        fence = "";
+      }
+    } else if (marker) {
+      fence = marker[1];
+    } else {
+      lines.push(line);
+    }
+  }
+  return lines;
+}
+
+function documentLinks(lines) {
+  return [...lines.join("\n").matchAll(DIRECT_LINK_RE)].map((match) => match[1] ?? match[2]);
+}
+
+function normalizePosix(p) {
+  const isAbs = p.startsWith("/");
+  const parts = p.split("/");
+  const out = [];
+  for (const part of parts) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (out.length && out[out.length - 1] !== "..") out.pop();
+      else if (!isAbs) out.push("..");
+    } else {
+      out.push(part);
+    }
+  }
+  return (isAbs ? "/" : "") + out.join("/");
+}
+
+function posixDirname(p) {
+  const idx = p.lastIndexOf("/");
+  return idx <= 0 ? (idx === 0 ? "/" : ".") : p.slice(0, idx);
+}
+
+function posixRelative(fromDir, toFile) {
+  const a = normalizePosix(fromDir).split("/").filter(Boolean);
+  const b = normalizePosix(toFile).split("/").filter(Boolean);
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+  const ups = a.slice(i).map(() => "..");
+  const rest = b.slice(i);
+  const joined = [...ups, ...rest].join("/");
+  return joined || ".";
+}
+
+export function relativePolicyHref(fromFile, policyFile, anchor = "") {
+  const base = posixRelative(posixDirname(fromFile), policyFile);
+  return anchor ? `${base}#${anchor}` : base;
+}
+
+function fileLayer(file) {
+  if (file === "AGENTS.md" || file === "CLAUDE.md" || file === "BOOTSTRAP.md") return 0;
+  if (/^core\/(?:[a-z]+\/)?CONTEXT\.md$/.test(file)) return 1;
+  if (CONTRACT_PATH_RE.test(file)) return 2;
+  if (POLICY_PATH_RE.test(file)) return 3;
+  return null;
+}
+
+function forwardPointer(from, to) {
+  const source = fileLayer(from);
+  const target = fileLayer(to);
+  if (source === 0) return to === "core/CONTEXT.md";
+  if (source === 1) {
+    return target === 2 || target === 3 || (from === "core/CONTEXT.md" && target === 1 && to !== "core/CONTEXT.md");
+  }
+  if (source === 2 || source === 3) return target === 3;
+  return true;
+}
+
+function localReference(link, from) {
+  const sep = link.indexOf("#");
+  const location = sep < 0 ? link : link.slice(0, sep);
+  try {
+    const section = sep < 0 ? "" : decodeURIComponent(link.slice(sep + 1));
+    if (!location) return section ? { name: from, section } : null;
+    if (/^https?:/i.test(location) || /^mailto:/i.test(location)) return null;
+    if (location.includes("{{")) return null;
+    const raw = decodeURIComponent(location).replace(/^\.\//, "");
+    if (!/^[a-z0-9._/-]+$/i.test(raw) || raw.startsWith("/")) return null;
+    const pkgRel = raw.startsWith("core/") || raw.startsWith("adapters/")
+      || /^(?:AGENTS\.md|CLAUDE\.md|BOOTSTRAP\.md|INSTALL\.md|README\.md|manifest\.json)$/.test(raw);
+    const name = normalizePosix(pkgRel ? raw : `${posixDirname(from)}/${raw}`);
+    if (name === ".." || name.startsWith("../")) return null;
+    return { name, section };
+  } catch {
+    return null;
+  }
+}
+
+function containsCycle(edgeMap) {
+  const active = new Set();
+  const done = new Set();
+  function visit(node) {
+    if (active.has(node)) return true;
+    if (done.has(node)) return false;
+    active.add(node);
+    for (const target of edgeMap.get(node) ?? []) {
+      if (visit(target)) return true;
+    }
+    active.delete(node);
+    done.add(node);
+    return false;
+  }
+  return [...edgeMap.keys()].some(visit);
+}
+
+function duplicatePolicy(l0Text, policyText) {
+  const normalize = (text) => String(text ?? "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const words = normalize(l0Text);
+  const source = " " + normalize(policyText).join(" ") + " ";
+  const win = 16;
+  for (let i = 0; i + win <= words.length; i += 1) {
+    if (source.includes(" " + words.slice(i, i + win).join(" ") + " ")) return true;
+  }
+  return false;
+}
+
+function hasInlineSecret(text) {
+  return SECRET_PATTERNS.some((re) => re.test(String(text ?? "")));
+}
+
+function sanitizeNoH2(text) {
+  return String(text ?? "").replace(/^ {0,3}##(?=[ \t])/gm, "###");
+}
+
+function contractFileOf(node) {
+  if (node?.icm?.file) return node.icm.file;
+  if (node?.kind === "role") return `core/roles/${node.id}.md`;
+  if (node?.kind === "workflow") return `core/workflows/${node.id}.md`;
+  return null;
+}
+
+function nodeByIdMap(graph) {
+  const map = new Map();
+  for (const n of graph.nodes ?? []) map.set(n.id, n);
+  return map;
+}
+
+function escapeCell(value) {
+  return String(value ?? "").replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim();
+}
+
+export function renderL2Contract(node, graph) {
+  const nodes = nodeByIdMap(graph);
+  const fromFile = contractFileOf(node);
+  const reads = (graph.edges ?? []).filter((e) => e.kind === "reads_policy" && e.from === node.id);
+  const produces = (graph.edges ?? []).filter((e) => e.kind === "produces" && e.from === node.id);
+
+  const inputRows = reads.map((edge) => {
+    const target = nodes.get(edge.to);
+    const meta = edge.policy_meta ?? {};
+    const targetFile = target?.icm?.file ?? String(edge.to ?? "");
+    const section = meta.section ?? "";
+    const anchor = meta.anchor ?? headingKey(section);
+    const href = targetFile ? relativePolicyHref(fromFile, targetFile, anchor) : "";
+    const sourceLabel = meta.source_label ?? target?.icm?.short_label ?? target?.label ?? edge.to;
+    const sourceCell = href ? `[${escapeCell(sourceLabel)}](${href})` : escapeCell(sourceLabel);
+    const fileCell = `\`${escapeCell(targetFile)}\``;
+    const whyCell = escapeCell(meta.why ?? edge.label ?? "Norma aplicável.");
+    return `| ${sourceCell} | ${fileCell} | ${escapeCell(section)} | ${whyCell} |`;
+  });
+
+  const outputRows = produces.map((edge) => {
+    const target = nodes.get(edge.to);
+    const meta = edge.output_meta ?? {};
+    const artifact = meta.artifact ?? target?.label ?? edge.to;
+    const location = meta.location ?? target?.icm?.default_location ?? "Estado externo do run";
+    const format = meta.format ?? target?.icm?.default_format ?? "JSON";
+    return `| ${escapeCell(artifact)} | ${escapeCell(location)} | ${escapeCell(format)} |`;
+  });
+
+  const lines = [`# ${node.label}`, "", "## Inputs", ""];
+  if (inputRows.length) {
+    lines.push("| Source | File | Section | Why |");
+    lines.push("| --- | --- | --- | --- |");
+    lines.push(...inputRows);
+  }
+  const inputsNotes = sanitizeNoH2(node.icm?.inputs_notes ?? "").trim();
+  if (inputsNotes) {
+    if (inputRows.length) lines.push("");
+    lines.push(inputsNotes);
+  }
+
+  lines.push("", "## Process", "");
+  const proc = sanitizeNoH2(node.icm?.process ?? "").trim();
+  if (proc) lines.push(proc);
+
+  lines.push("", "## Outputs", "");
+  if (outputRows.length) {
+    lines.push("| Artifact | Location | Format |");
+    lines.push("| --- | --- | --- |");
+    lines.push(...outputRows);
+  }
+  const outputsNotes = sanitizeNoH2(node.icm?.outputs_notes ?? "").trim();
+  if (outputsNotes) {
+    if (outputRows.length) lines.push("");
+    lines.push(outputsNotes);
+  }
+
+  return lines.join("\n") + "\n";
+}
+
+export function renderRootContext(graph) {
+  const roles = (graph.nodes ?? []).filter((n) => n.kind === "role");
+  const workflows = (graph.nodes ?? []).filter((n) => n.kind === "workflow");
+  const policies = (graph.nodes ?? []).filter((n) => n.kind === "policy");
+  const intro = graph.context_meta?.root_intro
+    ?? "Siga uma rota direta desta página. As políticas são consultadas sob demanda. Estado e evidências ficam na área externa do run.";
+
+  const lines = [
+    "# Índice do núcleo",
+    "",
+    intro,
+    "",
+    "| Papel | Contrato |",
+    "| --- | --- |",
+  ];
+  for (const r of roles) {
+    const key = r.icm?.route_key ?? r.id;
+    const rel = contractFileOf(r).replace(/^core\//, "");
+    lines.push(`| ${key} | [${r.label}](${rel}) |`);
+  }
+
+  lines.push("", "| Etapa | Contrato |", "| --- | --- |");
+  for (const w of workflows) {
+    const key = w.icm?.route_key ?? w.id;
+    const rel = contractFileOf(w).replace(/^core\//, "");
+    lines.push(`| ${key} | [${w.label}](${rel}) |`);
+  }
+
+  const configuredLinks = graph.context_meta?.root_policy_links;
+  let footerLinks;
+  if (Array.isArray(configuredLinks) && configuredLinks.length) {
+    footerLinks = configuredLinks.map((item) => `[${item.label}](${item.file.replace(/^core\//, "")})`);
+  } else {
+    footerLinks = policies.map((p) => {
+      const label = p.icm?.short_label ?? p.label;
+      const rel = String(p.icm?.file ?? "").replace(/^core\//, "");
+      return `[${label}](${rel})`;
+    });
+    footerLinks.push("[Hierarquia](models/hierarchy.json)");
+  }
+
+  lines.push("", footerLinks.join(" · "));
+  return lines.join("\n") + "\n";
+}
+
+function joinListPt(items) {
+  if (items.length <= 1) return items[0] ?? "";
+  return items.slice(0, -1).join(", ") + " e " + items[items.length - 1];
+}
+
+export function renderDomainContexts(graph) {
+  const roles = (graph.nodes ?? []).filter((n) => n.kind === "role");
+  const workflows = (graph.nodes ?? []).filter((n) => n.kind === "workflow");
+  const policies = (graph.nodes ?? []).filter((n) => n.kind === "policy");
+  const govPolicies = policies.filter((p) => String(p.icm?.file ?? "").startsWith("core/governance/"));
+  const modelPolicies = policies.filter((p) => String(p.icm?.file ?? "").startsWith("core/models/"));
+
+  // core/roles/CONTEXT.md
+  const roleById = new Map(roles.map((r) => [r.id, r]));
+  const usedRoles = new Set();
+  const roleLines = [
+    "# Papéis",
+    "",
+    graph.context_meta?.roles_intro ?? "Este índice permite localizar os contratos pelo papel.",
+    "",
+  ];
+  const groups = graph.context_meta?.role_groups ?? [
+    { id: "coord", label: "Coordenação", roles: ["pm_global", "po", "scrum_master", "tech_lead", "release_manager"] },
+    { id: "exec", label: "Execução", roles: ["dev", "sre_infra", "watcher"] },
+    { id: "review", label: "Avaliação independente", roles: ["reviewer", "qa", "cybersec", "auditor_infra"] },
+  ];
+  for (const g of groups) {
+    const items = [];
+    for (const rid of g.roles) {
+      const r = roleById.get(rid);
+      if (!r) continue;
+      usedRoles.add(rid);
+      const fname = contractFileOf(r).replace(/^core\/roles\//, "");
+      items.push(`[${r.label}](${fname})`);
+    }
+    if (items.length) roleLines.push(`- ${g.label}. ${joinListPt(items)}.`);
+  }
+  const leftover = roles.filter((r) => !usedRoles.has(r.id));
+  if (leftover.length) {
+    const items = leftover.map((r) => `[${r.label}](${contractFileOf(r).replace(/^core\/roles\//, "")})`);
+    roleLines.push(`- Outros. ${joinListPt(items)}.`);
+  }
+  roleLines.push(
+    "",
+    graph.context_meta?.roles_footer
+      ?? "Consulte a [política de modelos](../models/POLICY.md) para configurar o esforço e a hierarquia de cada papel.",
+  );
+
+  // core/workflows/CONTEXT.md
+  const wfLines = ["# Etapas", ""];
+  for (const w of workflows) {
+    const fname = contractFileOf(w).replace(/^core\/workflows\//, "");
+    const summary = (w.icm?.summary_line ?? "contrato operacional da etapa.").trim();
+    const sep = summary.endsWith(".") ? "" : ".";
+    wfLines.push(`- [${w.label}](${fname}) ${summary}${sep}`);
+  }
+
+  // core/governance/CONTEXT.md
+  const govLines = ["# Governança", ""];
+  for (const p of govPolicies) {
+    const fname = String(p.icm?.file ?? "").replace(/^core\/governance\//, "");
+    const label = p.icm?.short_label ?? p.label;
+    const summary = (p.icm?.summary_line ?? "política normativa do núcleo.").trim();
+    const sep = summary.endsWith(".") ? "" : ".";
+    govLines.push(`- [${label}](${fname}) ${summary}${sep}`);
+  }
+
+  // core/models/CONTEXT.md
+  const modelPolicyLinks = modelPolicies.map((p) => {
+    const fname = String(p.icm?.file ?? "").replace(/^core\/models\//, "");
+    return `[política agnóstica](${fname})`;
+  });
+  const modelLines = [
+    "# Modelos",
+    "",
+    graph.context_meta?.models_intro
+      ?? `Abra a ${modelPolicyLinks[0] ?? "[política agnóstica](POLICY.md)"} para entender esforço, piso e seleção de reservas. Consulte a [hierarquia em JSON](hierarchy.json) para ler o contrato por papel.`,
+  ];
+
+  return {
+    "core/roles/CONTEXT.md": roleLines.join("\n") + "\n",
+    "core/workflows/CONTEXT.md": wfLines.join("\n") + "\n",
+    "core/governance/CONTEXT.md": govLines.join("\n") + "\n",
+    "core/models/CONTEXT.md": modelLines.join("\n") + "\n",
+  };
+}
+
+export function renderL0Agents(graph) {
+  const title = graph.l0?.title ?? "AIHAUS Factory";
+  const body = String(graph.l0?.body ?? "").trim();
+  const content = body.startsWith("# ") ? body : `# ${title}\n\n${body}`;
+  const pointer = String(graph.l0?.claude_pointer ?? "@./AGENTS.md").trim();
+  return {
+    "core/roles/templates/AGENTS.md": content + "\n",
+    "core/roles/templates/CLAUDE.md": pointer + "\n",
+  };
+}
+
+function defaultModelForRole(roleId, catalog) {
+  const floor = ROLE_FLOORS[roleId] ?? "high";
+  const tier = floor === "xhigh" ? "critical" : floor === "low" ? "light" : "standard";
+  const options = (catalog ?? []).filter((m) => m.tier === tier && m.reasoningEfforts.includes(floor));
+  const first = options[0] ?? { provider: "fixture-alpha", model: `fixture-${tier}` };
+  const backups = options.slice(1, 3).map((m) => ({
+    provider: m.provider,
+    model: m.model,
+    reasoningEffort: floor,
+  }));
+  return {
+    agent_tier: tier,
+    reasoning_effort: floor,
+    backup_hierarchy: [1, 2, 3],
+    provider: first.provider,
+    model: first.model,
+    reasoningEffort: floor,
+    providerAccountId: null,
+    backupModels: { automatic: true, order: backups },
+  };
+}
+
+export function renderModelHierarchy(graph) {
+  const catalog = graph.model_catalog?.catalog ?? [];
+  const chainPositions = graph.model_catalog?.chain_positions ?? { "1": "primary", "2": "backup_1", "3": "backup_2" };
+  const roles = {};
+  for (const node of graph.nodes ?? []) {
+    if (node.kind !== "role") continue;
+    const key = node.icm?.route_key ?? node.id;
+    const model = node.model ? JSON.parse(JSON.stringify(node.model)) : defaultModelForRole(key, catalog);
+    roles[key] = model;
+  }
+  return JSON.stringify(
+    {
+      schema_version: 1,
+      chain_positions: chainPositions,
+      catalog,
+      roles,
+    },
+    null,
+    2,
+  ) + "\n";
+}
+
+function safeShellArg(value) {
+  return `"${String(value ?? "").replace(/"/g, '\\"')}"`;
+}
+
+export function renderOrcaBlueprint(graph) {
+  const nodes = graph.nodes ?? [];
+  const edges = graph.edges ?? [];
+  const bots = [];
+  const workers = [];
+  const automations = [];
+  const decisionGates = [];
+  const tools = [];
+  const dryRunCommands = [];
+
+  for (const n of nodes) {
+    const o = n.orca ?? {};
+    const rk = o.runtime_kind;
+    if (rk === "bot" && n.kind === "role") {
+      const roleKey = n.icm?.route_key ?? n.id;
+      const questions = o.questions_mode ?? (roleKey === "po" || roleKey === "pm_global" ? "needs-you" : "chat");
+      const codeWork = o.code_work ?? (roleKey === "tech_lead" ? "workers" : "self");
+      const purpose = o.purpose ?? `Papel ${n.label} da Fábrica AIHAUS (rota ICM: ${roleKey}).`;
+      bots.push({
+        id: roleKey,
+        name: n.label,
+        agent_cli: o.agent_cli ?? "claude",
+        model_tier: n.model?.agent_tier ?? "standard",
+        reasoning_effort: n.model?.reasoningEffort ?? n.model?.reasoning_effort ?? "high",
+        questions_mode: questions,
+        code_work: codeWork,
+        purpose,
+        soul_pointer: `Papel ativo: \`${roleKey}\`. Abra \`core/CONTEXT.md\` e siga a rota direta para \`${contractFileOf(n)}\`.`,
+      });
+      dryRunCommands.push(
+        `orca bot create --offer --name ${safeShellArg(n.label)} --purpose ${safeShellArg(purpose)} --agent ${o.agent_cli ?? "claude"} --effort ${n.model?.reasoningEffort ?? n.model?.reasoning_effort ?? "high"}`,
+      );
+      if (questions === "needs-you" || codeWork === "workers") {
+        dryRunCommands.push(
+          `orca bot set --bot ${safeShellArg(n.label)} --code-work ${codeWork} --questions ${questions}`,
+        );
+      }
+    } else if (rk === "worker" && n.kind === "role") {
+      const roleKey = n.icm?.route_key ?? n.id;
+      workers.push({
+        id: roleKey,
+        name: n.label,
+        agent_cli: o.agent_cli ?? "codex",
+        model_tier: n.model?.agent_tier ?? "standard",
+        reasoning_effort: n.model?.reasoningEffort ?? n.model?.reasoning_effort ?? "high",
+        contract: contractFileOf(n),
+        worktree_mode: roleKey === "dev" ? "new-child" : "current-readonly",
+      });
+    } else if (rk === "automation") {
+      const trigger = o.automation_trigger ?? "*/10 * * * *";
+      const precheck = o.precheck_cmd ?? "node bin/aihaus-factory.mjs watchdog --dry-run";
+      automations.push({
+        id: n.id,
+        name: n.label,
+        trigger,
+        precheck_cmd: precheck,
+        agent_cli: o.agent_cli ?? "claude",
+        contract: contractFileOf(n),
+      });
+      dryRunCommands.push(
+        `orca automations create --name ${safeShellArg(n.label)} --trigger ${safeShellArg(trigger)} --precheck ${safeShellArg(precheck)} --provider ${o.agent_cli ?? "claude"} --prompt ${safeShellArg(`Execute o contrato ${contractFileOf(n) ?? n.id} apenas quando o precheck retornar saída não vazia.`)}`,
+      );
+    } else if (rk === "gate_needs_you" || n.kind === "gate") {
+      decisionGates.push({
+        id: n.id,
+        name: n.label,
+        gate_kind: n.icm?.gate_kind ?? "decision",
+        needs_you: rk === "gate_needs_you",
+        decision_rule: n.icm?.decision_rule ?? "",
+      });
+    } else if (n.kind === "tool") {
+      tools.push({
+        id: n.id,
+        name: n.label,
+        command: n.icm?.command ?? "",
+        zero_llm: n.icm?.zero_llm !== false,
+      });
+    }
+  }
+
+  const transitions = edges
+    .filter((e) => e.kind === "flow" || e.kind === "uses_tool")
+    .map((e) => ({
+      id: e.id,
+      from: e.from,
+      to: e.to,
+      kind: e.kind,
+      label: e.label ?? "",
+      condition: e.condition ?? null,
+    }));
+
+  const blueprint = {
+    schema_version: 1,
+    adapter: "orca",
+    generated_from: {
+      name: graph.meta?.name ?? "AIHAUS Factory",
+      version: graph.meta?.version ?? "0.1.0",
+      source_factory_version: graph.meta?.source_factory_version ?? "0.3.0",
+    },
+    isolation: {
+      core_agnostic: true,
+      no_orca_in_core: true,
+    },
+    bots,
+    workers,
+    automations,
+    decision_gates: decisionGates,
+    tools,
+    transitions,
+    dry_run_commands: dryRunCommands,
+  };
+
+  const skillLines = [
+    "---",
+    "name: aihaus-factory",
+    `description: "Adaptador Orca da Fábrica AIHAUS (${graph.meta?.version ?? "0.1.0"}): bots enxutos, workers efêmeros, Needs you para Peneira 2 e vigia zero-LLM."`,
+    "---",
+    "",
+    "# AIHAUS Factory — Adaptador Orca",
+    "",
+    "Este adaptador projeta o núcleo agnóstico (`core/CONTEXT.md`) para recursos nativos do Orca sem acoplar regras de governança ao runtime.",
+    "",
+    "## Mapeamento",
+    "",
+    `- **Bots duráveis (${bots.length}):** ${bots.map((b) => `\`${b.id}\``).join(", ") || "nenhum"}`,
+    `- **Workers efêmeros (${workers.length}):** ${workers.map((w) => `\`${w.id}\``).join(", ") || "nenhum"}`,
+    `- **Automações com precheck (${automations.length}):** ${automations.map((a) => `\`${a.id}\``).join(", ") || "nenhuma"}`,
+    `- **Portões \`Needs you\` (${decisionGates.filter((g) => g.needs_you).length}):** ${decisionGates.filter((g) => g.needs_you).map((g) => g.name).join(", ") || "nenhum"}`,
+    "",
+    "Consulte `blueprint.json` neste diretório para comandos `orca` em modo dry-run.",
+  ];
+
+  const readmeLines = [
+    "# Adaptador Orca — AIHAUS Factory",
+    "",
+    "Gerado deterministicamente pelo **AIHAUS Studio** a partir do grafo visual `*.icm-flow.json`.",
+    "",
+    "- **Núcleo agnóstico:** nenhum arquivo em `core/` referencia o Orca.",
+    "- **Aplicação segura:** revise `blueprint.json` (`dry_run_commands`) antes de criar bots ou automações no Orca.",
+    `- **Resumo:** ${bots.length} bots duráveis, ${workers.length} workers efêmeros, ${automations.length} automações com \`--precheck\`, ${decisionGates.length} gates.`,
+  ];
+
+  return {
+    "adapters/orca/blueprint.json": JSON.stringify(blueprint, null, 2) + "\n",
+    "adapters/orca/SKILL.md": skillLines.join("\n") + "\n",
+    "adapters/orca/README.md": readmeLines.join("\n") + "\n",
+  };
+}
+
+export function compileGraph(graph) {
+  const files = {};
+  Object.assign(files, renderL0Agents(graph));
+  files["core/CONTEXT.md"] = renderRootContext(graph);
+  Object.assign(files, renderDomainContexts(graph));
+
+  let l2Count = 0;
+  for (const node of graph.nodes ?? []) {
+    if (node.kind === "role" || node.kind === "workflow") {
+      files[contractFileOf(node)] = renderL2Contract(node, graph);
+      l2Count += 1;
+    }
+  }
+
+  files["core/models/hierarchy.json"] = renderModelHierarchy(graph);
+  Object.assign(files, renderOrcaBlueprint(graph));
+
+  return {
+    files,
+    summary: {
+      total_files: Object.keys(files).length,
+      l2_contracts: l2Count,
+      roles: (graph.nodes ?? []).filter((n) => n.kind === "role").length,
+      workflows: (graph.nodes ?? []).filter((n) => n.kind === "workflow").length,
+      policies_referenced: (graph.nodes ?? []).filter((n) => n.kind === "policy").length,
+      artifacts: (graph.nodes ?? []).filter((n) => n.kind === "artifact").length,
+      gates: (graph.nodes ?? []).filter((n) => n.kind === "gate").length,
+      tools: (graph.nodes ?? []).filter((n) => n.kind === "tool").length,
+    },
+  };
+}
+
+function validateHierarchyObj(hierarchy) {
+  const issues = [];
+  if (!hierarchy || hierarchy.schema_version !== 1 || !Array.isArray(hierarchy.catalog) || !hierarchy.catalog.length || !hierarchy.roles) {
+    return [{ code: "invalid_model_hierarchy", message: "hierarchy.json inválido." }];
+  }
+  const catalog = new Map();
+  for (const m of hierarchy.catalog) {
+    if (!m || !m.provider || !m.model || !VALID_TIERS.includes(m.tier) || !Array.isArray(m.reasoningEfforts) || !m.reasoningEfforts.length) {
+      return [{ code: "invalid_model_hierarchy", message: "Entrada inválida no catálogo de modelos." }];
+    }
+    catalog.set(JSON.stringify([m.provider, m.model]), m);
+  }
+  for (const role of KNOWN_MODEL_ROLES) {
+    const spec = hierarchy.roles[role];
+    if (!spec) {
+      issues.push({ code: "role_hierarchy_missing", role, message: `Hierarquia ausente para o papel ${role}.` });
+      continue;
+    }
+    const floor = ROLE_FLOORS[role];
+    const cfg = spec.backupModels;
+    const validChain = cfg && cfg.automatic === true && Array.isArray(cfg.order) && cfg.order.length >= 1 && cfg.order.length <= 2;
+    if (!validChain && (role !== "watcher" || cfg !== null)) {
+      issues.push({ code: "backup_hierarchy_missing_or_invalid", role, message: `Cadeia de backup inválida para ${role}.` });
+    }
+    const candidates = [spec, ...(validChain ? cfg.order : [])];
+    const seen = new Set();
+    let sawSameProvider = false;
+    candidates.forEach((cand, idx) => {
+      const pos = idx + 1;
+      const entry = catalog.get(JSON.stringify([cand?.provider, cand?.model]));
+      if (!entry) {
+        issues.push({ code: "model_out_of_catalog", role, position: pos, message: `Modelo fora do catálogo em ${role} pos ${pos}.` });
+        return;
+      }
+      if (floor === "xhigh" && (entry.tier !== "critical" || cand.reasoningEffort !== floor || !entry.reasoningEfforts.includes(floor))) {
+        issues.push({ code: "critical_floor_blocked", role, position: pos, message: `${role} exige tier critical e esforço xhigh.` });
+      } else if (cand.reasoningEffort !== floor || !entry.reasoningEfforts.includes(floor) || (floor === "low" ? entry.tier !== "light" : entry.tier === "light")) {
+        issues.push({ code: "tier_effort_incompatible", role, position: pos, message: `Tier/esforço incompatível para ${role} pos ${pos}.` });
+      }
+      const key = JSON.stringify([cand.provider, cand.model, cand.providerAccountId ?? null]);
+      if (seen.has(key)) issues.push({ code: "duplicate_candidate", role, position: pos, message: `Candidato duplicado em ${role}.` });
+      seen.add(key);
+      if (pos > 1) {
+        if (cand.provider === spec.provider) sawSameProvider = true;
+        else if (sawSameProvider) {
+          issues.push({ code: "provider_diversity_order", role, position: pos, message: `Ordem de diversidade de provedor violada em ${role}.` });
+        }
+      }
+    });
+  }
+  for (const role of Object.keys(hierarchy.roles)) {
+    if (!Object.hasOwn(ROLE_FLOORS, role)) {
+      issues.push({ code: "unknown_model_role", role, message: `Papel desconhecido em hierarchy.json: ${role}.` });
+    }
+  }
+  return issues;
+}
+
+export function validateGraph(graph, options = {}) {
+  const budgets = {
+    l0_max_tokens: graph.budgets?.l0_max_tokens ?? 800,
+    l1_max_tokens: graph.budgets?.l1_max_tokens ?? 300,
+    l1_max_lines: graph.budgets?.l1_max_lines ?? 80,
+    l2_min_tokens: graph.budgets?.l2_min_tokens ?? 200,
+    l2_max_tokens: graph.budgets?.l2_max_tokens ?? 500,
+    l3_max_lines: graph.budgets?.l3_max_lines ?? 200,
+  };
+  const compiled = compileGraph(graph);
+  const files = compiled.files;
+  const nodes = nodeByIdMap(graph);
+  const issues = [];
+  const nodeMetrics = {};
+  const fileMetrics = {};
+  const pointerEdges = new Map();
+
+  const pushIssue = (severity, code, message, extra = {}) => {
+    issues.push({ severity, code, message, ...extra });
+  };
+
+  const recordPointer = (fromFile, toFile) => {
+    if (fileLayer(toFile) === null) return;
+    if (!pointerEdges.has(fromFile)) pointerEdges.set(fromFile, new Set());
+    if (pointerEdges.get(fromFile).has(toFile)) return;
+    pointerEdges.get(fromFile).add(toFile);
+    if (!forwardPointer(fromFile, toFile)) {
+      pushIssue("error", "icm_pointer_direction", `Ponteiro ICM inválido: ${fromFile} -> ${toFile}`, { file: fromFile });
+    }
+  };
+
+  // Validate L0
+  const l0Text = files["core/roles/templates/AGENTS.md"];
+  const l0Tokens = estimateTokens(l0Text);
+  const l0Lines = lineCount(l0Text);
+  fileMetrics["AGENTS.md"] = { layer: "L0", tokens: l0Tokens, lines: l0Lines, status: l0Tokens <= budgets.l0_max_tokens ? "ok" : "error" };
+  if (l0Tokens > budgets.l0_max_tokens) {
+    pushIssue("error", "l0_budget_exceeded", `AGENTS.md acima do limite (${l0Tokens} > ${budgets.l0_max_tokens} tokens).`, { file: "AGENTS.md" });
+  }
+  if (!l0Text.includes("{{core_context}}") && !l0Text.includes("core/CONTEXT.md")) {
+    pushIssue("error", "l0_context_pointer_missing", "AGENTS.md precisa apontar para core/CONTEXT.md ({{core_context}}).", { file: "AGENTS.md" });
+  }
+  if (hasInlineSecret(l0Text)) {
+    pushIssue("error", "inline_secret", "Possível segredo inline detectado em AGENTS.md.", { file: "AGENTS.md" });
+  }
+  const claudePointer = files["core/roles/templates/CLAUDE.md"];
+  if (lineCount(claudePointer) > 1 || !/^@(?:\.\/)?AGENTS\.md(?:\r?\n)?$/.test(claudePointer)) {
+    pushIssue("error", "claude_pointer_invalid", "CLAUDE.md deve conter apenas @./AGENTS.md.", { file: "CLAUDE.md" });
+  }
+  if (options.policyTexts) {
+    for (const [pFile, pText] of Object.entries(options.policyTexts)) {
+      if (duplicatePolicy(l0Text, pText)) {
+        pushIssue("error", "l3_duplicated_in_l0", `Trecho de 16+ palavras de ${pFile} duplicado em AGENTS.md.`, { file: "AGENTS.md" });
+      }
+    }
+  }
+
+  // Validate L1 contexts
+  for (const ctxFile of ["core/CONTEXT.md", "core/roles/CONTEXT.md", "core/workflows/CONTEXT.md", "core/governance/CONTEXT.md", "core/models/CONTEXT.md"]) {
+    const text = files[ctxFile];
+    const tokens = estimateTokens(text);
+    const lines = lineCount(text);
+    const ok = tokens <= budgets.l1_max_tokens && lines <= budgets.l1_max_lines;
+    fileMetrics[ctxFile] = { layer: "L1", tokens, lines, status: ok ? "ok" : "error" };
+    if (tokens > budgets.l1_max_tokens) {
+      pushIssue("error", "l1_budget_exceeded", `${ctxFile} acima do limite (${tokens} > ${budgets.l1_max_tokens} tokens).`, { file: ctxFile });
+    }
+    if (lines > budgets.l1_max_lines) {
+      pushIssue("error", "l1_line_limit_exceeded", `${ctxFile} acima de ${budgets.l1_max_lines} linhas (${lines}).`, { file: ctxFile });
+    }
+    for (const href of documentLinks(markdownLines(text))) {
+      const ref = localReference(href, ctxFile);
+      if (ref && ref.name !== ctxFile) recordPointer(ctxFile, ref.name);
+    }
+  }
+
+  // Validate L3 policy nodes
+  const policyFiles = new Map();
+  for (const node of graph.nodes ?? []) {
+    if (node.kind !== "policy") continue;
+    const file = node.icm?.file ?? "";
+    const lines = options.policyTexts?.[file] ? lineCount(options.policyTexts[file]) : (node.icm?.line_count ?? 0);
+    const ok = POLICY_DOC_RE.test(file) && lines <= budgets.l3_max_lines;
+    nodeMetrics[node.id] = { tokens: options.policyTexts?.[file] ? estimateTokens(options.policyTexts[file]) : 0, lines, status: ok ? "ok" : "error", issues: [] };
+    if (lines > budgets.l3_max_lines) {
+      const msg = `${file} excede ${budgets.l3_max_lines} linhas (${lines}).`;
+      pushIssue("error", "l3_line_limit_exceeded", msg, { nodeId: node.id, file });
+      nodeMetrics[node.id].issues.push("l3_line_limit_exceeded");
+    }
+    policyFiles.set(file, node);
+  }
+
+  // Validate graph edges (especially Docs > Outputs and policy sections)
+  const edgeIds = new Set();
+  for (const edge of graph.edges ?? []) {
+    if (edgeIds.has(edge.id)) {
+      pushIssue("error", "duplicate_edge_id", `Aresta duplicada: ${edge.id}`, { edgeId: edge.id });
+    }
+    edgeIds.add(edge.id);
+    const fromNode = nodes.get(edge.from);
+    const toNode = nodes.get(edge.to);
+    if (!fromNode || !toNode) {
+      pushIssue("error", "dangling_edge", `Aresta ${edge.id} referencia nó inexistente (${edge.from} -> ${edge.to}).`, { edgeId: edge.id });
+      continue;
+    }
+
+    if (edge.kind === "reads_policy") {
+      const targetFile = toNode.icm?.file ?? "";
+      if (toNode.kind !== "policy" || !POLICY_DOC_RE.test(targetFile)) {
+        const msg = `Docs > Outputs violada: ${fromNode.id} lê ${toNode.id} (${toNode.layer}) como norma em vez de L3.`;
+        pushIssue("error", "l2_input_not_normative", msg, { nodeId: fromNode.id, edgeId: edge.id, file: contractFileOf(fromNode) });
+        continue;
+      }
+      const sectionTitle = edge.policy_meta?.section ?? "";
+      const sectionSlug = headingKey(sectionTitle);
+      const anchorSlug = headingKey(edge.policy_meta?.anchor ?? sectionTitle);
+      const known = (toNode.icm?.sections ?? []).map((s) => headingKey(s.title));
+      const knownAnchors = (toNode.icm?.sections ?? []).map((s) => headingKey(s.anchor ?? s.title));
+      if (!sectionSlug || (!known.includes(sectionSlug) && !knownAnchors.includes(sectionSlug))) {
+        const msg = `Seção L3 não encontrada: "${sectionTitle}" em ${targetFile}.`;
+        pushIssue("error", "l2_input_section_missing", msg, { nodeId: fromNode.id, edgeId: edge.id, file: contractFileOf(fromNode) });
+      } else if (edge.policy_meta?.anchor && !knownAnchors.includes(anchorSlug) && !known.includes(anchorSlug)) {
+        const msg = `Âncora L3 não encontrada: "#${edge.policy_meta.anchor}" em ${targetFile}.`;
+        pushIssue("error", "l2_input_section_missing", msg, { nodeId: fromNode.id, edgeId: edge.id, file: contractFileOf(fromNode) });
+      }
+      const fromFile = contractFileOf(fromNode);
+      if (fromFile && targetFile) recordPointer(fromFile, targetFile);
+    }
+  }
+
+  // Validate L2 contracts
+  const l2Nodes = (graph.nodes ?? []).filter((n) => n.kind === "role" || n.kind === "workflow");
+  const routeKeys = new Set();
+  for (const node of l2Nodes) {
+    const file = contractFileOf(node);
+    const key = node.icm?.route_key ?? node.id;
+    const nodeIssues = [];
+    if (routeKeys.has(key)) {
+      pushIssue("error", "invalid_direct_route", `route_key duplicada em core/CONTEXT.md: ${key}`, { nodeId: node.id, file });
+      nodeIssues.push("invalid_direct_route");
+    }
+    routeKeys.add(key);
+
+    const text = files[file];
+    const tokens = estimateTokens(text);
+    const lines = lineCount(text);
+    if (tokens < budgets.l2_min_tokens || tokens > budgets.l2_max_tokens) {
+      const msg = `${file} fora da faixa L2 (${tokens} tokens; esperado ${budgets.l2_min_tokens}-${budgets.l2_max_tokens}).`;
+      pushIssue("error", "l2_budget_incompatible", msg, { nodeId: node.id, file });
+      nodeIssues.push("l2_budget_incompatible");
+    }
+    if (hasInlineSecret(text)) {
+      pushIssue("error", "inline_secret", `Possível segredo inline detectado em ${file}.`, { nodeId: node.id, file });
+      nodeIssues.push("inline_secret");
+    }
+
+    const reads = (graph.edges ?? []).filter((e) => e.kind === "reads_policy" && e.from === node.id);
+    if (!reads.length) {
+      pushIssue("error", "l2_inputs_table_invalid", `${file} precisa de ao menos uma aresta reads_policy para política L3.`, { nodeId: node.id, file });
+      nodeIssues.push("l2_inputs_table_invalid");
+    }
+    if (!String(node.icm?.process ?? "").trim()) {
+      pushIssue("error", "l2_process_empty", `${file} está com seção ## Process vazia.`, { nodeId: node.id, file });
+      nodeIssues.push("l2_process_empty");
+    }
+    const produces = (graph.edges ?? []).filter((e) => e.kind === "produces" && e.from === node.id);
+    if (!produces.length) {
+      pushIssue("error", "l2_outputs_table_invalid", `${file} precisa de ao menos uma aresta produces para artefato L4.`, { nodeId: node.id, file });
+      nodeIssues.push("l2_outputs_table_invalid");
+    }
+
+    // Check headings exact match
+    const headings = markdownLines(text)
+      .map((l) => /^ {0,3}##[ \t]+(.+?)\s*#*\s*$/.exec(l)?.[1])
+      .filter(Boolean);
+    if (headings.join("|") !== "Inputs|Process|Outputs") {
+      pushIssue("error", "l2_headings_invalid", `${file} deve ter exatamente ## Inputs, ## Process e ## Outputs.`, { nodeId: node.id, file });
+      nodeIssues.push("l2_headings_invalid");
+    }
+
+    // Check inline links inside L2 don't point backwards
+    for (const href of documentLinks(markdownLines(text))) {
+      const ref = localReference(href, file);
+      if (ref && ref.name !== file) recordPointer(file, ref.name);
+    }
+
+    // Check existing node-specific edge issues
+    for (const iss of issues) {
+      if (iss.nodeId === node.id && !nodeIssues.includes(iss.code)) nodeIssues.push(iss.code);
+    }
+
+    // Warning if L2 role/workflow has no outgoing/incoming flow edge
+    const hasFlow = (graph.edges ?? []).some((e) => (e.kind === "flow" || e.kind === "uses_tool") && (e.from === node.id || e.to === node.id));
+    if (!hasFlow) {
+      pushIssue("warning", "orphan_flow_node", `${node.label} não está conectado ao fluxo visual (arestas flow).`, { nodeId: node.id, file });
+    }
+
+    // Ensure no Orca coupling leaked into core L2
+    if (/\borca\b/i.test(text)) {
+      pushIssue("warning", "core_runtime_coupling", `${file} menciona "orca"; mantenha o núcleo ICM agnóstico.`, { nodeId: node.id, file });
+    }
+
+    const status = nodeIssues.length ? "error" : (tokens < budgets.l2_min_tokens + 20 || tokens > budgets.l2_max_tokens - 25 ? "warn" : "ok");
+    nodeMetrics[node.id] = { tokens, lines, status, issues: nodeIssues };
+    fileMetrics[file] = { layer: "L2", tokens, lines, status };
+  }
+
+  // Metrics for non-ICM operational nodes (trigger, gate, tool, artifact)
+  for (const node of graph.nodes ?? []) {
+    if (!nodeMetrics[node.id]) {
+      const text = node.icm?.decision_rule ?? node.icm?.command ?? node.icm?.description ?? node.icm?.default_format ?? "";
+      nodeMetrics[node.id] = { tokens: estimateTokens(text), lines: lineCount(text), status: "ok", issues: [] };
+    }
+  }
+
+  // Detect cycles in ICM pointer DAG (L0 -> L1 -> L2 -> L3)
+  if (containsCycle(pointerEdges)) {
+    pushIssue("error", "icm_pointer_cycle", "Ciclo detectado no grafo de ponteiros ICM.");
+  }
+
+  // Validate compiled hierarchy.json
+  try {
+    const hObj = JSON.parse(files["core/models/hierarchy.json"]);
+    for (const hIss of validateHierarchyObj(hObj)) {
+      pushIssue("error", hIss.code, hIss.message, { file: "core/models/hierarchy.json", nodeId: hIss.role });
+    }
+  } catch {
+    pushIssue("error", "invalid_model_hierarchy", "Erro ao parsear core/models/hierarchy.json.", { file: "core/models/hierarchy.json" });
+  }
+
+  // Check if core/ files remain agnostic of Orca
+  for (const [fPath, content] of Object.entries(files)) {
+    if (fPath.startsWith("core/") && fPath !== "core/models/hierarchy.json" && /\borca\b/i.test(content)) {
+      if (!issues.some((i) => i.code === "core_runtime_coupling" && i.file === fPath)) {
+        pushIssue("warning", "core_runtime_coupling", `${fPath} menciona "orca"; mantenha core/ agnóstico.`, { file: fPath });
+      }
+    }
+  }
+
+  const errorCount = issues.filter((i) => i.severity === "error").length;
+  return {
+    status: errorCount === 0 ? "healthy" : "needs_attention",
+    error_count: errorCount,
+    warning_count: issues.length - errorCount,
+    issues,
+    nodeMetrics,
+    fileMetrics,
+    summary: compiled.summary,
+  };
+}

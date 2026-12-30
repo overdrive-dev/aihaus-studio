@@ -1,0 +1,622 @@
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { compileGraph, validateGraph } from "./icm-core.mjs";
+import { importFactoryGraph, loadPolicyTexts } from "./reverse-parser.mjs";
+import { buildStandaloneHtml } from "./build-html.mjs";
+import { buildFlowchartHtml } from "./build-flowchart-html.mjs";
+import { translateJornadaToIcm } from "./jornada-to-icm.mjs";
+import { startServer } from "./server.mjs";
+import {
+  checkExpiry,
+  deleteSecret,
+  doctorVault,
+  getSecret,
+  initVault,
+  listSecrets,
+  rotatePassphrase,
+  setSecret,
+} from "./vault.mjs";
+import { runDiffCheck } from "./runtime/diff-check.mjs";
+import { resolveModel, validateModelHierarchy } from "./runtime/model-resolver.mjs";
+import { scanMemory } from "./runtime/memory-prune.mjs";
+import { runWatchdog } from "./runtime/watchdog.mjs";
+import { cleanupWorktreeP02, planBundle, testQueue, verifyBundle, verifyGate } from "./runtime/gates.mjs";
+import { createTask, initKanban, listTasks, moveTask, nextEligibleTask } from "./runtime/kanban.mjs";
+import { runIcmDoctor } from "./runtime/icm-doctor.mjs";
+
+function parseArgs(argv) {
+  const cmd = argv[0];
+  let subcmd = null;
+  let start = 1;
+  if (argv[1] && !argv[1].startsWith("--")) {
+    subcmd = argv[1];
+    start = 2;
+  }
+  const flags = {};
+  for (let i = start; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (!token.startsWith("--")) continue;
+    const key = token.slice(2);
+    const next = argv[i + 1];
+    if (!next || next.startsWith("--")) {
+      flags[key] = true;
+    } else {
+      flags[key] = next;
+      i += 1;
+    }
+  }
+  return { cmd, subcmd, flags };
+}
+
+function readStdinTrimmed() {
+  return new Promise((resolve, reject) => {
+    let data = "";
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (chunk) => { data += chunk; });
+    process.stdin.on("end", () => resolve(data.replace(/\r?\n$/, "")));
+    process.stdin.on("error", reject);
+  });
+}
+
+async function resolveVaultPassphrase(flags, envVar = "AIHAUS_VAULT_PASSPHRASE") {
+  if (process.env[envVar]) return process.env[envVar];
+  if (flags["passphrase-stdin"]) return readStdinTrimmed();
+  throw new Error(`Defina a variável de ambiente ${envVar} ou use --passphrase-stdin.`);
+}
+
+function readGraph(graphPath) {
+  return JSON.parse(readFileSync(path.resolve(graphPath), "utf8"));
+}
+
+function writeJson(filePath, data) {
+  const abs = path.resolve(filePath);
+  mkdirSync(path.dirname(abs), { recursive: true });
+  writeFileSync(abs, JSON.stringify(data, null, 2) + "\n", "utf8");
+  return abs;
+}
+
+function writeCompiled(outDir, files) {
+  const abs = path.resolve(outDir);
+  mkdirSync(abs, { recursive: true });
+  const written = [];
+  for (const [rel, content] of Object.entries(files)) {
+    const target = path.join(abs, rel);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, content, "utf8");
+    written.push(rel);
+  }
+  return written;
+}
+
+function print(obj) {
+  process.stdout.write(JSON.stringify(obj, null, 2) + "\n");
+}
+
+function copyFactoryBase(factoryDir, destDir) {
+  const skip = new Set([".git", "node_modules", "tests", "tmp"]);
+  cpSync(factoryDir, destDir, {
+    recursive: true,
+    filter: (src) => !skip.has(path.basename(src)),
+  });
+}
+
+function makeL4State(tempBase, runId, hierarchy) {
+  const l4Dir = mkdtempSync(path.join(tempBase, `aihaus-l4-${runId}-`));
+  const primary = hierarchy.roles.tech_lead;
+  const backups = primary.backupModels?.order ?? [];
+  const entries = [primary, ...backups];
+  const state = {
+    schema_version: 1,
+    run_id: runId,
+    status: "in_progress",
+    model_state: {
+      accounts: entries.map(({ provider, providerAccountId = null }) => ({
+        provider,
+        providerAccountId,
+        authorized: true,
+        extraCost: false,
+      })),
+      availability: entries.map(({ provider, model, providerAccountId = null }) => ({
+        provider,
+        model,
+        providerAccountId,
+        status: "available",
+      })),
+      reviewAssignments: {
+        dev: "agent-dev",
+        reviewer: "agent-reviewer",
+        qa: "agent-qa",
+        cybersec: "agent-cybersec",
+      },
+    },
+  };
+  const stateFile = path.join(l4Dir, "state.json");
+  writeFileSync(stateFile, JSON.stringify(state, null, 2) + "\n", "utf8");
+  return { l4Dir, stateFile };
+}
+
+export async function verifyWithFactory(graph, factoryDir) {
+  const factoryRoot = path.resolve(factoryDir);
+  if (!existsSync(path.join(factoryRoot, "src/doctor.mjs"))) {
+    throw new Error(`src/doctor.mjs não encontrado em ${factoryRoot}`);
+  }
+  const compiled = compileGraph(graph);
+  const policyTexts = loadPolicyTexts(factoryRoot);
+  const studioValidation = validateGraph(graph, { policyTexts });
+  const tempBase = realpathSync(os.tmpdir());
+  const fh1Root = mkdtempSync(path.join(tempBase, "aihaus-fh1-"));
+  const l4Dirs = [];
+
+  try {
+    const bundleDir = path.join(fh1Root, "bundle");
+    const factoryHome = path.join(fh1Root, "factory");
+    const profileDir = path.join(fh1Root, "profile");
+    copyFactoryBase(factoryRoot, bundleDir);
+
+    // Overlay compiled ICM files (keep L3 policies untouched)
+    for (const [rel, content] of Object.entries(compiled.files)) {
+      if (rel.startsWith("core/") || rel.startsWith("adapters/orca/")) {
+        const target = path.join(bundleDir, rel);
+        mkdirSync(path.dirname(target), { recursive: true });
+        writeFileSync(target, content, "utf8");
+      }
+    }
+
+    const installerMod = await import(pathToFileURL(path.join(factoryRoot, "src/harness-installer.mjs")).href);
+    const doctorMod = await import(pathToFileURL(path.join(factoryRoot, "src/doctor.mjs")).href);
+
+    installerMod.installHarness({
+      sourceDir: bundleDir,
+      factoryHome,
+      profileDir,
+      harness: "generic",
+      entryRole: "tech_lead",
+    });
+
+    const docResult = doctorMod.doctor({
+      factoryHome,
+      profileDir,
+    });
+
+    const hierarchy = JSON.parse(compiled.files["core/models/hierarchy.json"]);
+    const walkSpecs = [
+      { route: "tech_lead", role: "tech_lead", runId: "studiotl" },
+      { route: "tribunal", role: "reviewer", runId: "studiotr" },
+    ];
+    const coldWalks = [];
+    for (const spec of walkSpecs) {
+      const { l4Dir, stateFile } = makeL4State(tempBase, spec.runId, hierarchy);
+      l4Dirs.push(l4Dir);
+      const res = doctorMod.coldWalk({
+        factoryHome,
+        profileDir,
+        route: spec.route,
+        role: spec.role,
+        runId: spec.runId,
+        stateFile,
+      });
+      coldWalks.push({ route: spec.route, role: spec.role, ...res });
+    }
+
+    const ok = studioValidation.status === "healthy"
+      && docResult.status === "healthy"
+      && coldWalks.every((w) => w.status === "ready" && w.failure_count === 0);
+
+    return {
+      ok,
+      studio_validation: {
+        status: studioValidation.status,
+        error_count: studioValidation.error_count,
+        warning_count: studioValidation.warning_count,
+        issues: studioValidation.issues,
+      },
+      doctor: docResult,
+      cold_walks: coldWalks,
+      compiled_files_count: Object.keys(compiled.files).length,
+      summary: compiled.summary,
+    };
+  } finally {
+    rmSync(fh1Root, { recursive: true, force: true });
+    for (const d of l4Dirs) rmSync(d, { recursive: true, force: true });
+  }
+}
+
+export function main(argv) {
+  const { cmd, subcmd, flags } = parseArgs(argv);
+
+  try {
+    if (cmd === "import") {
+      const factoryDir = flags.factory;
+      const outFile = flags.out ?? "graphs/factory-v8.icm-flow.json";
+      if (!factoryDir) throw new Error("Uso: import --factory <dir> --out <graph.json>");
+      const graph = importFactoryGraph(factoryDir);
+      const saved = writeJson(outFile, graph);
+      const policyTexts = loadPolicyTexts(factoryDir);
+      const validation = validateGraph(graph, { policyTexts });
+      print({
+        ok: true,
+        out: saved,
+        nodes: graph.nodes.length,
+        edges: graph.edges.length,
+        validation_status: validation.status,
+        error_count: validation.error_count,
+        warning_count: validation.warning_count,
+      });
+      return 0;
+    }
+
+    if (cmd === "validate") {
+      if (!flags.graph) throw new Error("Uso: validate --graph <graph.json> [--factory <dir>]");
+      const graph = readGraph(flags.graph);
+      const policyTexts = flags.factory ? loadPolicyTexts(flags.factory) : undefined;
+      const result = validateGraph(graph, { policyTexts });
+      print(result);
+      return result.status === "healthy" ? 0 : 2;
+    }
+
+    if (cmd === "compile") {
+      if (!flags.graph || !flags.out) throw new Error("Uso: compile --graph <graph.json> --out <dir> [--factory <dir>] [--check]");
+      const graph = readGraph(flags.graph);
+      const policyTexts = flags.factory ? loadPolicyTexts(flags.factory) : undefined;
+      const validation = validateGraph(graph, { policyTexts });
+      const compiled = compileGraph(graph);
+      if (validation.status !== "healthy" && !flags.force) {
+        print({ ok: false, validation_status: validation.status, issues: validation.issues });
+        return 2;
+      }
+      if (flags.check) {
+        print({ ok: true, mode: "check", files: Object.keys(compiled.files), summary: compiled.summary });
+        return 0;
+      }
+      const written = writeCompiled(flags.out, compiled.files);
+      print({ ok: true, mode: "write", out: path.resolve(flags.out), written_count: written.length, written, summary: compiled.summary });
+      return 0;
+    }
+
+    if (cmd === "verify-with-factory") {
+      if (!flags.graph || !flags.factory) throw new Error("Uso: verify-with-factory --graph <graph.json> --factory <dir>");
+      const graph = readGraph(flags.graph);
+      // Note: async path handled via top-level wrapper
+      return verifyWithFactory(graph, flags.factory).then((res) => {
+        print(res);
+        process.exitCode = res.ok ? 0 : 2;
+      });
+    }
+
+    if (cmd === "build-html") {
+      if (!flags.graph || !flags.out) throw new Error("Uso: build-html --graph <graph.json> --out <file.html>");
+      const graph = readGraph(flags.graph);
+      const result = buildStandaloneHtml(graph, flags.out);
+      print(result);
+      return 0;
+    }
+
+    if (cmd === "build-flowchart") {
+      if (!flags.graph || !flags.out) throw new Error("Uso: build-flowchart --graph <jornada.json> --out <file.html>");
+      const jornada = readGraph(flags.graph);
+      const result = buildFlowchartHtml(jornada, flags.out);
+      print(result);
+      return 0;
+    }
+
+    if (cmd === "translate-jornada") {
+      if (!flags.graph) throw new Error("Uso: translate-jornada --graph <jornada.json> [--out <dir>]");
+      const jornada = readGraph(flags.graph);
+      const translated = translateJornadaToIcm(jornada);
+      if (flags.out) {
+        const written = writeCompiled(flags.out, translated.files);
+        print({ ok: true, out: path.resolve(flags.out), written_count: written.length, written, stats: translated.stats, open_questions: translated.open_questions });
+      } else {
+        print({ ok: true, stats: translated.stats, open_questions: translated.open_questions, files: Object.keys(translated.files) });
+      }
+      return 0;
+    }
+
+    if (cmd === "serve") {
+      if (!flags.graph) throw new Error("Uso: serve --graph <graph.json> [--factory <dir>] [--port 4173]");
+      const port = Number(flags.port ?? 4173);
+      return startServer({
+        graphPath: path.resolve(flags.graph),
+        factoryDir: flags.factory ? path.resolve(flags.factory) : null,
+        port,
+        mode: "studio",
+      });
+    }
+
+    if (cmd === "serve-flowchart") {
+      if (!flags.graph) throw new Error("Uso: serve-flowchart --graph <jornada.json> [--port 4174]");
+      const port = Number(flags.port ?? 4174);
+      return startServer({
+        graphPath: path.resolve(flags.graph),
+        factoryDir: null,
+        port,
+        mode: "flowchart",
+      });
+    }
+
+    if (cmd === "vault") {
+      return (async () => {
+        const vaultDir = flags.vault;
+        if (subcmd === "init") {
+          const passphrase = await resolveVaultPassphrase(flags);
+          print(initVault({ vaultDir, passphrase, force: Boolean(flags.force) }));
+          return 0;
+        }
+        if (subcmd === "set") {
+          if (!flags.ref) throw new Error("Uso: vault set --ref <vault://...> [--kind k] [--env VAR] [--expires YYYY-MM-DD] [--notes txt]");
+          const passphrase = await resolveVaultPassphrase(flags);
+          const value = process.env.AIHAUS_SECRET_VALUE ?? (flags["value-stdin"] ? await readStdinTrimmed() : null);
+          if (value === null) throw new Error("Defina AIHAUS_SECRET_VALUE ou use --value-stdin.");
+          print(setSecret({
+            vaultDir,
+            passphrase,
+            ref: flags.ref,
+            value,
+            kind: flags.kind || "api_key",
+            envHint: flags.env || null,
+            expiresAt: flags.expires || null,
+            notes: flags.notes || "",
+          }));
+          return 0;
+        }
+        if (subcmd === "get") {
+          if (!flags.ref) throw new Error("Uso: vault get --ref <vault://...>");
+          const passphrase = await resolveVaultPassphrase(flags);
+          print(getSecret({ vaultDir, passphrase, ref: flags.ref }));
+          return 0;
+        }
+        if (subcmd === "list") {
+          print(listSecrets({ vaultDir, scope: flags.scope || null, namespace: flags.namespace || null }));
+          return 0;
+        }
+        if (subcmd === "delete") {
+          if (!flags.ref) throw new Error("Uso: vault delete --ref <vault://...>");
+          const passphrase = await resolveVaultPassphrase(flags);
+          print(deleteSecret({ vaultDir, passphrase, ref: flags.ref }));
+          return 0;
+        }
+        if (subcmd === "check-expiry") {
+          const res = checkExpiry({
+            vaultDir,
+            days: flags.days ? Number(flags.days) : 14,
+            now: flags.now || new Date().toISOString(),
+          });
+          print(res);
+          if (flags.precheck) return res.status === "healthy" ? 1 : 0;
+          return res.status === "healthy" ? 0 : 3;
+        }
+        if (subcmd === "rotate-passphrase") {
+          const oldPassphrase = await resolveVaultPassphrase(flags, "AIHAUS_VAULT_PASSPHRASE");
+          const newPassphrase = process.env.AIHAUS_VAULT_NEW_PASSPHRASE;
+          if (!newPassphrase) throw new Error("Defina AIHAUS_VAULT_NEW_PASSPHRASE.");
+          print(rotatePassphrase({ vaultDir, oldPassphrase, newPassphrase }));
+          return 0;
+        }
+        if (subcmd === "doctor") {
+          const passphrase = process.env.AIHAUS_VAULT_PASSPHRASE ?? null;
+          const res = doctorVault({ vaultDir, passphrase });
+          print(res);
+          return res.ok ? 0 : 2;
+        }
+        throw new Error("Uso: vault <init|set|get|list|delete|check-expiry|rotate-passphrase|doctor>");
+      })().catch((err) => {
+        print({ ok: false, error: err?.message ?? String(err) });
+        return 2;
+      });
+    }
+
+    if (cmd === "diff-check") {
+      const snapshot = flags.input ? readGraph(flags.input) : null;
+      const sensitivePaths = flags.sensitive ? String(flags.sensitive).split(",").map((s) => s.trim()).filter(Boolean) : [];
+      const res = runDiffCheck({
+        repo: flags.repo || null,
+        baseRef: flags.base || "HEAD~1",
+        headRef: flags.head || "HEAD",
+        includeWorkingTree: Boolean(flags["working-tree"]),
+        snapshot,
+        sensitivePaths,
+        initialLevel: flags["initial-level"] || null,
+        isComplexBundle: Boolean(flags["complex-bundle"]),
+        ownerRequestedTribunal: Boolean(flags["owner-request"]),
+        checksGreen: flags["checks-green"] !== "false",
+        maxQuickLines: flags["max-quick-lines"] ? Number(flags["max-quick-lines"]) : 30,
+      });
+      print(res);
+      return 0;
+    }
+
+    if (cmd === "model-validate") {
+      if (!flags.hierarchy) throw new Error("Uso: model-validate --hierarchy <model-hierarchy.json>");
+      const res = validateModelHierarchy(readGraph(flags.hierarchy));
+      print(res);
+      return res.ok ? 0 : 2;
+    }
+
+    if (cmd === "model-resolve") {
+      if (!flags.hierarchy || !flags.role || !flags.input) {
+        throw new Error("Uso: model-resolve --hierarchy <file.json> --role <role> --input <state.json>");
+      }
+      const state = readGraph(flags.input);
+      const res = resolveModel({
+        hierarchy: readGraph(flags.hierarchy),
+        role: flags.role,
+        accounts: state.accounts,
+        availability: state.availability,
+        reviewAssignments: state.reviewAssignments,
+        previous: state.previous,
+        watcherOutcome: state.watcherOutcome,
+      });
+      print(res);
+      return res.status === "blocked" ? 2 : 0;
+    }
+
+    if (cmd === "memory-prune") {
+      if (!flags.repo) throw new Error("Uso: memory-prune --repo <dir> [--org-dir <dir>] [--core-dir <dir>] [--max-role-lines 150]");
+      const res = scanMemory({
+        repoDir: flags.repo,
+        orgDir: flags["org-dir"] || null,
+        coreDir: flags["core-dir"] || null,
+        maxRoleLines: flags["max-role-lines"] ? Number(flags["max-role-lines"]) : 150,
+        maxProjectLines: flags["max-project-lines"] ? Number(flags["max-project-lines"]) : 250,
+        now: flags.now || new Date().toISOString(),
+      });
+      print(res);
+      if (flags.precheck) return res.status === "healthy" ? 1 : 0;
+      return res.status === "conflict_needs_you" ? 4 : res.status === "needs_prune" ? 3 : 0;
+    }
+
+    if (cmd === "watchdog") {
+      const snapshot = flags.input ? readGraph(flags.input) : null;
+      const res = runWatchdog({
+        stateFile: flags["state-file"] || null,
+        snapshot,
+        cooldownMinutes: flags["cooldown-minutes"] ? Number(flags["cooldown-minutes"]) : 60,
+        now: flags.now || new Date().toISOString(),
+        dryRun: Boolean(flags["dry-run"]),
+      });
+      print(res);
+      if (flags.precheck) return res.alert_count > 0 ? 0 : 1;
+      return res.alert_count > 0 ? 3 : 0;
+    }
+
+    if (cmd === "verify-gate") {
+      if (!flags.input) throw new Error("Uso: verify-gate --input <gate.json> [--repo <dir>]");
+      const data = readGraph(flags.input);
+      const res = verifyGate({ ...data, repo: flags.repo || data.repo || null });
+      print(res);
+      return res.ok ? 0 : 2;
+    }
+
+    if (cmd === "plan-bundle") {
+      if (!flags.input) throw new Error("Uso: plan-bundle --input <bundle.json>");
+      const res = planBundle(readGraph(flags.input));
+      print(res);
+      return res.ok ? 0 : 2;
+    }
+
+    if (cmd === "verify-bundle") {
+      if (!flags.repo || !flags.base || !flags.input) {
+        throw new Error("Uso: verify-bundle --repo <dir> --base <ref> --input <manifest.json> [--candidate HEAD]");
+      }
+      const res = verifyBundle({
+        repo: flags.repo,
+        baseRef: flags.base,
+        candidateRef: flags.candidate || "HEAD",
+        manifest: readGraph(flags.input),
+      });
+      print(res);
+      return res.ok ? 0 : 2;
+    }
+
+    if (cmd === "test-queue") {
+      if (!flags["state-file"] || !flags.operation) {
+        throw new Error("Uso: test-queue --state-file <queue.json> --operation <enqueue|claim|complete|cancel|status|configure-lane> [--input <job.json>]");
+      }
+      const input = flags.input ? readGraph(flags.input) : { lane: flags.lane || "default" };
+      const res = testQueue({
+        stateFile: flags["state-file"],
+        operation: flags.operation,
+        input,
+        now: flags.now || new Date().toISOString(),
+      });
+      print(res);
+      return 0;
+    }
+
+    if (cmd === "p02") {
+      if (!flags.repo || !flags.worktree || !flags["run-id"]) {
+        throw new Error("Uso: p02 --repo <dir> --worktree <dir> --run-id <id> [--receipt-out <file.json>] [--execute]");
+      }
+      const res = cleanupWorktreeP02({
+        repo: flags.repo,
+        worktreePath: flags.worktree,
+        runId: flags["run-id"],
+        receiptOut: flags["receipt-out"] || null,
+        dryRun: !flags.execute,
+        now: flags.now || new Date().toISOString(),
+      });
+      print(res);
+      return 0;
+    }
+
+    if (cmd === "kanban") {
+      const repo = flags.repo || process.cwd();
+      if (subcmd === "init") { print(initKanban(repo)); return 0; }
+      if (subcmd === "create") {
+        print(createTask(repo, {
+          title: flags.title,
+          priority: flags.priority !== undefined ? Number(flags.priority) : 2,
+          assignee: flags.assignee || "auto",
+          parentId: flags.parent || null,
+          notes: flags.notes || "",
+          now: flags.now || new Date().toISOString(),
+        }));
+        return 0;
+      }
+      if (subcmd === "move") {
+        if (!flags.id || !flags.to) throw new Error("Uso: kanban move --repo <dir> --id <task-id> --to <status> [--receipt <p02-receipt>] [--reason <txt>]");
+        print(moveTask(repo, {
+          taskId: flags.id,
+          to: flags.to,
+          p02Receipt: flags.receipt || null,
+          reason: flags.reason || "",
+          now: flags.now || new Date().toISOString(),
+        }));
+        return 0;
+      }
+      if (subcmd === "list") { print(listTasks(repo, { status: flags.status || null })); return 0; }
+      if (subcmd === "next") {
+        print(nextEligibleTask(repo, {
+          ownerPrefix: flags["owner-prefix"] || ":AIH",
+          autoAssignees: flags["auto-assignees"] ? String(flags["auto-assignees"]).split(",").map((s) => s.trim()) : ["auto"],
+          activeSlots: flags["active-slots"] ? Number(flags["active-slots"]) : 0,
+          maxSlots: flags["max-slots"] ? Number(flags["max-slots"]) : 2,
+        }));
+        return 0;
+      }
+      throw new Error("Uso: kanban <init|create|move|list|next> --repo <dir>");
+    }
+
+    if (cmd === "doctor") {
+      if (!flags.dir) throw new Error("Uso: doctor --dir <compiled-icm-dir> [--strict]");
+      const res = runIcmDoctor({ dir: flags.dir, strict: Boolean(flags.strict) });
+      print(res);
+      return res.ok ? 0 : 2;
+    }
+
+    print({
+      ok: false,
+      error: "unknown_command",
+      usage: [
+        "import --factory <dir> --out <graph.json>",
+        "validate --graph <graph.json> [--factory <dir>]",
+        "compile --graph <graph.json> --out <dir> [--factory <dir>] [--check] [--force]",
+        "verify-with-factory --graph <graph.json> --factory <dir>",
+        "build-html --graph <graph.json> --out <file.html>",
+        "build-flowchart --graph <jornada.json> --out <file.html>",
+        "translate-jornada --graph <jornada.json> [--out <dir>]",
+        "serve --graph <graph.json> [--factory <dir>] [--port 4173]",
+        "serve-flowchart --graph <jornada.json> [--port 4174]",
+        "vault <init|set|get|list|delete|check-expiry|rotate-passphrase|doctor> [--vault <dir>] [--precheck]",
+        "diff-check (--repo <dir> | --input <snapshot.json>) [--sensitive a,b] [--initial-level quick_path|single_reviewer|tribunal_3_3]",
+        "model-validate --hierarchy <file.json>",
+        "model-resolve --hierarchy <file.json> --role <role> --input <state.json>",
+        "memory-prune --repo <dir> [--org-dir <dir>] [--core-dir <dir>] [--precheck]",
+        "watchdog (--state-file <file.json> | --input <snapshot.json>) [--dry-run] [--cooldown-minutes 60] [--precheck]",
+        "verify-gate --input <gate.json> [--repo <dir>]",
+        "plan-bundle --input <bundle.json>",
+        "verify-bundle --repo <dir> --base <ref> --input <manifest.json> [--candidate HEAD]",
+        "test-queue --state-file <queue.json> --operation <op> [--input <job.json>]",
+        "p02 --repo <dir> --worktree <dir> --run-id <id> [--receipt-out <file.json>] [--execute]",
+        "kanban <init|create|move|list|next> --repo <dir>",
+        "doctor --dir <compiled-icm-dir> [--strict]",
+      ],
+    });
+    return 2;
+  } catch (err) {
+    print({ ok: false, error: err?.message ?? String(err) });
+    return 2;
+  }
+}

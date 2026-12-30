@@ -1,0 +1,203 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aihaus.local/schema/icm-flow.schema.json",
+  "title": "AIHAUS ICM Flow Graph (IR v1)",
+  "description": "Representacao intermediaria visual que compila deterministicamente para artefatos ICM (L0-L3) do aihaus-factory e blueprints do adaptador Orca.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "meta",
+    "budgets",
+    "l0",
+    "lanes",
+    "model_catalog",
+    "nodes",
+    "edges"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "meta": {
+      "type": "object",
+      "required": ["name", "version", "description", "source_factory_version", "target_adapter", "generated_at"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" },
+        "description": { "type": "string" },
+        "source_factory_version": { "type": "string" },
+        "target_adapter": { "type": "string" },
+        "generated_at": { "type": "string" }
+      }
+    },
+    "budgets": {
+      "type": "object",
+      "required": [
+        "l0_max_tokens",
+        "l1_max_tokens",
+        "l1_max_lines",
+        "l2_min_tokens",
+        "l2_max_tokens",
+        "l3_max_lines"
+      ],
+      "properties": {
+        "l0_max_tokens": { "type": "integer", "minimum": 1 },
+        "l1_max_tokens": { "type": "integer", "minimum": 1 },
+        "l1_max_lines": { "type": "integer", "minimum": 1 },
+        "l2_min_tokens": { "type": "integer", "minimum": 1 },
+        "l2_max_tokens": { "type": "integer", "minimum": 1 },
+        "l3_max_lines": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "l0": {
+      "type": "object",
+      "required": ["title", "body", "claude_pointer"],
+      "properties": {
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "claude_pointer": { "type": "string" }
+      }
+    },
+    "lanes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "color", "order"],
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string" },
+          "color": { "type": "string" },
+          "order": { "type": "integer" }
+        }
+      }
+    },
+    "model_catalog": {
+      "type": "object",
+      "required": ["chain_positions", "catalog"],
+      "properties": {
+        "chain_positions": { "type": "object" },
+        "catalog": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["provider", "model", "tier", "reasoningEfforts"],
+            "properties": {
+              "provider": { "type": "string" },
+              "model": { "type": "string" },
+              "tier": { "enum": ["light", "standard", "critical"] },
+              "reasoningEfforts": {
+                "type": "array",
+                "items": { "enum": ["low", "high", "xhigh"] }
+              }
+            }
+          }
+        }
+      }
+    },
+    "context_meta": {
+      "type": "object",
+      "properties": {
+        "root_intro": { "type": "string" },
+        "roles_intro": { "type": "string" },
+        "roles_footer": { "type": "string" },
+        "governance_intro": { "type": "string" },
+        "models_intro": { "type": "string" },
+        "role_groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "label", "roles"],
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "type": "string" },
+              "roles": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        },
+        "root_policy_links": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["label", "file"],
+            "properties": {
+              "label": { "type": "string" },
+              "file": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "layer", "label", "lane", "x", "y", "icm", "orca"],
+        "properties": {
+          "id": { "type": "string" },
+          "kind": { "enum": ["trigger", "role", "workflow", "gate", "policy", "tool", "artifact"] },
+          "layer": { "enum": ["L0", "L1", "L2", "L3", "L4", "runtime"] },
+          "label": { "type": "string" },
+          "lane": { "type": "string" },
+          "x": { "type": "number" },
+          "y": { "type": "number" },
+          "icm": { "type": "object" },
+          "model": { "type": ["object", "null"] },
+          "orca": {
+            "type": "object",
+            "properties": {
+              "runtime_kind": {
+                "enum": [
+                  "bot",
+                  "worker",
+                  "automation",
+                  "gate_needs_you",
+                  "cli_tool",
+                  "worktree",
+                  "policy_ref",
+                  "state_l4",
+                  "trigger"
+                ]
+              },
+              "agent_cli": { "type": ["string", "null"] },
+              "questions_mode": { "type": ["string", "null"] },
+              "code_work": { "type": ["string", "null"] },
+              "automation_trigger": { "type": ["string", "null"] },
+              "precheck_cmd": { "type": ["string", "null"] },
+              "purpose": { "type": ["string", "null"] }
+            }
+          }
+        }
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "from", "to", "kind"],
+        "properties": {
+          "id": { "type": "string" },
+          "from": { "type": "string" },
+          "to": { "type": "string" },
+          "kind": { "enum": ["flow", "reads_policy", "produces", "uses_tool"] },
+          "label": { "type": "string" },
+          "condition": { "type": ["string", "null"] },
+          "policy_meta": {
+            "type": "object",
+            "properties": {
+              "source_label": { "type": "string" },
+              "section": { "type": "string" },
+              "anchor": { "type": "string" },
+              "why": { "type": "string" }
+            }
+          },
+          "output_meta": {
+            "type": "object",
+            "properties": {
+              "artifact": { "type": "string" },
+              "location": { "type": "string" },
+              "format": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

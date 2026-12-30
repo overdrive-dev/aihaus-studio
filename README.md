@@ -1,0 +1,107 @@
+# AIHAUS Studio
+
+Boilerplate **standalone, offline e agnóstico de harness** para montar, visualizar e operar a sua própria software house guiada por agentes de IA (Orca, Paseo, Hermes, OpenCode, T3, Claude Code, Codex ou CLI genérica).
+
+- **Zero dependências NPM** (Node.js 22+).
+- **Fluxograma visual editável** em HTML único offline (`dist/aihaus-workflow-v2.html`), traduzível automaticamente para instruções estruturadas no estilo ICM (`core/` + `adapters/`).
+- **Arquitetura em 4 camadas** (`Core → Organização → Projeto → Papel-no-Projeto`), com suporte a organizações multi-projeto com agentes horizontais (ex.: SRE + Auditor Infra) e organizações isoladas.
+- **Vault local cifrado de senhas e chaves de API** (`scrypt` + `AES-256-GCM`), totalmente local na máquina e isolado dos agentes.
+- **Runtime completo zero-IA integrado (`src/runtime/`)**: `diff-check`, `model-validate`/`model-resolve`, `memory-prune`, `watchdog`, `verify-gate`, `plan-bundle`/`verify-bundle`, `test-queue`, `p02`, `kanban` e `doctor` — **não depende mais de nenhum outro repositório**.
+- **Setup guiado por LLM (`setup/SETUP-WITH-LLM.md`)** para que o seu próprio agente entreviste você, inicialize o Vault local e adapte o blueprint para o harness que você usa.
+
+> Este repositório é 100% neutro: todos os nomes de organizações e projetos incluídos (`Atlas`, `Studio`, `Commerce`, `Pessoal`) são exemplos fictícios.
+
+---
+
+## Quickstart (3 passos)
+
+### 1. Pré-requisitos
+- Node.js **22+**
+- Git
+- Pelo menos um harness/CLI de agentes (Orca, Paseo, Hermes, OpenCode, T3, Claude Code, Codex ou equivalente)
+
+### 2. Visualizar e validar o blueprint
+```bash
+node bin/aihaus-studio.mjs build-flowchart --graph graphs/orca-workflow-v2.icm-flow.json --out dist/aihaus-workflow-v2.html
+npm test
+```
+Abra `dist/aihaus-workflow-v2.html` no navegador (ou rode `npm run serve:workflow` para salvar edições no disco).
+
+### 3. Configurar a sua própria software house com um agente LLM
+Cole este prompt no seu agente preferido:
+
+> Leia `setup/SETUP-WITH-LLM.md` e `setup/CHECKLIST.md` neste repositório e conduza o setup guiado da minha software house passo a passo. Nunca grave senhas, tokens ou chaves no chat ou no Git.
+
+---
+
+## O que vem pronto nas 7 abas do workflow (`v3.0.0`)
+
+| Aba | O que cobre |
+| --- | --- |
+| `1. Jornada & Entrada` | Do pedido do Titular até a entrega limpa, incluindo Acompanhamento sem gastar workers, Atualização, 2 Peneiras, Diff Check e Via Rápida |
+| `2. Atualização de Tarefa` | Ajuste pequeno vs mudança grande em andamento, homologação, concluído (nova tarefa vinculada), pausa e cancelamento |
+| `3. Fluxo de Status` | 6 etapas base + extras de perfil (`Pré-buffer`, `Homologação / Lote`) + desvios laterais e `Via Rápida` |
+| `4. Regras, Perfis & Ciclos` | 6 colunas: **A)** Fila · **B)** Perfis · **C)** Ciclos 1/2/3+ · **D)** Tribunal × Via Rápida · **E)** Prune & Conflito de Memória · **F)** Cota & Backup de Modelos |
+| `5. Rotinas por Agente` | Tarefas agendadas por escopo (**Global** → **Org Horizontal** → **Projeto**), distinguindo Piloto Ativo vs Fase 2 |
+| `6. Motor: Vigia & Otimizador` | Funcionamento detalhado do Vigia silencioso (zero IA em rodada limpa) e do Otimizador diário (aprovação humana obrigatória) |
+| `7. Core × Org × Projeto & Memória` | As 4 camadas + Vault local cifrado + 4 exemplos de organização + aprendizado em 3 alcances + Prune/Precedência |
+
+---
+
+## Comandos principais (CLI)
+
+```bash
+# Builds visuais (HTML offline < 512 KB)
+npm run build:all
+npm run build:workflow
+npm run build:flowchart
+npm run build:html
+
+# Tradução do fluxograma para ICM + blueprint
+node bin/aihaus-studio.mjs translate-jornada --graph graphs/orca-workflow-v2.icm-flow.json --out dist/compiled-icm
+
+# Servidor local para editar e salvar direto no disco
+npm run serve:workflow
+
+# Vault local cifrado (padrão: ~/.aihaus-vault/)
+node bin/aihaus-studio.mjs vault init --passphrase-stdin
+node bin/aihaus-studio.mjs vault set --ref vault://org/atlas/api-key --env ATLAS_API_KEY --expires 2027-06-01 --passphrase-stdin
+node bin/aihaus-studio.mjs vault list
+node bin/aihaus-studio.mjs vault check-expiry --days 14
+node bin/aihaus-studio.mjs vault doctor
+
+# Runtime zero-IA (100% standalone, sem outros repos)
+node bin/aihaus-studio.mjs diff-check --repo <repo> --base origin/main --sensitive auth/,migrations/
+node bin/aihaus-studio.mjs model-validate --hierarchy ~/.aihaus-agency/model-hierarchy.json
+node bin/aihaus-studio.mjs model-resolve --hierarchy ~/.aihaus-agency/model-hierarchy.json --role dev --input state.json
+node bin/aihaus-studio.mjs memory-prune --repo <repo> [--org-dir <org>] [--core-dir <core>]
+node bin/aihaus-studio.mjs watchdog --state-file state.json --dry-run [--precheck] # --precheck: exit 0 = acordar LLM, 1 = silêncio
+node bin/aihaus-studio.mjs verify-gate --input gate.json --repo <wt>
+node bin/aihaus-studio.mjs plan-bundle --input bundle.json
+node bin/aihaus-studio.mjs verify-bundle --repo <repo> --base origin/main --input manifest.json
+node bin/aihaus-studio.mjs test-queue --state-file queue.json --operation status --lane default
+node bin/aihaus-studio.mjs p02 --repo <repo> --worktree <wt> --run-id <id> --dry-run
+node bin/aihaus-studio.mjs kanban <init|create|move|list|next> --repo <repo>
+node bin/aihaus-studio.mjs doctor --dir ~/.aihaus-agency/compiled-icm
+
+# Testes (4 suítes: studio, flowchart, vault, runtime)
+npm test
+```
+
+> Os testes opcionais de paridade com o antigo `aihaus-factory` em `tests/studio.test.mjs` são ignorados automaticamente em clones standalone.
+
+---
+
+## Documentação
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — 4 camadas, organizações multi-projeto vs isoladas, memória em Git e prune
+- [docs/VAULT.md](docs/VAULT.md) — Vault local cifrado (`AES-256-GCM` + `scrypt`), referências `vault://`, rotação e expiração
+- [docs/MODELS-AND-QUOTA.md](docs/MODELS-AND-QUOTA.md) — cadeia de backup de modelos (`1 → 2 → 3`), piso crítico e cota
+- [docs/ROUTINES-AND-GOVERNANCE.md](docs/ROUTINES-AND-GOVERNANCE.md) — rotinas agendadas, Piloto vs Fase 2 e critérios do Tribunal 3/3
+- [docs/HARNESS-ADAPTERS.md](docs/HARNESS-ADAPTERS.md) — mapeamento para Orca, Paseo, Hermes, OpenCode, T3, Claude Code, Codex e CLI
+- [setup/SETUP-WITH-LLM.md](setup/SETUP-WITH-LLM.md) — roteiro executável de instalação guiada por LLM
+- [setup/CHECKLIST.md](setup/CHECKLIST.md) — checklist rápido de segurança e ativação do 1º piloto
+
+## Licença
+
+[MIT](LICENSE)

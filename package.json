@@ -1,0 +1,40 @@
+{
+  "name": "aihaus-studio",
+  "version": "1.0.0",
+  "description": "Boilerplate standalone completo de software house: editor visual de fluxograma ICM, compilador agnóstico de harness, vault local cifrado e runtime zero-IA.",
+  "license": "MIT",
+  "homepage": "https://github.com/overdrive-dev/aihaus-studio#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/overdrive-dev/aihaus-studio.git"
+  },
+  "bugs": {
+    "url": "https://github.com/overdrive-dev/aihaus-studio/issues"
+  },
+  "type": "module",
+  "bin": {
+    "aihaus-studio": "./bin/aihaus-studio.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "import": "node bin/aihaus-studio.mjs import --factory ../aihaus-factory --out graphs/factory-v8.icm-flow.json",
+    "validate": "node bin/aihaus-studio.mjs validate --graph graphs/factory-v8.icm-flow.json --factory ../aihaus-factory",
+    "compile": "node bin/aihaus-studio.mjs compile --graph graphs/factory-v8.icm-flow.json --out dist/compiled-icm --factory ../aihaus-factory",
+    "verify": "node bin/aihaus-studio.mjs verify-with-factory --graph graphs/factory-v8.icm-flow.json --factory ../aihaus-factory",
+    "build:html": "node bin/aihaus-studio.mjs build-html --graph graphs/factory-v8.icm-flow.json --out dist/aihaus-studio.html",
+    "build:flowchart": "node bin/aihaus-studio.mjs build-flowchart --graph graphs/orca-jornada-v1.icm-flow.json --out dist/aihaus-jornada-fluxograma.html",
+    "build:workflow": "node bin/aihaus-studio.mjs build-flowchart --graph graphs/orca-workflow-v2.icm-flow.json --out dist/aihaus-workflow-v2.html",
+    "build:all": "npm run build:html && npm run build:flowchart && npm run build:workflow",
+    "vault:doctor": "node bin/aihaus-studio.mjs vault doctor",
+    "vault:expiry": "node bin/aihaus-studio.mjs vault check-expiry --days 14",
+    "doctor:icm": "node bin/aihaus-studio.mjs doctor --dir dist/compiled-icm",
+    "diff:check": "node bin/aihaus-studio.mjs diff-check --repo . --working-tree",
+    "memory:prune": "node bin/aihaus-studio.mjs memory-prune --repo .",
+    "serve": "node bin/aihaus-studio.mjs serve --graph graphs/factory-v8.icm-flow.json --factory ../aihaus-factory",
+    "serve:flowchart": "node bin/aihaus-studio.mjs serve-flowchart --graph graphs/orca-jornada-v1.icm-flow.json",
+    "serve:workflow": "node bin/aihaus-studio.mjs serve-flowchart --graph graphs/orca-workflow-v2.icm-flow.json",
+    "test": "node --test --test-concurrency=1 tests/studio.test.mjs tests/flowchart.test.mjs tests/vault.test.mjs tests/runtime.test.mjs"
+  }
+}

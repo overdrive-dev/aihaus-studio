@@ -1,0 +1,581 @@
+/* Pure translator: converts either a v1 journey flowchart JSON or a v2
+ * multi-flowchart JSON into ICM-style instructions (L0, L1, L2, L3 draft)
+ * + Orca blueprint. Zero Node-specific imports so it runs in the browser HTML.
+ */
+import { estimateTokens, headingKey, lineCount, relativePolicyHref } from "./icm-core.mjs";
+
+const ROLE_LABELS = {
+  pm_global: "PM Global",
+  po: "PO do Projeto",
+  scrum_master: "Scrum Master",
+  tech_lead: "Tech Lead",
+  dev: "Dev",
+  reviewer: "Revisor Técnico",
+  qa: "QA Independente",
+  cybersec: "CyberSec",
+  release_manager: "Release Manager",
+  sre_infra: "SRE Infra",
+  auditor_infra: "Auditor Infra",
+  watcher: "Vigia",
+  optimizer: "Otimizador (Melhoria Recursiva)",
+};
+
+const WORKFLOW_LABELS = {
+  preflight: "Pré-voo e Análise Prévia",
+  worktree: "Worktree Isolada",
+  tribunal: "Revisão / Tribunal",
+  p02: "Limpeza P0.2 e Baixa",
+  "self-improvement": "Auto-correção e Melhoria Recursiva",
+  "task-update": "Atualização, Pausa e Cancelamento de Tarefa",
+  "role-memory": "Memória por Papel no Projeto e Sobreposição",
+  "agent-routines": "Rotinas Agendadas dos Agentes",
+  "model-fallback": "Hierarquia, Cota e Backup de Modelos",
+};
+
+const ILLUSTRATIVE_NODE_IDS = new Set(["a_ex_atlas", "a_ex_studio", "a_ex_commerce", "a_ex_personal"]);
+
+function sanitizeCell(text) {
+  return String(text ?? "").replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim();
+}
+
+function resolveCoreText(text) {
+  return String(text ?? "")
+    .replaceAll("{{owner_prefix}}", ":AIH")
+    .replaceAll("{{org}}", "<organização>")
+    .replaceAll("{{org_type}}", "<modelo de organização>")
+    .replaceAll("{{horizontal_agents}}", "<agentes horizontais da organização>")
+    .replaceAll("{{project}}", "<projeto>")
+    .replaceAll("{{tracker}}", "<fila configurada>")
+    .replaceAll("{{envs}}", "<ambientes do perfil>")
+    .replaceAll("{{bot_count}}", "<bots do perfil>")
+    .replaceAll("{{stack}}", "<stack do projeto>")
+    .replaceAll("{{sensitive_paths}}", "<áreas sensíveis configuradas no projeto>")
+    .replace(/\bOWN:/g, "{{owner_prefix}}")
+    .replace(/Org Atlas/gi, "<organização>")
+    .replace(/Org Studio/gi, "<organização>")
+    .replace(/Org Commerce/gi, "<organização>")
+    .replace(/Org Pessoal/gi, "<organização>")
+    .replace(/\bAtlas\b/g, "<organização>")
+    .replace(/\bCoreApp\b/g, "<projeto>")
+    .replace(/\bCommerce\b/g, "<organização>")
+    .replace(/\bOMS\b/g, "<projeto>");
+}
+
+function renderRoleOrWorkflowMd({ title, targetFile, policies, processLines, outputs }) {
+  const lines = [`# ${title}`, "", "## Inputs", ""];
+  if (policies.length) {
+    lines.push("| Source | File | Section | Why |");
+    lines.push("| --- | --- | --- | --- |");
+    for (const p of policies) {
+      const anchor = headingKey(p.section);
+      const href = relativePolicyHref(targetFile, p.file, anchor);
+      const sourceName = p.file.split("/").pop().replace(/\.md$/i, "");
+      lines.push(
+        `| [${sanitizeCell(sourceName)}](${href}) | \`${sanitizeCell(p.file)}\` | ${sanitizeCell(p.section)} | ${sanitizeCell(resolveCoreText(p.why))} |`,
+      );
+    }
+  } else {
+    lines.push("*(Adicione ao menos uma política L3 neste papel antes de promover para produção.)*");
+  }
+
+  lines.push("", "## Process", "");
+  for (const step of processLines) {
+    lines.push(resolveCoreText(step));
+  }
+
+  lines.push("", "## Outputs", "");
+  if (outputs.length) {
+    lines.push("| Artifact | Location | Format |");
+    lines.push("| --- | --- | --- |");
+    for (const o of outputs) {
+      lines.push(`| ${sanitizeCell(resolveCoreText(o.artifact))} | ${sanitizeCell(resolveCoreText(o.location))} | ${sanitizeCell(resolveCoreText(o.format))} |`);
+    }
+  } else {
+    lines.push("| Resumo de etapa | Estado externo L4 | Markdown / JSON |");
+  }
+
+  return lines.join("\n") + "\n";
+}
+
+function buildProfilesAndSelfImprovementPolicy() {
+  return [
+    "# Perfis de projeto, memória por papel e melhoria recursiva",
+    "",
+    "Fonte normativa rascunho 100% agnóstica gerada pelo AIHAUS Studio. Nenhum nome de projeto ou exceção local entra neste arquivo.",
+    "",
+    "## Perfis de projeto",
+    "",
+    "A burocracia segue o tamanho e os ambientes reais de cada projeto:",
+    "",
+    "| Perfil | Ambientes | Faixas de risco | Revisão | Bots dedicados | Entrega |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| **Simples** | 1 ambiente | Não se aplica | 1 revisor independente | ~3 bots | Sobe direto após limpeza |",
+    "| **Padrão** | Homologação + Produção | Só comum vs. sensível | Comum: 1 · Sensível: 3 | ~5 bots | Homologação obrigatória |",
+    "| **Complexo** | Dev + Homologação + Produção | Faixas 1, 2 e 3 + pré-análise em 2/3 | 3 revisores independentes | ~8 bots | Lotes com conferência de pacote |",
+    "",
+    "## Arquitetura em 4 camadas: Core × Organização × Projeto × Papel",
+    "",
+    "O conceito principal de agrupamento é a **Organização**. Cada agente é composto pela soma de **4 camadas separadas**, mantendo o Core 100% agnóstico e preservando agentes horizontais e memória específica:",
+    "",
+    "1. **Camada 1 — Core Agnóstico (`aihaus-studio`):** regras universais, papéis genéricos, travas e prefixo padrão **`:AIH`** (`owner_prefix` configurável).",
+    "2. **Camada 2 — Organização (`.aihaus/orgs/<org>/`):** agrupamento principal. Pode ser **multi-projeto com agentes horizontais** (ex.: SRE Infra e Auditor Infra compartilhados entre projetos irmãos) ou **organização isolada** (sem camada horizontal compartilhada).",
+    "3. **Camada 3 — Ficha & Memória do Projeto (`.aihaus/`):** perfil, fila (`native` ou externa), ambientes, caminhos sensíveis, stack e regras de negócio exclusivas daquele projeto.",
+    "4. **Camada 4 — Memória do Papel no Projeto (`.aihaus/memory/roles/<papel>.md`):** armadilhas, comandos de teste e lições aprendidas daquele cargo naquele código, espelhadas no Bot dedicado daquele papel.",
+    "",
+    "**Roteamento de aprendizado em 3 alcances:** lição específica fica no Projeto/Papel (Camadas 3/4); regra ou cuidado compartilhado entre projetos irmãos vai para a Organização e seus agentes horizontais (Camada 2); melhoria universal vai para a auto-análise diária do Otimizador e só altera o Core (Camada 1) com aprovação do titular.",
+    "",
+    "Cada Bot dedicado atende apenas um papel em um projeto e abre **chat e pasta de trabalho isolados por tarefa** para não misturar contextos.",
+    "",
+    "## Critérios de fila e status",
+    "",
+    "- **Exclusão automática:** tarefas retidas, em *Esperando Você* ou atribuídas a terceiros ficam fora da fila automática.",
+    "- **Ordem de puxar:** 1º Prioridade · 2º Prefixo configurado (`:AIH` por padrão; pula apenas QA humano) · 3º Ordem de chegada (FIFO).",
+    "- **Pré-buffer e zero fantasma:** mantenha 2–3 cards refinados prontos em projetos Padrão/Complexo; só fica em *Fazendo* se houver execução ativa agora.",
+    "- **Worktree híbrida:** abra Chat/Task na entrada; crie a pasta Git isolada somente após Refinamento e 2 Peneiras.",
+    "- **Limpeza obrigatória:** nenhum card vai para *Concluído* sem apagar a pasta descartável e gravar o comprovante.",
+    "",
+    "## Anti-Chute e auto-correção",
+    "",
+    "Qualquer surpresa de regra de negócio ou impedimento inesperado durante o desenvolvimento pausa imediatamente o Bot sem adivinhar. O Tech Lead e o PO devem:",
+    "",
+    "1. Registrar a **causa raiz** (por que não foi detectado na análise prévia).",
+    "2. Se for específica do projeto, atualizar a **Camada 2/3** (`.aihaus/memory/roles/<papel>.md` e memória do Bot local).",
+    "3. Se for falha geral da fábrica, encaminhar para a rotina diária de **Melhoria Recursiva** sem alterar o Core sozinha.",
+    "",
+    "## Melhoria recursiva diária",
+    "",
+    "Uma rotina diária lê os registros L4 do dia (surpresas Anti-Chute, voltas de revisão, travamentos e tempos de espera) e apresenta ao titular um boletim curto com propostas objetivas de melhoria. **Nenhuma regra, checklist ou fluxo do Core é alterado sem aprovação explícita do titular.**",
+    "",
+    "## Atualização, pausa e cancelamento de tarefas",
+    "",
+    "- **Durante *Fazendo* ou *Em Revisão*:** ajuste pequeno vai direto ao mesmo Dev na mesma pasta isolada (re-rodando testes e revisão); mudança grande pausa o Dev na hora e volta para PO, análise prévia e 2 Peneiras.",
+    "- **Em *Homologação* vs. *Concluído*:** em *Homologação*, corrige na mesma frente antes de ir ao ar; já *Concluído* nunca reabre histórico fechado — cria automaticamente uma nova tarefa vinculada herdando o contexto.",
+    "- **Pausar:** para o agente, retira imediatamente de *Fazendo* (trava *Zero tarefa fantasma*) e guarda a branch para retomada.",
+    "- **Cancelar:** para o agente, confirma em card *Needs you* se guarda ou descarta o rascunho e executa limpeza obrigatória da pasta temporária antes de encerrar.",
+    "",
+    "## Prune, precedência e regras sobrescritas na memória",
+    "",
+    "- **Fonte única no Git:** `.aihaus/memory/roles/<papel>.md` e `.aihaus/orgs/<org>/` são a verdade canônica (o Bot apenas espelha). Cada item registra **ID curto**, **origem** (arquivo/commit ou decisão) e **tipo** (`permanente` ou `temporária` com prazo/evento). Quando uma regra muda, **substitui-se no lugar** (o Git preserva histórico — nunca empilhar contradições datadas).",
+    "- **Precedência entre camadas:** **`Core (C1) > Organização (C2) > Projeto (C3) > Papel (C4)`**. Travas do Core (Anti-Chute, limpeza obrigatória, Tribunal em área sensível) são invioláveis; `override` explícito vale apenas para campos configuráveis declarados. Contradição não declarada gera alerta de conflito.",
+    "- **Prune em 2 tempos (zero-IA + Otimizador):**",
+    "  1. Checagem determinística sem IA acusa arquivo acima de **150 linhas**, referências **`stale`** (arquivo ou comando alterado/removido no Git), **exceções temporárias vencidas** e **duplicações entre camadas** (ex.: lição já promovida para Org ou Core que sobrou na memória local).",
+    "  2. O **Otimizador** propõe a poda/compactação e ressincroniza o espelho do Bot; qualquer **contradição real entre regras** sobe em card *Needs you* para decisão explícita do titular.",
+    "",
+    "## Rotinas e ativação por fases",
+    "",
+    "As rotinas agendadas rodam em 3 escopos (**Global**, **Organização Horizontal** e **Projeto**), sempre priorizando precheck zero-IA antes de acordar qualquer modelo:",
+    "",
+    "| Escopo | Papel | Rotina agendada | Frequência | Fase | Perfis |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| Global | PM Global | Boletim executivo diário | 1x/dia (18h) | Piloto Ativo | Todos |",
+    "| Global | PM Global | Vigia de governança e prazos | 1h / 4x dia | Fase 2 | Padrão / Complexo |",
+    "| Global | Otimizador | Auto-análise diária + separação Projeto × Org × Core | 1x/dia | Piloto Ativo | Todos |",
+    "| Org Horizontal | SRE Infra | Saúde de servidor/cloud, SSL e backup cifrado | 1x/dia (05h20) | Fase 2 | Org multi-projeto |",
+    "| Org Horizontal | Auditor Infra | Auditoria de isolamento, acessos e recuo | Semanal | Fase 2 | Org multi-projeto |",
+    "| Org Horizontal | Watcher Infra | Vigia de erros novos em produção | 30 min | Fase 2 (opcional) | Org multi-projeto |",
+    "| Projeto | PO | Overview e triagem matinal da fila | 1x/dia (08h) | Fase 2 | Todos |",
+    "| Projeto | PO | Varredura residual noturna | 1x/dia (22h) | Fase 2 | Padrão / Complexo |",
+    "| Projeto | Vigia | Vigia silencioso antitravamento | 10–30 min | Piloto Ativo | Todos |",
+    "| Projeto | Scrum Master | Reposição de fila/pré-buffer e eventos | 10–15 min | Fase 2 | Padrão / Complexo |",
+    "| Projeto | Release Manager | Esteira e conferência de lotes | 5–15 min | Fase 2 | Complexo |",
+    "| Projeto / Host | Tech Lead | Fila local de testes e limpeza segura de caches | 5 min / 6h | Fase 2 | Padrão+ / Todos |",
+    "",
+    "## Critérios de revisão (Via Rápida, 1 Revisor e Tribunal 3/3)",
+    "",
+    "Nem toda alteração precisa de Tribunal 3/3. O rigor é decidido por 3 níveis objetivos:",
+    "",
+    "| Nível | Quando usar | Revisão |",
+    "| --- | --- | --- |",
+    "| **0 — Via Rápida** | Apenas texto, typo, docs ou CSS simples (**≤30 linhas**), fora de caminhos sensíveis e com build/testes verdes | Pula tribunal; registra comprovante curto |",
+    "| **1 — Revisão Leve** | Mudança comum de lógica sem gatilho crítico | 1 Bot Revisor independente |",
+    "| **2 — Tribunal 3/3** | Qualquer 1 dos 4 gatilhos obrigatórios abaixo | Revisor + QA + CyberSec em paralelo |",
+    "",
+    "**Gatilhos obrigatórios do Tribunal 3/3:**",
+    "",
+    "1. Tocar **caminhos sensíveis** configurados no projeto (ex.: login/permissões, dinheiro/pagamentos/fiscal, dados sensíveis, migração de banco).",
+    "2. Mudança **grande ou estrutural** (muitos arquivos, contrato de API ou infra).",
+    "3. Entrada em **lote** de homologação ou produção em projetos **Complexos**.",
+    "4. **Pedido explícito** do titular.",
+    "",
+    "- **Dupla conferência (enforce):** o Tech Lead classifica na entrada; ao terminar o código, um **script zero-IA lê os arquivos e linhas reais do diff** e sobe o nível automaticamente se o código real violar os limites da Via Rápida ou tocar qualquer gatilho do Tribunal 3/3.",
+    "",
+    "## Vault local de segredos",
+    "",
+    "Senhas, chaves de API e tokens vivem exclusivamente em um **vault local cifrado** (`~/.aihaus-vault/` por padrão, `scrypt` + `AES-256-GCM`, nunca commitado no Git):",
+    "",
+    "- **Separação estrita:** `vault.meta.json` guarda apenas metadados seguros (`vault://<global|org|project>/<namespace>/<key>`, tipo, nome de variável e data de validade); `vault.enc.json` guarda os valores cifrados e **nunca é lido por agentes**.",
+    "- **Injeção mínima:** somente scripts do titular ou do host injetam o valor em variável de ambiente na execução autorizada, sem gravar segredo em chat, Markdown, logs ou L4.",
+    "- **Validade sem IA:** `vault check-expiry --days 14` roda com zero chamadas de modelo e sem passphrase, alertando chaves vencidas ou próximas do vencimento.",
+    "",
+    "## Hierarquia, cota e backup de modelos",
+    "",
+    "Cada papel define uma faixa de capacidade (`critical/xhigh`, `standard/high`, `light/low`) e uma cadeia fixa **`1 (primário) → 2 (backup 1) → 3 (backup 2)`** com preferência por provedores distintos:",
+    "",
+    "- **Troca automática por cota ou erro inicial:** examina as reservas em ordem, pulando candidatos indisponíveis, não autorizados ou com custo extra não aprovado.",
+    "- **Piso crítico inviolável:** papéis críticos (`Dev`, `CyberSec`, `SRE Infra`, `Auditor Infra`) nunca caem para modelo mais fraco; sem opção elegível, bloqueia com `critical_floor_blocked` (ou `no_eligible_backup`) e abre card *Needs you*.",
+    "- **Independência preservada:** nenhuma troca compromete a separação entre executor (`Dev`) e revisores independentes (`Revisor`, `QA`, `CyberSec`).",
+    "- **Retorno ao primário:** quando a cota normaliza, o papel retorna automaticamente à posição 1 com registro `primary_normalized` no estado L4.",
+    "",
+  ].join("\n");
+}
+
+function normalizeToDiagrams(input) {
+  if (input?.kind === "multi_flowchart" && Array.isArray(input.diagrams)) {
+    return input.diagrams;
+  }
+  return [
+    {
+      id: "jornada",
+      title: input?.meta?.name ?? "Jornada",
+      nodes: input?.nodes ?? [],
+      edges: input?.edges ?? [],
+    },
+  ];
+}
+
+export function translateJornadaToIcm(input) {
+  const isMulti = input?.kind === "multi_flowchart" && Array.isArray(input.diagrams);
+  const diagrams = normalizeToDiagrams(input);
+  const allNodes = [];
+  const allEdges = [];
+  for (const d of diagrams) {
+    for (const n of d.nodes ?? []) allNodes.push({ ...n, _diagramId: d.id, _diagramTitle: d.title });
+    for (const e of d.edges ?? []) allEdges.push({ ...e, _diagramId: d.id });
+  }
+
+  const nodeById = new Map(allNodes.map((n) => [n.id, n]));
+  const outgoing = new Map();
+  for (const e of allEdges) {
+    if (!outgoing.has(e.from)) outgoing.set(e.from, []);
+    outgoing.get(e.from).push(e);
+  }
+
+  const byRole = new Map();
+  const byWorkflow = new Map();
+  const openQuestions = [];
+
+  for (const n of allNodes) {
+    if (n.open_question) {
+      openQuestions.push({
+        diagram_id: n._diagramId,
+        node_id: n.id,
+        label: n.label,
+        actor: n.actor,
+        question: n.open_question,
+      });
+    }
+    if (ILLUSTRATIVE_NODE_IDS.has(n.id)) continue;
+    const role = n.icm_binding?.role;
+    if (role) {
+      if (!byRole.has(role)) byRole.set(role, []);
+      byRole.get(role).push(n);
+    }
+    const wf = n.icm_binding?.workflow;
+    if (wf) {
+      if (!byWorkflow.has(wf)) byWorkflow.set(wf, []);
+      byWorkflow.get(wf).push(n);
+    }
+  }
+
+  function buildContract(groupNodes, key, kind) {
+    const targetFile = kind === "role" ? `core/roles/${key}.md` : `core/workflows/${key}.md`;
+    const title = kind === "role" ? (ROLE_LABELS[key] ?? key) : (WORKFLOW_LABELS[key] ?? key);
+
+    const polSeen = new Set();
+    const policies = [];
+    const outSeen = new Set();
+    const outputs = [];
+    const processLines = [];
+
+    for (const n of groupNodes) {
+      for (const p of n.icm_binding?.policies ?? []) {
+        const sig = `${p.file}#${headingKey(p.section)}`;
+        if (polSeen.has(sig)) continue;
+        polSeen.add(sig);
+        policies.push(p);
+      }
+      const out = n.icm_binding?.output_artifact;
+      if (out?.artifact && !outSeen.has(out.artifact)) {
+        outSeen.add(out.artifact);
+        outputs.push(out);
+      }
+
+      const tag = isMulti ? ` *(${n._diagramId})*` : "";
+      const stepText = (n.icm_binding?.process_step ?? n.sublabel ?? n.label).trim();
+      const outs = outgoing.get(n.id) ?? [];
+      if (n.shape === "decision" && outs.length) {
+        const branches = outs.map((e) => {
+          const dst = nodeById.get(e.to);
+          return `  - Se **${e.label || "opção"}** → seguir para *${dst?.label ?? e.to}*`;
+        });
+        processLines.push(`- **Decisão — ${n.label}${tag}:** ${stepText}`);
+        processLines.push(...branches);
+      } else {
+        const nextHint = outs.length === 1
+          ? ` Próximo: *${nodeById.get(outs[0].to)?.label ?? outs[0].to}* (${outs[0].label || "avança"}).`
+          : "";
+        processLines.push(`- **${n.label}${tag}:** ${stepText}${nextHint}`);
+      }
+    }
+
+    const md = renderRoleOrWorkflowMd({ title, targetFile, policies, processLines, outputs });
+    return { targetFile, title, md, policiesCount: policies.length, outputsCount: outputs.length };
+  }
+
+  const files = {};
+  const contractStats = [];
+
+  const l0Md = [
+    "# AIHAUS Factory (derivado do Fluxograma Visual)",
+    "",
+    "Papel ativo: `{{role}}`.",
+    "",
+    "Abra [o índice do núcleo]({{core_context}}) e siga o link direto para o contrato L2 do papel ou etapa atual.",
+    "Carregue `.aihaus/config.json` (Camada 2) e `.aihaus/memory/roles/{{role}}.md` (Camada 3) do projeto atual.",
+    "Consulte políticas L3 sob demanda. Fatos e histórico vivem no estado externo L4 fora do repositório.",
+    "Publicação, merge automático e deploy automático permanecem desativados sem autorização explícita.",
+  ].join("\n") + "\n";
+  files["core/roles/templates/AGENTS.md"] = l0Md;
+
+  const ctxLines = [
+    "# Índice do núcleo (rascunho agnóstico derivado do fluxograma)",
+    "",
+    "Siga uma rota direta até o contrato L2. Políticas L3 são consultadas sob demanda.",
+    "",
+    "| Papel | Contrato |",
+    "| --- | --- |",
+  ];
+  for (const [role, groupNodes] of byRole.entries()) {
+    const built = buildContract(groupNodes, role, "role");
+    files[built.targetFile] = built.md;
+    ctxLines.push(`| ${role} | [${built.title}](roles/${role}.md) |`);
+    const tokens = estimateTokens(built.md);
+    const lines = lineCount(built.md);
+    contractStats.push({
+      file: built.targetFile,
+      layer: "L2",
+      tokens,
+      lines,
+      budget_status: tokens < 200 ? "below_200" : tokens > 500 ? "above_500" : "ok",
+    });
+  }
+
+  ctxLines.push("", "| Etapa | Contrato |", "| --- | --- |");
+  for (const [wf, groupNodes] of byWorkflow.entries()) {
+    const built = buildContract(groupNodes, wf, "workflow");
+    files[built.targetFile] = built.md;
+    ctxLines.push(`| ${wf} | [${built.title}](workflows/${wf}.md) |`);
+    const tokens = estimateTokens(built.md);
+    const lines = lineCount(built.md);
+    contractStats.push({
+      file: built.targetFile,
+      layer: "L2",
+      tokens,
+      lines,
+      budget_status: tokens < 200 ? "below_200" : tokens > 500 ? "above_500" : "ok",
+    });
+  }
+
+  if (isMulti) {
+    const policyMd = buildProfilesAndSelfImprovementPolicy();
+    files["core/governance/perfis-e-auto-melhoria.md"] = policyMd;
+    ctxLines.push("", "[Perfis e Auto-melhoria](governance/perfis-e-auto-melhoria.md)");
+  }
+  files["core/CONTEXT.md"] = ctxLines.join("\n") + "\n";
+
+  // Orca blueprint (project-specific overlays live ONLY here, never in core/)
+  const bots = [];
+  const workers = [];
+  const automations = [];
+  const pilotActiveRoutines = [];
+  const phase2Routines = [];
+  const needsYouGates = [];
+
+  for (const n of allNodes) {
+    const actor = String(n.actor ?? "");
+    const action = String(n.orca_action ?? "");
+    const badge = String(n.badge ?? "");
+    if (/^PILOTO ATIVO/i.test(badge) && (n.shape === "pill" || /automation|precheck/i.test(actor + " " + action))) {
+      pilotActiveRoutines.push({ id: n.id, diagram: n._diagramId, label: n.label, sublabel: n.sublabel, action });
+    }
+    if (/^FASE 2/i.test(badge)) {
+      phase2Routines.push({ id: n.id, diagram: n._diagramId, label: n.label, sublabel: n.sublabel, action });
+    }
+    if (/Needs you/i.test(actor) || /needs-you/i.test(action) || badge === "NEEDS YOU") {
+      needsYouGates.push({ id: n.id, diagram: n._diagramId, label: n.label, action });
+    } else if (/Automation/i.test(actor) || /precheck/i.test(action)) {
+      automations.push({ id: n.id, diagram: n._diagramId, label: n.label, badge, action });
+    } else if (/Worker/i.test(actor)) {
+      workers.push({ id: n.id, diagram: n._diagramId, label: n.label, actor, action });
+    } else if (/Bot/i.test(actor)) {
+      bots.push({ id: n.id, diagram: n._diagramId, label: n.label, actor, action });
+    }
+  }
+
+  const projectOverlays = {};
+  const orgMap = new Map();
+  const isolatedProjects = [];
+  for (const preset of input?.project_presets ?? []) {
+    if (preset.id === "core") continue;
+    projectOverlays[preset.id] = {
+      label: preset.label,
+      profile: preset.profile,
+      org: preset.org,
+      org_mode: preset.org_mode,
+      org_type: preset.org_type,
+      horizontal_agents: preset.horizontal_agents,
+      owner_prefix: preset.owner_prefix,
+      tracker: preset.tracker,
+      envs: preset.envs,
+      bot_count: preset.bot_count,
+      stack: preset.stack,
+      ...(preset.sensitive_paths ? { sensitive_paths: preset.sensitive_paths } : {}),
+    };
+    const orgName = preset.org ?? preset.label;
+    if (!orgMap.has(orgName)) {
+      orgMap.set(orgName, {
+        name: orgName,
+        org_mode: preset.org_mode ?? "isolado",
+        org_type: preset.org_type ?? "",
+        owner_prefix: preset.owner_prefix ?? ":AIH",
+        horizontal_agents: preset.horizontal_agents ?? "nenhum",
+        projects: [],
+      });
+    }
+    orgMap.get(orgName).projects.push({
+      id: preset.id,
+      project: preset.project,
+      profile: preset.profile,
+      tracker: preset.tracker,
+      envs: preset.envs,
+    });
+    if (preset.org_mode === "isolado") {
+      isolatedProjects.push(preset.id);
+    }
+  }
+
+  const ROUTINE_LANES = [
+    { id: "ra_pm", key: "pm_global", scope: "global", label: "PM Global" },
+    { id: "ra_otim", key: "optimizer", scope: "global", label: "Otimizador (Auto-Melhoria)" },
+    { id: "ra_infra", key: "squad_infra_org", scope: "org_horizontal", label: "Squad Infra Horizontal (SRE + Auditor)" },
+    { id: "ra_po", key: "po", scope: "project", label: "PO do Projeto" },
+    { id: "ra_sm", key: "scrum_master_watcher", scope: "project", label: "Scrum Master & Vigia" },
+    { id: "ra_rm_tl", key: "release_tech_lead", scope: "project", label: "Release Manager & Tech Lead" },
+  ];
+  const routinesByAgent = {};
+  const raDiag = diagrams.find((d) => d.id === "rotinas_agentes");
+  if (raDiag) {
+    const raNodes = new Map((raDiag.nodes ?? []).map((n) => [n.id, n]));
+    for (const lane of ROUTINE_LANES) {
+      const queue = (raDiag.edges ?? []).filter((e) => e.from === lane.id).map((e) => e.to);
+      const visited = new Set([lane.id]);
+      const items = [];
+      while (queue.length) {
+        const curId = queue.shift();
+        if (visited.has(curId)) continue;
+        visited.add(curId);
+        const node = raNodes.get(curId);
+        if (!node) continue;
+        if (node.shape === "action" || node.shape === "rule") {
+          items.push({
+            id: node.id,
+            label: node.label,
+            actor: node.actor,
+            badge: node.badge,
+            profiles: node.profiles ?? ["simples", "padrao", "complexo"],
+            org_modes: node.org_modes ?? ["org_multi", "isolado"],
+            action: node.orca_action ?? "",
+          });
+        }
+        if (lane.id === "ra_otim") {
+          for (const e of raDiag.edges ?? []) {
+            if (e.from === curId && !visited.has(e.to)) queue.push(e.to);
+          }
+        }
+      }
+      routinesByAgent[lane.key] = {
+        scope: lane.scope,
+        label: lane.label,
+        routines: items,
+      };
+    }
+  }
+
+  const blueprint = {
+    schema_version: isMulti ? 2 : 1,
+    adapter: "orca",
+    source_journey: input?.meta?.name ?? "Jornada AIHAUS",
+    version: input?.meta?.version ?? "1.0.0",
+    default_owner_prefix: input?.decisions_summary?.default_owner_prefix ?? ":AIH",
+    role_memory_path: input?.decisions_summary?.role_memory_path ?? ".aihaus/memory/roles/<role>.md",
+    supported_harnesses: ["orca", "paseo", "hermes", "opencode", "t3", "claude-code", "codex", "generic"],
+    vault_contract: {
+      format: "aihaus-secrets-vault-v1",
+      ref_scheme: "vault://<global|org|project>/<namespace>/<key>",
+      metadata_file: "vault.meta.json",
+      encrypted_file: "vault.enc.json",
+      expiry_precheck: "aihaus-studio vault check-expiry --days 14",
+    },
+    model_backup_policy: {
+      chain: ["primary", "backup_1", "backup_2"],
+      provider_diversity_preferred: true,
+      critical_floor_inviolable: true,
+      return_when_normalized: "primary_normalized",
+      extra_cost_allowed: false,
+    },
+    ...(input?.decisions_summary ? { decisions_summary: input.decisions_summary } : {}),
+    ...(isMulti
+      ? {
+          project_profiles: {
+            simples: { envs: 1, risk_tiers: false, reviewers: 1, bundles: false, deploy: "direct" },
+            padrao: { envs: 2, risk_tiers: "common_vs_sensitive", reviewers: "1_or_3", bundles: false, deploy: "staging_then_prod" },
+            complexo: { envs: 3, risk_tiers: "1_2_3_with_preflight", reviewers: 3, bundles: true, deploy: "verified_bundle" },
+          },
+          dedicated_bots_by_profile: {
+            simples: { count: 3, roles: ["po_tech_lead", "dev", "reviewer"], isolated_chat_per_task: true, role_memory_sync: true },
+            padrao: { count: 5, roles: ["po", "tech_lead", "dev", "reviewer_qa", "release_manager"], isolated_chat_per_task: true, role_memory_sync: true },
+            complexo: { count: 8, roles: ["po", "scrum_master", "tech_lead", "dev", "reviewer", "qa", "cybersec", "release_manager"], isolated_chat_per_task: true, role_memory_sync: true },
+          },
+          project_overlays: projectOverlays,
+          organizations: {
+            by_org: Object.fromEntries(orgMap.entries()),
+            isolated_projects: isolatedProjects,
+          },
+          routines_by_agent: routinesByAgent,
+          diagrams_summary: diagrams.map((d) => ({ id: d.id, title: d.title, nodes: d.nodes.length, edges: d.edges.length })),
+          pilot_active_routines: pilotActiveRoutines,
+          phase2_routines: phase2Routines,
+        }
+      : {}),
+    bots,
+    workers,
+    automations,
+    needs_you_gates: needsYouGates,
+    open_questions: openQuestions,
+    transitions: allEdges.map((e) => ({
+      diagram: e._diagramId,
+      from: e.from,
+      to: e.to,
+      label: e.label,
+      tone: e.tone,
+    })),
+  };
+  files["adapters/orca/blueprint.json"] = JSON.stringify(blueprint, null, 2) + "\n";
+
+  return {
+    files,
+    open_questions: openQuestions,
+    stats: {
+      total_files: Object.keys(files).length,
+      diagrams_count: diagrams.length,
+      roles_generated: byRole.size,
+      workflows_generated: byWorkflow.size,
+      pilot_routines_count: pilotActiveRoutines.length,
+      phase2_routines_count: phase2Routines.length,
+      l0_tokens: estimateTokens(l0Md),
+      l1_tokens: estimateTokens(files["core/CONTEXT.md"]),
+      contracts: contractStats,
+      open_questions_count: openQuestions.length,
+    },
+  };
+}

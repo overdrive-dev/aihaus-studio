@@ -1,0 +1,139 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { compileGraph, estimateTokens, validateGraph } from "../src/icm-core.mjs";
+import { importFactoryGraph, loadPolicyTexts } from "../src/reverse-parser.mjs";
+import { buildStandaloneHtml } from "../src/build-html.mjs";
+import { verifyWithFactory } from "../src/cli.mjs";
+
+const STUDIO_ROOT = path.resolve(import.meta.dirname, "..");
+const FACTORY_DIR = process.env.AIHAUS_FACTORY_DIR || path.resolve(STUDIO_ROOT, "../aihaus-factory");
+const HAS_FACTORY = existsSync(path.join(FACTORY_DIR, "src/doctor.mjs"));
+
+test("reverse-parser importa os 12 papéis, 7 workflows e 8 políticas L3 do aihaus-factory", { skip: !HAS_FACTORY }, () => {
+  const graph = importFactoryGraph(FACTORY_DIR);
+  const roles = graph.nodes.filter((n) => n.kind === "role");
+  const workflows = graph.nodes.filter((n) => n.kind === "workflow");
+  const policies = graph.nodes.filter((n) => n.kind === "policy");
+  assert.equal(roles.length, 12);
+  assert.equal(workflows.length, 7);
+  assert.equal(policies.length, 8);
+  assert.equal(graph.schema_version, 1);
+  assert.ok(graph.nodes.some((n) => n.id === "gate_peneira_2" && n.orca.runtime_kind === "gate_needs_you"));
+});
+
+test("validação positiva do grafo importado (zero erros e core/ agnóstico)", { skip: !HAS_FACTORY }, () => {
+  const graph = importFactoryGraph(FACTORY_DIR);
+  const policyTexts = loadPolicyTexts(FACTORY_DIR);
+  const res = validateGraph(graph, { policyTexts });
+  assert.equal(res.status, "healthy", JSON.stringify(res.issues, null, 2));
+  assert.equal(res.error_count, 0);
+  const compiled = compileGraph(graph);
+  for (const [file, content] of Object.entries(compiled.files)) {
+    if (file.startsWith("core/") && file !== "core/models/hierarchy.json") {
+      assert.ok(!/\borca\b/i.test(content), `Vazamento de "orca" em ${file}`);
+    }
+  }
+});
+
+test("validação negativa: detecta violações ICM controladas", { skip: !HAS_FACTORY }, () => {
+  const base = importFactoryGraph(FACTORY_DIR);
+
+  // 1. l2_budget_incompatible (<200 tokens)
+  {
+    const g = structuredClone(base);
+    const tl = g.nodes.find((n) => n.id === "tech_lead");
+    tl.icm.process = "Curto demais.";
+    tl.icm.inputs_notes = "";
+    tl.icm.outputs_notes = "";
+    const r = validateGraph(g);
+    assert.ok(r.issues.some((i) => i.code === "l2_budget_incompatible" && i.nodeId === "tech_lead"));
+  }
+
+  // 2. l2_budget_incompatible (>500 tokens)
+  {
+    const g = structuredClone(base);
+    const tl = g.nodes.find((n) => n.id === "tech_lead");
+    tl.icm.process = Array.from({ length: 420 }, (_, i) => `palavra${i}`).join(" ");
+    const r = validateGraph(g);
+    assert.ok(r.issues.some((i) => i.code === "l2_budget_incompatible" && i.nodeId === "tech_lead"));
+  }
+
+  // 3. l2_input_not_normative (Docs > Outputs: L2 -> L4)
+  {
+    const g = structuredClone(base);
+    const art = g.nodes.find((n) => n.kind === "artifact");
+    g.edges.push({
+      id: "e_bad_norm",
+      from: "tech_lead",
+      to: art.id,
+      kind: "reads_policy",
+      label: "errado",
+      policy_meta: { source_label: "L4", section: "Qualquer", anchor: "qualquer", why: "inválido" },
+    });
+    const r = validateGraph(g);
+    assert.ok(r.issues.some((i) => i.code === "l2_input_not_normative" && i.edgeId === "e_bad_norm"));
+  }
+
+  // 4. l2_input_section_missing
+  {
+    const g = structuredClone(base);
+    const polEdge = g.edges.find((e) => e.kind === "reads_policy" && e.from === "tech_lead");
+    polEdge.policy_meta.section = "Seção Inexistente 999";
+    polEdge.policy_meta.anchor = "seção-inexistente-999";
+    const r = validateGraph(g);
+    assert.ok(r.issues.some((i) => i.code === "l2_input_section_missing" && i.edgeId === polEdge.id));
+  }
+
+  // 5. icm_pointer_cycle (link L2 -> L1 no texto)
+  {
+    const g = structuredClone(base);
+    const tl = g.nodes.find((n) => n.id === "tech_lead");
+    tl.icm.process += " Veja [índice](../CONTEXT.md).";
+    const r = validateGraph(g);
+    assert.ok(r.issues.some((i) => i.code === "icm_pointer_cycle" || i.code === "icm_pointer_direction"));
+  }
+
+  // 6. l1_budget_exceeded
+  {
+    const g = structuredClone(base);
+    g.context_meta.root_intro = Array.from({ length: 180 }, (_, i) => `intro${i}`).join(" ");
+    const r = validateGraph(g);
+    assert.ok(r.issues.some((i) => i.code === "l1_budget_exceeded" && i.file === "core/CONTEXT.md"));
+  }
+});
+
+test("mutação no grafo + compilação passa no doctor() e coldWalk() reais do aihaus-factory", { skip: !HAS_FACTORY }, async () => {
+  const g = importFactoryGraph(FACTORY_DIR);
+  const tl = g.nodes.find((n) => n.id === "tech_lead");
+  tl.icm.process = tl.icm.process + " Confirme que o despacho identifica a base registrada.";
+  const tokens = estimateTokens(compileGraph(g).files["core/roles/tech_lead.md"]);
+  assert.ok(tokens >= 200 && tokens <= 500, `tech_lead ficou com ${tokens} tokens`);
+
+  const result = await verifyWithFactory(g, FACTORY_DIR);
+  assert.equal(result.ok, true, JSON.stringify(result, null, 2));
+  assert.equal(result.doctor.status, "healthy");
+  assert.equal(result.cold_walks.length, 2);
+  for (const w of result.cold_walks) {
+    assert.equal(w.status, "ready");
+    assert.equal(w.failure_count, 0);
+  }
+});
+
+test("HTML standalone é offline, <512KB, sem 100vh e contém grafo íntegro", () => {
+  const g = HAS_FACTORY
+    ? importFactoryGraph(FACTORY_DIR)
+    : JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/factory-v8.icm-flow.json"), "utf8"));
+  const out = path.join(os.tmpdir(), `aihaus-studio-test-${Date.now()}.html`);
+  const info = buildStandaloneHtml(g, out);
+  assert.equal(info.ok, true);
+  assert.ok(info.under_512kb, `HTML acima de 512KB: ${info.kb}KB`);
+  const html = readFileSync(out, "utf8");
+  assert.ok(!/\b100vh\b/i.test(html), "HTML não pode conter 100vh");
+  assert.ok(!/<script[^>]+src=/i.test(html), "HTML não pode carregar script externo");
+  assert.ok(!/<link[^>]+href=["']https?:/i.test(html), "HTML não pode carregar CSS/fonte externa");
+  assert.ok(html.includes("AIHAUS Factory v8"), "Grafo embutido ausente");
+  assert.ok(existsSync(path.join(STUDIO_ROOT, "schema/icm-flow.schema.json")));
+});

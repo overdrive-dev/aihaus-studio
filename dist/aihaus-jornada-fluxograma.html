@@ -1,0 +1,2858 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIHAUS no Orca — Fluxogramas Completos (Editável)</title>
+<style>
+  /* Never redefine Orca tokens on :root; scope local accents to --fc-*. */
+  :root {
+    --fc-bg: var(--background, #0e1116);
+    --fc-fg: var(--foreground, #e6edf3);
+    --fc-card: var(--card, #161b22);
+    --fc-popover: var(--popover, #1c222d);
+    --fc-muted: var(--muted, #212836);
+    --fc-muted-fg: var(--muted-foreground, #94a3b8);
+    --fc-border: var(--border, #2e3747);
+    --fc-primary: var(--primary, #3b82f6);
+    --fc-primary-fg: var(--primary-foreground, #ffffff);
+    --fc-accent: var(--accent, #263042);
+    --fc-accent-fg: var(--accent-foreground, #f8fafc);
+    --fc-danger: var(--destructive, #ef4444);
+    --fc-radius: var(--radius, 10px);
+    --fc-sans: var(--font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+    --fc-mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+    --fc-yes: #22c55e;
+    --fc-no: #ef4444;
+    --fc-warn: #f59e0b;
+    --fc-track: #06b6d4;
+    --fc-parallel: #a855f7;
+    --fc-pink: #ec4899;
+    --fc-default: #64748b;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--fc-bg);
+    color: var(--fc-fg);
+    font-family: var(--fc-sans);
+    font-size: 12.5px;
+    line-height: 1.36;
+    -webkit-font-smoothing: antialiased;
+  }
+  body { padding: 12px; }
+
+  .shell {
+    display: flex;
+    flex-direction: column;
+    height: 780px;
+    min-height: 620px;
+    background: var(--fc-card);
+    border: 1px solid var(--fc-border);
+    border-radius: var(--fc-radius);
+    overflow: hidden;
+  }
+
+  /* Top toolbar */
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--fc-border);
+    background: var(--fc-card);
+    flex: 0 0 auto;
+  }
+  .tg { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .brand { display: flex; align-items: center; gap: 8px; margin-right: 4px; }
+  .badge-mark {
+    width: 24px; height: 24px; border-radius: 7px;
+    background: color-mix(in srgb, var(--fc-primary) 18%, transparent);
+    border: 1px solid color-mix(in srgb, var(--fc-primary) 50%, transparent);
+    color: var(--fc-fg);
+    display: inline-flex; align-items: center; justify-content: center;
+    font-family: var(--fc-mono); font-size: 11px; font-weight: 700;
+  }
+  .brand-title { font-weight: 700; font-size: 13.5px; }
+  .brand-sub { font-size: 10.5px; color: var(--fc-muted-fg); font-family: var(--fc-mono); }
+
+  /* Diagram Tabs bar */
+  .tabbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--fc-border);
+    background: var(--fc-muted);
+    flex: 0 0 auto;
+  }
+  .tabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .tab-btn {
+    appearance: none;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--fc-muted-fg);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 7px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .tab-btn:hover { background: var(--fc-accent); color: var(--fc-accent-fg); }
+  .tab-btn.active {
+    background: var(--fc-card);
+    color: var(--fc-fg);
+    border-color: var(--fc-border);
+  }
+
+  .seg {
+    display: inline-flex;
+    flex-wrap: wrap;
+    background: var(--fc-card);
+    border: 1px solid var(--fc-border);
+    border-radius: 8px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg button {
+    appearance: none;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--fc-muted-fg);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .seg button:hover { color: var(--fc-fg); }
+  .seg button.active {
+    background: var(--fc-primary);
+    color: var(--fc-primary-fg);
+  }
+  .seg.subtle button.active {
+    background: var(--fc-muted);
+    color: var(--fc-fg);
+    border-color: var(--fc-border);
+  }
+
+  .btn {
+    appearance: none;
+    border: 1px solid var(--fc-border);
+    background: var(--fc-muted);
+    color: var(--fc-fg);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 4px 8px;
+    border-radius: 7px;
+    cursor: pointer;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .btn:hover { background: var(--fc-accent); color: var(--fc-accent-fg); }
+  .btn.primary {
+    background: var(--fc-primary);
+    color: var(--fc-primary-fg);
+    border-color: color-mix(in srgb, var(--fc-primary) 80%, #000);
+  }
+  .btn.primary:hover { filter: brightness(1.08); }
+  .btn.active-mode {
+    border-color: var(--fc-warn);
+    background: color-mix(in srgb, var(--fc-warn) 20%, var(--fc-muted));
+  }
+  .btn.danger {
+    border-color: color-mix(in srgb, var(--fc-danger) 55%, var(--fc-border));
+    color: var(--fc-danger);
+    background: color-mix(in srgb, var(--fc-danger) 10%, transparent);
+  }
+  .btn.sm { padding: 3px 7px; font-size: 11px; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .main { display: flex; flex: 1 1 auto; min-height: 0; position: relative; }
+
+  .canvas-wrap {
+    flex: 1 1 auto;
+    position: relative;
+    overflow: hidden;
+    background:
+      radial-gradient(color-mix(in srgb, var(--fc-muted-fg) 20%, transparent) 1px, transparent 1px) 0 0 / 24px 24px,
+      var(--fc-bg);
+    cursor: grab;
+    user-select: none;
+  }
+  .canvas-wrap.panning { cursor: grabbing; }
+  .canvas-wrap.connecting { cursor: crosshair; }
+
+  .diag-subtitle {
+    position: absolute; top: 10px; left: 12px; z-index: 15;
+    padding: 4px 10px; border-radius: 7px;
+    background: color-mix(in srgb, var(--fc-popover) 92%, transparent);
+    border: 1px solid var(--fc-border);
+    font-size: 11px; color: var(--fc-muted-fg);
+    max-width: 65%;
+    pointer-events: none;
+  }
+
+  .banner {
+    position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+    z-index: 30; display: none; align-items: center; gap: 8px;
+    padding: 6px 12px; border-radius: 999px;
+    background: var(--fc-popover); border: 1px solid var(--fc-warn);
+    font-size: 11.5px; font-weight: 600;
+  }
+  .banner.visible { display: flex; }
+
+  .viewport {
+    position: absolute; left: 0; top: 0;
+    transform-origin: 0 0;
+    width: 5600px; height: 3400px;
+  }
+
+  svg.edges-svg {
+    position: absolute; left: 0; top: 0;
+    width: 5600px; height: 3400px;
+    z-index: 1; overflow: visible; pointer-events: none;
+  }
+  svg.labels-svg {
+    position: absolute; left: 0; top: 0;
+    width: 5600px; height: 3400px;
+    z-index: 3; overflow: visible; pointer-events: none;
+  }
+  path.e-line { fill: none; stroke-width: 2.2px; pointer-events: none; }
+  path.e-line.selected { stroke-width: 3.4px; }
+  path.e-line.dim { opacity: 0.14; }
+  path.e-hit { fill: none; stroke: transparent; stroke-width: 16px; pointer-events: stroke; cursor: pointer; }
+  g.e-lbl-g { cursor: pointer; pointer-events: all; }
+  g.e-lbl-g.dim { opacity: 0.14; }
+  rect.e-lbl-bg { fill: var(--fc-card); stroke-width: 1.4px; }
+  text.e-lbl-txt {
+    fill: var(--fc-fg);
+    font-family: var(--fc-sans);
+    font-size: 10.5px;
+    font-weight: 700;
+    text-anchor: middle;
+    dominant-baseline: central;
+  }
+
+  .nodes-layer { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+
+  .fc-node { position: absolute; pointer-events: auto; cursor: move; }
+  .fc-node.dim { opacity: 0.16; }
+
+  .shape-box {
+    width: 100%; height: 100%;
+    background: var(--fc-card);
+    border: 1.6px solid color-mix(in srgb, var(--n-col) 55%, var(--fc-border));
+    border-left: 5px solid var(--n-col);
+    border-radius: 10px;
+    padding: 8px 10px;
+    display: flex; flex-direction: column; justify-content: center; gap: 3px;
+  }
+  .shape-box.pill {
+    border-radius: 999px;
+    border: 2px solid var(--n-col);
+    border-left: 2px solid var(--n-col);
+    background: color-mix(in srgb, var(--n-col) 14%, var(--fc-card));
+    align-items: center; text-align: center; padding: 8px 18px;
+  }
+  .shape-box.parallel {
+    border: 2px solid var(--n-col);
+    border-left: 5px solid var(--n-col);
+    box-shadow: inset 0 0 0 3px var(--fc-card), inset 0 0 0 4.5px color-mix(in srgb, var(--n-col) 48%, transparent);
+    padding: 10px 13px;
+  }
+  .shape-box.rule {
+    border: 2px dashed var(--n-col);
+    border-left: 5px solid var(--n-col);
+    background: color-mix(in srgb, var(--n-col) 10%, var(--fc-card));
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+
+  .fc-node.selected .shape-box {
+    border-color: var(--fc-primary) !important;
+    box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--fc-primary) 40%, transparent);
+  }
+  .fc-node.connect-src .shape-box {
+    border-color: var(--fc-warn) !important;
+    box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--fc-warn) 45%, transparent);
+  }
+
+  .diamond-wrap {
+    position: relative; width: 100%; height: 100%;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 14px 36px;
+  }
+  .diamond-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+  .diamond-poly { fill: color-mix(in srgb, var(--n-col) 14%, var(--fc-card)); stroke: var(--n-col); stroke-width: 2.2px; }
+  .fc-node.selected .diamond-poly { stroke: var(--fc-primary); stroke-width: 3px; }
+  .fc-node.connect-src .diamond-poly { stroke: var(--fc-warn); stroke-width: 3px; }
+  .diamond-content { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 2px; align-items: center; }
+
+  .n-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; }
+  .shape-box.pill .n-top { justify-content: center; }
+  .n-actor {
+    font-family: var(--fc-mono); font-size: 9px; font-weight: 700;
+    letter-spacing: 0.02em; color: var(--fc-muted-fg); text-transform: uppercase;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .tag {
+    font-family: var(--fc-mono); font-size: 8.5px; font-weight: 700;
+    padding: 1px 5px; border-radius: 999px;
+    border: 1px solid var(--fc-border); background: var(--fc-muted);
+    color: var(--fc-fg); flex: 0 0 auto; white-space: nowrap;
+  }
+  .tag.warn { border-color: color-mix(in srgb, var(--fc-warn) 70%, transparent); background: color-mix(in srgb, var(--fc-warn) 22%, transparent); }
+  .tag.yes { border-color: color-mix(in srgb, var(--fc-yes) 65%, transparent); background: color-mix(in srgb, var(--fc-yes) 20%, transparent); }
+  .tag.pink { border-color: color-mix(in srgb, var(--fc-pink) 65%, transparent); background: color-mix(in srgb, var(--fc-pink) 20%, transparent); }
+  .tag.parallel { border-color: color-mix(in srgb, var(--fc-parallel) 65%, transparent); background: color-mix(in srgb, var(--fc-parallel) 20%, transparent); }
+  .tag.track { border-color: color-mix(in srgb, var(--fc-track) 65%, transparent); background: color-mix(in srgb, var(--fc-track) 18%, transparent); }
+  .tag.muted { color: var(--fc-muted-fg); }
+
+  .n-label { font-size: 11.8px; font-weight: 700; line-height: 1.2; color: var(--fc-fg); }
+  .n-sub { font-size: 10.2px; line-height: 1.25; color: var(--fc-muted-fg); }
+
+  .hud-left {
+    position: absolute; left: 10px; bottom: 10px; z-index: 20;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    padding: 5px 10px; border-radius: 8px;
+    background: color-mix(in srgb, var(--fc-popover) 94%, transparent);
+    border: 1px solid var(--fc-border);
+    font-size: 10.5px; color: var(--fc-muted-fg);
+  }
+  .leg { display: inline-flex; align-items: center; gap: 4px; }
+  .sw { width: 10px; height: 10px; border-radius: 3px; border: 1.5px solid var(--fc-border); }
+  .sw.d { transform: rotate(45deg); width: 8px; height: 8px; border-color: var(--fc-warn); }
+  .sw.p { border-radius: 999px; border-color: #ec4899; }
+  .sw.a { border-left: 3px solid var(--fc-primary); }
+  .sw.r { border-style: dashed; border-color: var(--fc-yes); }
+
+  .hud-right {
+    position: absolute; right: 10px; bottom: 10px; z-index: 20;
+    display: flex; align-items: center; gap: 4px; padding: 4px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--fc-popover) 94%, transparent);
+    border: 1px solid var(--fc-border);
+  }
+  .zoom-lbl { font-family: var(--fc-mono); font-size: 10.5px; min-width: 38px; text-align: center; color: var(--fc-muted-fg); }
+
+  /* Inspector */
+  .inspector {
+    width: 316px; flex: 0 0 316px;
+    border-left: 1px solid var(--fc-border);
+    background: var(--fc-card);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .inspector.collapsed { display: none; }
+  .insp-head {
+    padding: 10px 12px; border-bottom: 1px solid var(--fc-border);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .insp-title { font-weight: 700; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .insp-body {
+    flex: 1 1 auto; overflow-y: auto; padding: 12px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--fc-muted-fg); }
+  .field input, .field select, .field textarea {
+    width: 100%; background: var(--fc-bg); color: var(--fc-fg);
+    border: 1px solid var(--fc-border); border-radius: 7px; padding: 6px 8px;
+    font-family: inherit; font-size: 12px; outline: none; color-scheme: dark light;
+  }
+  .field textarea { resize: vertical; min-height: 58px; font-size: 11.5px; }
+  .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--fc-primary); }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+  .prof-checks { display: flex; gap: 8px; flex-wrap: wrap; }
+  .prof-checks label { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; text-transform: none; letter-spacing: 0; color: var(--fc-fg); cursor: pointer; }
+
+  .mini {
+    background: var(--fc-bg); border: 1px solid var(--fc-border);
+    border-radius: 7px; padding: 6px 8px;
+    display: flex; flex-direction: column; gap: 3px; font-size: 11px;
+  }
+  .mini-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .mono { font-family: var(--fc-mono); font-size: 10.5px; color: var(--fc-muted-fg); }
+
+  /* Modal */
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.6);
+    display: none; align-items: center; justify-content: center; padding: 16px; z-index: 100;
+  }
+  .modal-bg.open { display: flex; }
+  .modal {
+    width: min(1040px, 96vw); max-height: 86%;
+    background: var(--fc-card); border: 1px solid var(--fc-border);
+    border-radius: var(--fc-radius); display: flex; flex-direction: column; overflow: hidden;
+  }
+  .modal-head {
+    padding: 10px 14px; border-bottom: 1px solid var(--fc-border);
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .modal-body { display: flex; flex: 1 1 auto; min-height: 360px; max-height: 590px; overflow: hidden; }
+  .file-list {
+    width: 265px; flex: 0 0 265px; border-right: 1px solid var(--fc-border);
+    padding: 8px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; background: var(--fc-bg);
+  }
+  .file-item {
+    appearance: none; width: 100%; text-align: left;
+    border: 1px solid transparent; background: transparent; color: var(--fc-fg);
+    padding: 5px 8px; border-radius: 6px; cursor: pointer;
+    font-family: var(--fc-mono); font-size: 11px;
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .file-item:hover { background: var(--fc-accent); color: var(--fc-accent-fg); }
+  .file-item.active {
+    background: color-mix(in srgb, var(--fc-primary) 18%, var(--fc-muted));
+    border-color: color-mix(in srgb, var(--fc-primary) 50%, transparent);
+  }
+  .file-prev { flex: 1 1 auto; padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  pre.code-box {
+    margin: 0; padding: 10px; background: var(--fc-bg);
+    border: 1px solid var(--fc-border); border-radius: 8px;
+    font-family: var(--fc-mono); font-size: 11px; line-height: 1.45;
+    white-space: pre-wrap; word-break: break-word; color: var(--fc-fg);
+  }
+  .modal-foot {
+    padding: 8px 14px; border-top: 1px solid var(--fc-border);
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+    background: var(--fc-muted);
+  }
+
+  .toast {
+    position: fixed; right: 18px; bottom: 18px; z-index: 200;
+    background: var(--fc-popover); border: 1px solid var(--fc-primary);
+    color: var(--fc-fg); border-radius: 8px; padding: 7px 12px;
+    font-size: 12px; font-weight: 600; display: none;
+  }
+  .toast.show { display: block; }
+
+  @media (max-width: 860px) {
+    .inspector { width: 265px; flex: 0 0 265px; }
+    .file-list { width: 180px; flex: 0 0 180px; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="toolbar">
+    <div class="tg">
+      <div class="brand">
+        <span class="badge-mark">◇</span>
+        <div>
+          <div class="brand-title" id="brand-title">AIHAUS no Orca — Workflow Completo</div>
+          <div class="brand-sub" id="sub-stats">4 diagramas · editável</div>
+        </div>
+      </div>
+      <div class="seg subtle" id="layout-seg">
+        <button data-layout="vertical" class="active">Vertical ↓</button>
+        <button data-layout="horizontal">Horizontal →</button>
+      </div>
+    </div>
+
+    <div class="tg">
+      <button class="btn" id="btn-add-action">+ Ação</button>
+      <button class="btn" id="btn-add-decision">+ Decisão</button>
+      <button class="btn" id="btn-add-rule">+ Regra</button>
+      <button class="btn" id="btn-connect">Conectar</button>
+      <button class="btn" id="btn-undo" disabled>Desfazer</button>
+      <button class="btn" id="btn-import">Importar</button>
+      <input type="file" id="import-input" accept=".json" hidden>
+      <button class="btn" id="btn-export">Exportar JSON</button>
+      <button class="btn primary" id="btn-translate">Traduzir p/ ICM</button>
+      <button class="btn sm" id="btn-toggle-insp">Painel</button>
+    </div>
+  </div>
+
+  <div class="tabbar">
+    <div class="tabs" id="diagram-tabs"></div>
+    <div class="tg" id="project-sim-wrap">
+      <span class="brand-sub">Simular Org / Projeto:</span>
+      <div class="seg" id="profile-seg"></div>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="canvas-wrap" id="canvas-wrap">
+      <div class="diag-subtitle" id="diag-subtitle"></div>
+
+      <div class="banner" id="connect-banner">
+        <span id="connect-msg">Clique no bloco de origem…</span>
+        <select id="connect-tone" style="background:var(--fc-bg);color:var(--fc-fg);border:1px solid var(--fc-border);border-radius:6px;padding:2px 6px;font-size:11px;">
+          <option value="default">padrão</option>
+          <option value="yes">sim / avança (verde)</option>
+          <option value="no">não / erro (vermelho)</option>
+          <option value="warn">atenção / decisão (âmbar)</option>
+          <option value="track">consulta / simples (ciano)</option>
+          <option value="parallel">paralelo (roxo)</option>
+        </select>
+        <button class="btn sm" id="btn-cancel-connect">Cancelar</button>
+      </div>
+
+      <div class="viewport" id="viewport">
+        <svg class="edges-svg" id="edges-svg">
+          <defs>
+            <marker id="mk-default" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/></marker>
+            <marker id="mk-yes" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#22c55e"/></marker>
+            <marker id="mk-no" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#ef4444"/></marker>
+            <marker id="mk-warn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b"/></marker>
+            <marker id="mk-track" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#06b6d4"/></marker>
+            <marker id="mk-parallel" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#a855f7"/></marker>
+            <marker id="mk-sel" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#3b82f6"/></marker>
+          </defs>
+        </svg>
+        <div class="nodes-layer" id="nodes-layer"></div>
+        <svg class="labels-svg" id="labels-svg"></svg>
+      </div>
+
+      <div class="hud-left">
+        <span class="leg"><span class="sw p"></span> Início / Fim</span>
+        <span class="leg"><span class="sw a"></span> Ação</span>
+        <span class="leg"><span class="sw d"></span> Decisão</span>
+        <span class="leg"><span class="sw r"></span> Regra / Trava</span>
+        <span class="leg"><span class="sw" style="border-color:#a855f7;border-width:2px"></span> Paralelo</span>
+      </div>
+
+      <div class="hud-right">
+        <button class="btn sm" id="btn-zout">−</button>
+        <span class="zoom-lbl" id="zoom-lbl">68%</span>
+        <button class="btn sm" id="btn-zin">+</button>
+        <button class="btn sm" id="btn-fit">Fit</button>
+      </div>
+    </div>
+
+    <aside class="inspector" id="inspector">
+      <div class="insp-head">
+        <span class="insp-title" id="insp-title">Inspetor</span>
+        <button class="btn sm" id="btn-reset" title="Restaurar versão original">Restaurar</button>
+      </div>
+      <div class="insp-body" id="insp-body"></div>
+    </aside>
+  </div>
+</div>
+
+<!-- ICM Translation Modal -->
+<div class="modal-bg" id="icm-modal">
+  <div class="modal">
+    <div class="modal-head">
+      <div class="tg">
+        <strong>Tradução Automática para ICM + Blueprint Orca</strong>
+        <span class="brand-sub" id="icm-summary"></span>
+      </div>
+      <button class="btn sm" id="btn-close-modal">Fechar</button>
+    </div>
+    <div class="modal-body">
+      <div class="file-list" id="m-file-list"></div>
+      <div class="file-prev">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <strong class="mono" id="m-file-path" style="color:var(--fc-fg);font-size:12px;">—</strong>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span class="brand-sub" id="m-file-stats"></span>
+            <button class="btn sm" id="btn-copy-icm">Copiar</button>
+          </div>
+        </div>
+        <pre class="code-box" id="m-file-content"></pre>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span class="brand-sub">Gerado ao vivo a partir de todas as abas do fluxograma</span>
+      <div class="tg">
+        <button class="btn sm" id="btn-dl-json">Baixar Workflow (.json)</button>
+        <button class="btn sm" id="btn-dl-icm">Baixar ICM Bundle (.json)</button>
+        <button class="btn sm primary" id="btn-srv-save" style="display:none;">Salvar no Disco</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+/* Pure ICM engine shared between Node CLI and standalone browser HTML.
+ * Zero Node-specific imports so it runs verbatim inside dist/aihaus-studio.html.
+ */
+
+const ROLE_FLOORS = {
+  dev: "xhigh",
+  cybersec: "xhigh",
+  sre_infra: "xhigh",
+  auditor_infra: "xhigh",
+  pm_global: "high",
+  po: "high",
+  scrum_master: "high",
+  tech_lead: "high",
+  reviewer: "high",
+  qa: "high",
+  release_manager: "high",
+  watcher: "low",
+};
+
+const KNOWN_MODEL_ROLES = Object.keys(ROLE_FLOORS);
+const VALID_TIERS = ["light", "standard", "critical"];
+const VALID_EFFORTS = ["low", "high", "xhigh"];
+const POLICY_DOC_RE = /^core\/(?:governance|models)\/(?!CONTEXT\.md$)[a-z0-9_.-]+\.md$/i;
+const POLICY_PATH_RE = /^core\/(?:governance|models)\/(?!CONTEXT\.md$)[a-z0-9_.-]+\.(?:md|json)$/i;
+const CONTRACT_PATH_RE = /^core\/(?:roles|workflows)\/(?!CONTEXT\.md$)[a-z0-9_-]+\.md$/;
+const DIRECT_LINK_RE = /\[[^\]\n]+\]\((?:<([^>\n]+)>|([^\s)]+))\)/g;
+const SECRET_PATTERNS = [
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,
+  /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}\b/,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bxox[baprs]-[A-Za-z0-9-]{20,}\b/,
+];
+
+function estimateTokens(text) {
+  const trimmed = String(text ?? "").trim();
+  return Math.ceil((trimmed ? trimmed.split(/\s+/u).length : 0) * 1.3);
+}
+
+function lineCount(text) {
+  if (!text) return 0;
+  const normalized = String(text).replace(/\r\n/g, "\n");
+  const body = normalized.endsWith("\n") ? normalized.slice(0, -1) : normalized;
+  return body.split("\n").length;
+}
+
+function headingKey(value) {
+  return String(value ?? "")
+    .replace(/^\s*#+\s*|^\s*#\s*|\s*#+\s*$/g, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+    .replace(/\s+/gu, "-");
+}
+
+function markdownLines(text) {
+  const lines = [];
+  let fence = "";
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const marker = /^ {0,3}([`]{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) {
+        fence = "";
+      }
+    } else if (marker) {
+      fence = marker[1];
+    } else {
+      lines.push(line);
+    }
+  }
+  return lines;
+}
+
+function documentLinks(lines) {
+  return [...lines.join("\n").matchAll(DIRECT_LINK_RE)].map((match) => match[1] ?? match[2]);
+}
+
+function normalizePosix(p) {
+  const isAbs = p.startsWith("/");
+  const parts = p.split("/");
+  const out = [];
+  for (const part of parts) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (out.length && out[out.length - 1] !== "..") out.pop();
+      else if (!isAbs) out.push("..");
+    } else {
+      out.push(part);
+    }
+  }
+  return (isAbs ? "/" : "") + out.join("/");
+}
+
+function posixDirname(p) {
+  const idx = p.lastIndexOf("/");
+  return idx <= 0 ? (idx === 0 ? "/" : ".") : p.slice(0, idx);
+}
+
+function posixRelative(fromDir, toFile) {
+  const a = normalizePosix(fromDir).split("/").filter(Boolean);
+  const b = normalizePosix(toFile).split("/").filter(Boolean);
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+  const ups = a.slice(i).map(() => "..");
+  const rest = b.slice(i);
+  const joined = [...ups, ...rest].join("/");
+  return joined || ".";
+}
+
+function relativePolicyHref(fromFile, policyFile, anchor = "") {
+  const base = posixRelative(posixDirname(fromFile), policyFile);
+  return anchor ? `${base}#${anchor}` : base;
+}
+
+function fileLayer(file) {
+  if (file === "AGENTS.md" || file === "CLAUDE.md" || file === "BOOTSTRAP.md") return 0;
+  if (/^core\/(?:[a-z]+\/)?CONTEXT\.md$/.test(file)) return 1;
+  if (CONTRACT_PATH_RE.test(file)) return 2;
+  if (POLICY_PATH_RE.test(file)) return 3;
+  return null;
+}
+
+function forwardPointer(from, to) {
+  const source = fileLayer(from);
+  const target = fileLayer(to);
+  if (source === 0) return to === "core/CONTEXT.md";
+  if (source === 1) {
+    return target === 2 || target === 3 || (from === "core/CONTEXT.md" && target === 1 && to !== "core/CONTEXT.md");
+  }
+  if (source === 2 || source === 3) return target === 3;
+  return true;
+}
+
+function localReference(link, from) {
+  const sep = link.indexOf("#");
+  const location = sep < 0 ? link : link.slice(0, sep);
+  try {
+    const section = sep < 0 ? "" : decodeURIComponent(link.slice(sep + 1));
+    if (!location) return section ? { name: from, section } : null;
+    if (/^https?:/i.test(location) || /^mailto:/i.test(location)) return null;
+    if (location.includes("{{")) return null;
+    const raw = decodeURIComponent(location).replace(/^\.\//, "");
+    if (!/^[a-z0-9._/-]+$/i.test(raw) || raw.startsWith("/")) return null;
+    const pkgRel = raw.startsWith("core/") || raw.startsWith("adapters/")
+      || /^(?:AGENTS\.md|CLAUDE\.md|BOOTSTRAP\.md|INSTALL\.md|README\.md|manifest\.json)$/.test(raw);
+    const name = normalizePosix(pkgRel ? raw : `${posixDirname(from)}/${raw}`);
+    if (name === ".." || name.startsWith("../")) return null;
+    return { name, section };
+  } catch {
+    return null;
+  }
+}
+
+function containsCycle(edgeMap) {
+  const active = new Set();
+  const done = new Set();
+  function visit(node) {
+    if (active.has(node)) return true;
+    if (done.has(node)) return false;
+    active.add(node);
+    for (const target of edgeMap.get(node) ?? []) {
+      if (visit(target)) return true;
+    }
+    active.delete(node);
+    done.add(node);
+    return false;
+  }
+  return [...edgeMap.keys()].some(visit);
+}
+
+function duplicatePolicy(l0Text, policyText) {
+  const normalize = (text) => String(text ?? "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const words = normalize(l0Text);
+  const source = " " + normalize(policyText).join(" ") + " ";
+  const win = 16;
+  for (let i = 0; i + win <= words.length; i += 1) {
+    if (source.includes(" " + words.slice(i, i + win).join(" ") + " ")) return true;
+  }
+  return false;
+}
+
+function hasInlineSecret(text) {
+  return SECRET_PATTERNS.some((re) => re.test(String(text ?? "")));
+}
+
+function sanitizeNoH2(text) {
+  return String(text ?? "").replace(/^ {0,3}##(?=[ \t])/gm, "###");
+}
+
+function contractFileOf(node) {
+  if (node?.icm?.file) return node.icm.file;
+  if (node?.kind === "role") return `core/roles/${node.id}.md`;
+  if (node?.kind === "workflow") return `core/workflows/${node.id}.md`;
+  return null;
+}
+
+function nodeByIdMap(graph) {
+  const map = new Map();
+  for (const n of graph.nodes ?? []) map.set(n.id, n);
+  return map;
+}
+
+function escapeCell(value) {
+  return String(value ?? "").replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim();
+}
+
+function renderL2Contract(node, graph) {
+  const nodes = nodeByIdMap(graph);
+  const fromFile = contractFileOf(node);
+  const reads = (graph.edges ?? []).filter((e) => e.kind === "reads_policy" && e.from === node.id);
+  const produces = (graph.edges ?? []).filter((e) => e.kind === "produces" && e.from === node.id);
+
+  const inputRows = reads.map((edge) => {
+    const target = nodes.get(edge.to);
+    const meta = edge.policy_meta ?? {};
+    const targetFile = target?.icm?.file ?? String(edge.to ?? "");
+    const section = meta.section ?? "";
+    const anchor = meta.anchor ?? headingKey(section);
+    const href = targetFile ? relativePolicyHref(fromFile, targetFile, anchor) : "";
+    const sourceLabel = meta.source_label ?? target?.icm?.short_label ?? target?.label ?? edge.to;
+    const sourceCell = href ? `[${escapeCell(sourceLabel)}](${href})` : escapeCell(sourceLabel);
+    const fileCell = `\`${escapeCell(targetFile)}\``;
+    const whyCell = escapeCell(meta.why ?? edge.label ?? "Norma aplicável.");
+    return `| ${sourceCell} | ${fileCell} | ${escapeCell(section)} | ${whyCell} |`;
+  });
+
+  const outputRows = produces.map((edge) => {
+    const target = nodes.get(edge.to);
+    const meta = edge.output_meta ?? {};
+    const artifact = meta.artifact ?? target?.label ?? edge.to;
+    const location = meta.location ?? target?.icm?.default_location ?? "Estado externo do run";
+    const format = meta.format ?? target?.icm?.default_format ?? "JSON";
+    return `| ${escapeCell(artifact)} | ${escapeCell(location)} | ${escapeCell(format)} |`;
+  });
+
+  const lines = [`# ${node.label}`, "", "## Inputs", ""];
+  if (inputRows.length) {
+    lines.push("| Source | File | Section | Why |");
+    lines.push("| --- | --- | --- | --- |");
+    lines.push(...inputRows);
+  }
+  const inputsNotes = sanitizeNoH2(node.icm?.inputs_notes ?? "").trim();
+  if (inputsNotes) {
+    if (inputRows.length) lines.push("");
+    lines.push(inputsNotes);
+  }
+
+  lines.push("", "## Process", "");
+  const proc = sanitizeNoH2(node.icm?.process ?? "").trim();
+  if (proc) lines.push(proc);
+
+  lines.push("", "## Outputs", "");
+  if (outputRows.length) {
+    lines.push("| Artifact | Location | Format |");
+    lines.push("| --- | --- | --- |");
+    lines.push(...outputRows);
+  }
+  const outputsNotes = sanitizeNoH2(node.icm?.outputs_notes ?? "").trim();
+  if (outputsNotes) {
+    if (outputRows.length) lines.push("");
+    lines.push(outputsNotes);
+  }
+
+  return lines.join("\n") + "\n";
+}
+
+function renderRootContext(graph) {
+  const roles = (graph.nodes ?? []).filter((n) => n.kind === "role");
+  const workflows = (graph.nodes ?? []).filter((n) => n.kind === "workflow");
+  const policies = (graph.nodes ?? []).filter((n) => n.kind === "policy");
+  const intro = graph.context_meta?.root_intro
+    ?? "Siga uma rota direta desta página. As políticas são consultadas sob demanda. Estado e evidências ficam na área externa do run.";
+
+  const lines = [
+    "# Índice do núcleo",
+    "",
+    intro,
+    "",
+    "| Papel | Contrato |",
+    "| --- | --- |",
+  ];
+  for (const r of roles) {
+    const key = r.icm?.route_key ?? r.id;
+    const rel = contractFileOf(r).replace(/^core\//, "");
+    lines.push(`| ${key} | [${r.label}](${rel}) |`);
+  }
+
+  lines.push("", "| Etapa | Contrato |", "| --- | --- |");
+  for (const w of workflows) {
+    const key = w.icm?.route_key ?? w.id;
+    const rel = contractFileOf(w).replace(/^core\//, "");
+    lines.push(`| ${key} | [${w.label}](${rel}) |`);
+  }
+
+  const configuredLinks = graph.context_meta?.root_policy_links;
+  let footerLinks;
+  if (Array.isArray(configuredLinks) && configuredLinks.length) {
+    footerLinks = configuredLinks.map((item) => `[${item.label}](${item.file.replace(/^core\//, "")})`);
+  } else {
+    footerLinks = policies.map((p) => {
+      const label = p.icm?.short_label ?? p.label;
+      const rel = String(p.icm?.file ?? "").replace(/^core\//, "");
+      return `[${label}](${rel})`;
+    });
+    footerLinks.push("[Hierarquia](models/hierarchy.json)");
+  }
+
+  lines.push("", footerLinks.join(" · "));
+  return lines.join("\n") + "\n";
+}
+
+function joinListPt(items) {
+  if (items.length <= 1) return items[0] ?? "";
+  return items.slice(0, -1).join(", ") + " e " + items[items.length - 1];
+}
+
+function renderDomainContexts(graph) {
+  const roles = (graph.nodes ?? []).filter((n) => n.kind === "role");
+  const workflows = (graph.nodes ?? []).filter((n) => n.kind === "workflow");
+  const policies = (graph.nodes ?? []).filter((n) => n.kind === "policy");
+  const govPolicies = policies.filter((p) => String(p.icm?.file ?? "").startsWith("core/governance/"));
+  const modelPolicies = policies.filter((p) => String(p.icm?.file ?? "").startsWith("core/models/"));
+
+  // core/roles/CONTEXT.md
+  const roleById = new Map(roles.map((r) => [r.id, r]));
+  const usedRoles = new Set();
+  const roleLines = [
+    "# Papéis",
+    "",
+    graph.context_meta?.roles_intro ?? "Este índice permite localizar os contratos pelo papel.",
+    "",
+  ];
+  const groups = graph.context_meta?.role_groups ?? [
+    { id: "coord", label: "Coordenação", roles: ["pm_global", "po", "scrum_master", "tech_lead", "release_manager"] },
+    { id: "exec", label: "Execução", roles: ["dev", "sre_infra", "watcher"] },
+    { id: "review", label: "Avaliação independente", roles: ["reviewer", "qa", "cybersec", "auditor_infra"] },
+  ];
+  for (const g of groups) {
+    const items = [];
+    for (const rid of g.roles) {
+      const r = roleById.get(rid);
+      if (!r) continue;
+      usedRoles.add(rid);
+      const fname = contractFileOf(r).replace(/^core\/roles\//, "");
+      items.push(`[${r.label}](${fname})`);
+    }
+    if (items.length) roleLines.push(`- ${g.label}. ${joinListPt(items)}.`);
+  }
+  const leftover = roles.filter((r) => !usedRoles.has(r.id));
+  if (leftover.length) {
+    const items = leftover.map((r) => `[${r.label}](${contractFileOf(r).replace(/^core\/roles\//, "")})`);
+    roleLines.push(`- Outros. ${joinListPt(items)}.`);
+  }
+  roleLines.push(
+    "",
+    graph.context_meta?.roles_footer
+      ?? "Consulte a [política de modelos](../models/POLICY.md) para configurar o esforço e a hierarquia de cada papel.",
+  );
+
+  // core/workflows/CONTEXT.md
+  const wfLines = ["# Etapas", ""];
+  for (const w of workflows) {
+    const fname = contractFileOf(w).replace(/^core\/workflows\//, "");
+    const summary = (w.icm?.summary_line ?? "contrato operacional da etapa.").trim();
+    const sep = summary.endsWith(".") ? "" : ".";
+    wfLines.push(`- [${w.label}](${fname}) ${summary}${sep}`);
+  }
+
+  // core/governance/CONTEXT.md
+  const govLines = ["# Governança", ""];
+  for (const p of govPolicies) {
+    const fname = String(p.icm?.file ?? "").replace(/^core\/governance\//, "");
+    const label = p.icm?.short_label ?? p.label;
+    const summary = (p.icm?.summary_line ?? "política normativa do núcleo.").trim();
+    const sep = summary.endsWith(".") ? "" : ".";
+    govLines.push(`- [${label}](${fname}) ${summary}${sep}`);
+  }
+
+  // core/models/CONTEXT.md
+  const modelPolicyLinks = modelPolicies.map((p) => {
+    const fname = String(p.icm?.file ?? "").replace(/^core\/models\//, "");
+    return `[política agnóstica](${fname})`;
+  });
+  const modelLines = [
+    "# Modelos",
+    "",
+    graph.context_meta?.models_intro
+      ?? `Abra a ${modelPolicyLinks[0] ?? "[política agnóstica](POLICY.md)"} para entender esforço, piso e seleção de reservas. Consulte a [hierarquia em JSON](hierarchy.json) para ler o contrato por papel.`,
+  ];
+
+  return {
+    "core/roles/CONTEXT.md": roleLines.join("\n") + "\n",
+    "core/workflows/CONTEXT.md": wfLines.join("\n") + "\n",
+    "core/governance/CONTEXT.md": govLines.join("\n") + "\n",
+    "core/models/CONTEXT.md": modelLines.join("\n") + "\n",
+  };
+}
+
+function renderL0Agents(graph) {
+  const title = graph.l0?.title ?? "AIHAUS Factory";
+  const body = String(graph.l0?.body ?? "").trim();
+  const content = body.startsWith("# ") ? body : `# ${title}\n\n${body}`;
+  const pointer = String(graph.l0?.claude_pointer ?? "@./AGENTS.md").trim();
+  return {
+    "core/roles/templates/AGENTS.md": content + "\n",
+    "core/roles/templates/CLAUDE.md": pointer + "\n",
+  };
+}
+
+function defaultModelForRole(roleId, catalog) {
+  const floor = ROLE_FLOORS[roleId] ?? "high";
+  const tier = floor === "xhigh" ? "critical" : floor === "low" ? "light" : "standard";
+  const options = (catalog ?? []).filter((m) => m.tier === tier && m.reasoningEfforts.includes(floor));
+  const first = options[0] ?? { provider: "fixture-alpha", model: `fixture-${tier}` };
+  const backups = options.slice(1, 3).map((m) => ({
+    provider: m.provider,
+    model: m.model,
+    reasoningEffort: floor,
+  }));
+  return {
+    agent_tier: tier,
+    reasoning_effort: floor,
+    backup_hierarchy: [1, 2, 3],
+    provider: first.provider,
+    model: first.model,
+    reasoningEffort: floor,
+    providerAccountId: null,
+    backupModels: { automatic: true, order: backups },
+  };
+}
+
+function renderModelHierarchy(graph) {
+  const catalog = graph.model_catalog?.catalog ?? [];
+  const chainPositions = graph.model_catalog?.chain_positions ?? { "1": "primary", "2": "backup_1", "3": "backup_2" };
+  const roles = {};
+  for (const node of graph.nodes ?? []) {
+    if (node.kind !== "role") continue;
+    const key = node.icm?.route_key ?? node.id;
+    const model = node.model ? JSON.parse(JSON.stringify(node.model)) : defaultModelForRole(key, catalog);
+    roles[key] = model;
+  }
+  return JSON.stringify(
+    {
+      schema_version: 1,
+      chain_positions: chainPositions,
+      catalog,
+      roles,
+    },
+    null,
+    2,
+  ) + "\n";
+}
+
+function safeShellArg(value) {
+  return `"${String(value ?? "").replace(/"/g, '\\"')}"`;
+}
+
+function renderOrcaBlueprint(graph) {
+  const nodes = graph.nodes ?? [];
+  const edges = graph.edges ?? [];
+  const bots = [];
+  const workers = [];
+  const automations = [];
+  const decisionGates = [];
+  const tools = [];
+  const dryRunCommands = [];
+
+  for (const n of nodes) {
+    const o = n.orca ?? {};
+    const rk = o.runtime_kind;
+    if (rk === "bot" && n.kind === "role") {
+      const roleKey = n.icm?.route_key ?? n.id;
+      const questions = o.questions_mode ?? (roleKey === "po" || roleKey === "pm_global" ? "needs-you" : "chat");
+      const codeWork = o.code_work ?? (roleKey === "tech_lead" ? "workers" : "self");
+      const purpose = o.purpose ?? `Papel ${n.label} da Fábrica AIHAUS (rota ICM: ${roleKey}).`;
+      bots.push({
+        id: roleKey,
+        name: n.label,
+        agent_cli: o.agent_cli ?? "claude",
+        model_tier: n.model?.agent_tier ?? "standard",
+        reasoning_effort: n.model?.reasoningEffort ?? n.model?.reasoning_effort ?? "high",
+        questions_mode: questions,
+        code_work: codeWork,
+        purpose,
+        soul_pointer: `Papel ativo: \`${roleKey}\`. Abra \`core/CONTEXT.md\` e siga a rota direta para \`${contractFileOf(n)}\`.`,
+      });
+      dryRunCommands.push(
+        `orca bot create --offer --name ${safeShellArg(n.label)} --purpose ${safeShellArg(purpose)} --agent ${o.agent_cli ?? "claude"} --effort ${n.model?.reasoningEffort ?? n.model?.reasoning_effort ?? "high"}`,
+      );
+      if (questions === "needs-you" || codeWork === "workers") {
+        dryRunCommands.push(
+          `orca bot set --bot ${safeShellArg(n.label)} --code-work ${codeWork} --questions ${questions}`,
+        );
+      }
+    } else if (rk === "worker" && n.kind === "role") {
+      const roleKey = n.icm?.route_key ?? n.id;
+      workers.push({
+        id: roleKey,
+        name: n.label,
+        agent_cli: o.agent_cli ?? "codex",
+        model_tier: n.model?.agent_tier ?? "standard",
+        reasoning_effort: n.model?.reasoningEffort ?? n.model?.reasoning_effort ?? "high",
+        contract: contractFileOf(n),
+        worktree_mode: roleKey === "dev" ? "new-child" : "current-readonly",
+      });
+    } else if (rk === "automation") {
+      const trigger = o.automation_trigger ?? "*/10 * * * *";
+      const precheck = o.precheck_cmd ?? "node bin/aihaus-factory.mjs watchdog --dry-run";
+      automations.push({
+        id: n.id,
+        name: n.label,
+        trigger,
+        precheck_cmd: precheck,
+        agent_cli: o.agent_cli ?? "claude",
+        contract: contractFileOf(n),
+      });
+      dryRunCommands.push(
+        `orca automations create --name ${safeShellArg(n.label)} --trigger ${safeShellArg(trigger)} --precheck ${safeShellArg(precheck)} --provider ${o.agent_cli ?? "claude"} --prompt ${safeShellArg(`Execute o contrato ${contractFileOf(n) ?? n.id} apenas quando o precheck retornar saída não vazia.`)}`,
+      );
+    } else if (rk === "gate_needs_you" || n.kind === "gate") {
+      decisionGates.push({
+        id: n.id,
+        name: n.label,
+        gate_kind: n.icm?.gate_kind ?? "decision",
+        needs_you: rk === "gate_needs_you",
+        decision_rule: n.icm?.decision_rule ?? "",
+      });
+    } else if (n.kind === "tool") {
+      tools.push({
+        id: n.id,
+        name: n.label,
+        command: n.icm?.command ?? "",
+        zero_llm: n.icm?.zero_llm !== false,
+      });
+    }
+  }
+
+  const transitions = edges
+    .filter((e) => e.kind === "flow" || e.kind === "uses_tool")
+    .map((e) => ({
+      id: e.id,
+      from: e.from,
+      to: e.to,
+      kind: e.kind,
+      label: e.label ?? "",
+      condition: e.condition ?? null,
+    }));
+
+  const blueprint = {
+    schema_version: 1,
+    adapter: "orca",
+    generated_from: {
+      name: graph.meta?.name ?? "AIHAUS Factory",
+      version: graph.meta?.version ?? "0.1.0",
+      source_factory_version: graph.meta?.source_factory_version ?? "0.3.0",
+    },
+    isolation: {
+      core_agnostic: true,
+      no_orca_in_core: true,
+    },
+    bots,
+    workers,
+    automations,
+    decision_gates: decisionGates,
+    tools,
+    transitions,
+    dry_run_commands: dryRunCommands,
+  };
+
+  const skillLines = [
+    "---",
+    "name: aihaus-factory",
+    `description: "Adaptador Orca da Fábrica AIHAUS (${graph.meta?.version ?? "0.1.0"}): bots enxutos, workers efêmeros, Needs you para Peneira 2 e vigia zero-LLM."`,
+    "---",
+    "",
+    "# AIHAUS Factory — Adaptador Orca",
+    "",
+    "Este adaptador projeta o núcleo agnóstico (`core/CONTEXT.md`) para recursos nativos do Orca sem acoplar regras de governança ao runtime.",
+    "",
+    "## Mapeamento",
+    "",
+    `- **Bots duráveis (${bots.length}):** ${bots.map((b) => `\`${b.id}\``).join(", ") || "nenhum"}`,
+    `- **Workers efêmeros (${workers.length}):** ${workers.map((w) => `\`${w.id}\``).join(", ") || "nenhum"}`,
+    `- **Automações com precheck (${automations.length}):** ${automations.map((a) => `\`${a.id}\``).join(", ") || "nenhuma"}`,
+    `- **Portões \`Needs you\` (${decisionGates.filter((g) => g.needs_you).length}):** ${decisionGates.filter((g) => g.needs_you).map((g) => g.name).join(", ") || "nenhum"}`,
+    "",
+    "Consulte `blueprint.json` neste diretório para comandos `orca` em modo dry-run.",
+  ];
+
+  const readmeLines = [
+    "# Adaptador Orca — AIHAUS Factory",
+    "",
+    "Gerado deterministicamente pelo **AIHAUS Studio** a partir do grafo visual `*.icm-flow.json`.",
+    "",
+    "- **Núcleo agnóstico:** nenhum arquivo em `core/` referencia o Orca.",
+    "- **Aplicação segura:** revise `blueprint.json` (`dry_run_commands`) antes de criar bots ou automações no Orca.",
+    `- **Resumo:** ${bots.length} bots duráveis, ${workers.length} workers efêmeros, ${automations.length} automações com \`--precheck\`, ${decisionGates.length} gates.`,
+  ];
+
+  return {
+    "adapters/orca/blueprint.json": JSON.stringify(blueprint, null, 2) + "\n",
+    "adapters/orca/SKILL.md": skillLines.join("\n") + "\n",
+    "adapters/orca/README.md": readmeLines.join("\n") + "\n",
+  };
+}
+
+function compileGraph(graph) {
+  const files = {};
+  Object.assign(files, renderL0Agents(graph));
+  files["core/CONTEXT.md"] = renderRootContext(graph);
+  Object.assign(files, renderDomainContexts(graph));
+
+  let l2Count = 0;
+  for (const node of graph.nodes ?? []) {
+    if (node.kind === "role" || node.kind === "workflow") {
+      files[contractFileOf(node)] = renderL2Contract(node, graph);
+      l2Count += 1;
+    }
+  }
+
+  files["core/models/hierarchy.json"] = renderModelHierarchy(graph);
+  Object.assign(files, renderOrcaBlueprint(graph));
+
+  return {
+    files,
+    summary: {
+      total_files: Object.keys(files).length,
+      l2_contracts: l2Count,
+      roles: (graph.nodes ?? []).filter((n) => n.kind === "role").length,
+      workflows: (graph.nodes ?? []).filter((n) => n.kind === "workflow").length,
+      policies_referenced: (graph.nodes ?? []).filter((n) => n.kind === "policy").length,
+      artifacts: (graph.nodes ?? []).filter((n) => n.kind === "artifact").length,
+      gates: (graph.nodes ?? []).filter((n) => n.kind === "gate").length,
+      tools: (graph.nodes ?? []).filter((n) => n.kind === "tool").length,
+    },
+  };
+}
+
+function validateHierarchyObj(hierarchy) {
+  const issues = [];
+  if (!hierarchy || hierarchy.schema_version !== 1 || !Array.isArray(hierarchy.catalog) || !hierarchy.catalog.length || !hierarchy.roles) {
+    return [{ code: "invalid_model_hierarchy", message: "hierarchy.json inválido." }];
+  }
+  const catalog = new Map();
+  for (const m of hierarchy.catalog) {
+    if (!m || !m.provider || !m.model || !VALID_TIERS.includes(m.tier) || !Array.isArray(m.reasoningEfforts) || !m.reasoningEfforts.length) {
+      return [{ code: "invalid_model_hierarchy", message: "Entrada inválida no catálogo de modelos." }];
+    }
+    catalog.set(JSON.stringify([m.provider, m.model]), m);
+  }
+  for (const role of KNOWN_MODEL_ROLES) {
+    const spec = hierarchy.roles[role];
+    if (!spec) {
+      issues.push({ code: "role_hierarchy_missing", role, message: `Hierarquia ausente para o papel ${role}.` });
+      continue;
+    }
+    const floor = ROLE_FLOORS[role];
+    const cfg = spec.backupModels;
+    const validChain = cfg && cfg.automatic === true && Array.isArray(cfg.order) && cfg.order.length >= 1 && cfg.order.length <= 2;
+    if (!validChain && (role !== "watcher" || cfg !== null)) {
+      issues.push({ code: "backup_hierarchy_missing_or_invalid", role, message: `Cadeia de backup inválida para ${role}.` });
+    }
+    const candidates = [spec, ...(validChain ? cfg.order : [])];
+    const seen = new Set();
+    let sawSameProvider = false;
+    candidates.forEach((cand, idx) => {
+      const pos = idx + 1;
+      const entry = catalog.get(JSON.stringify([cand?.provider, cand?.model]));
+      if (!entry) {
+        issues.push({ code: "model_out_of_catalog", role, position: pos, message: `Modelo fora do catálogo em ${role} pos ${pos}.` });
+        return;
+      }
+      if (floor === "xhigh" && (entry.tier !== "critical" || cand.reasoningEffort !== floor || !entry.reasoningEfforts.includes(floor))) {
+        issues.push({ code: "critical_floor_blocked", role, position: pos, message: `${role} exige tier critical e esforço xhigh.` });
+      } else if (cand.reasoningEffort !== floor || !entry.reasoningEfforts.includes(floor) || (floor === "low" ? entry.tier !== "light" : entry.tier === "light")) {
+        issues.push({ code: "tier_effort_incompatible", role, position: pos, message: `Tier/esforço incompatível para ${role} pos ${pos}.` });
+      }
+      const key = JSON.stringify([cand.provider, cand.model, cand.providerAccountId ?? null]);
+      if (seen.has(key)) issues.push({ code: "duplicate_candidate", role, position: pos, message: `Candidato duplicado em ${role}.` });
+      seen.add(key);
+      if (pos > 1) {
+        if (cand.provider === spec.provider) sawSameProvider = true;
+        else if (sawSameProvider) {
+          issues.push({ code: "provider_diversity_order", role, position: pos, message: `Ordem de diversidade de provedor violada em ${role}.` });
+        }
+      }
+    });
+  }
+  for (const role of Object.keys(hierarchy.roles)) {
+    if (!Object.hasOwn(ROLE_FLOORS, role)) {
+      issues.push({ code: "unknown_model_role", role, message: `Papel desconhecido em hierarchy.json: ${role}.` });
+    }
+  }
+  return issues;
+}
+
+function validateGraph(graph, options = {}) {
+  const budgets = {
+    l0_max_tokens: graph.budgets?.l0_max_tokens ?? 800,
+    l1_max_tokens: graph.budgets?.l1_max_tokens ?? 300,
+    l1_max_lines: graph.budgets?.l1_max_lines ?? 80,
+    l2_min_tokens: graph.budgets?.l2_min_tokens ?? 200,
+    l2_max_tokens: graph.budgets?.l2_max_tokens ?? 500,
+    l3_max_lines: graph.budgets?.l3_max_lines ?? 200,
+  };
+  const compiled = compileGraph(graph);
+  const files = compiled.files;
+  const nodes = nodeByIdMap(graph);
+  const issues = [];
+  const nodeMetrics = {};
+  const fileMetrics = {};
+  const pointerEdges = new Map();
+
+  const pushIssue = (severity, code, message, extra = {}) => {
+    issues.push({ severity, code, message, ...extra });
+  };
+
+  const recordPointer = (fromFile, toFile) => {
+    if (fileLayer(toFile) === null) return;
+    if (!pointerEdges.has(fromFile)) pointerEdges.set(fromFile, new Set());
+    if (pointerEdges.get(fromFile).has(toFile)) return;
+    pointerEdges.get(fromFile).add(toFile);
+    if (!forwardPointer(fromFile, toFile)) {
+      pushIssue("error", "icm_pointer_direction", `Ponteiro ICM inválido: ${fromFile} -> ${toFile}`, { file: fromFile });
+    }
+  };
+
+  // Validate L0
+  const l0Text = files["core/roles/templates/AGENTS.md"];
+  const l0Tokens = estimateTokens(l0Text);
+  const l0Lines = lineCount(l0Text);
+  fileMetrics["AGENTS.md"] = { layer: "L0", tokens: l0Tokens, lines: l0Lines, status: l0Tokens <= budgets.l0_max_tokens ? "ok" : "error" };
+  if (l0Tokens > budgets.l0_max_tokens) {
+    pushIssue("error", "l0_budget_exceeded", `AGENTS.md acima do limite (${l0Tokens} > ${budgets.l0_max_tokens} tokens).`, { file: "AGENTS.md" });
+  }
+  if (!l0Text.includes("{{core_context}}") && !l0Text.includes("core/CONTEXT.md")) {
+    pushIssue("error", "l0_context_pointer_missing", "AGENTS.md precisa apontar para core/CONTEXT.md ({{core_context}}).", { file: "AGENTS.md" });
+  }
+  if (hasInlineSecret(l0Text)) {
+    pushIssue("error", "inline_secret", "Possível segredo inline detectado em AGENTS.md.", { file: "AGENTS.md" });
+  }
+  const claudePointer = files["core/roles/templates/CLAUDE.md"];
+  if (lineCount(claudePointer) > 1 || !/^@(?:\.\/)?AGENTS\.md(?:\r?\n)?$/.test(claudePointer)) {
+    pushIssue("error", "claude_pointer_invalid", "CLAUDE.md deve conter apenas @./AGENTS.md.", { file: "CLAUDE.md" });
+  }
+  if (options.policyTexts) {
+    for (const [pFile, pText] of Object.entries(options.policyTexts)) {
+      if (duplicatePolicy(l0Text, pText)) {
+        pushIssue("error", "l3_duplicated_in_l0", `Trecho de 16+ palavras de ${pFile} duplicado em AGENTS.md.`, { file: "AGENTS.md" });
+      }
+    }
+  }
+
+  // Validate L1 contexts
+  for (const ctxFile of ["core/CONTEXT.md", "core/roles/CONTEXT.md", "core/workflows/CONTEXT.md", "core/governance/CONTEXT.md", "core/models/CONTEXT.md"]) {
+    const text = files[ctxFile];
+    const tokens = estimateTokens(text);
+    const lines = lineCount(text);
+    const ok = tokens <= budgets.l1_max_tokens && lines <= budgets.l1_max_lines;
+    fileMetrics[ctxFile] = { layer: "L1", tokens, lines, status: ok ? "ok" : "error" };
+    if (tokens > budgets.l1_max_tokens) {
+      pushIssue("error", "l1_budget_exceeded", `${ctxFile} acima do limite (${tokens} > ${budgets.l1_max_tokens} tokens).`, { file: ctxFile });
+    }
+    if (lines > budgets.l1_max_lines) {
+      pushIssue("error", "l1_line_limit_exceeded", `${ctxFile} acima de ${budgets.l1_max_lines} linhas (${lines}).`, { file: ctxFile });
+    }
+    for (const href of documentLinks(markdownLines(text))) {
+      const ref = localReference(href, ctxFile);
+      if (ref && ref.name !== ctxFile) recordPointer(ctxFile, ref.name);
+    }
+  }
+
+  // Validate L3 policy nodes
+  const policyFiles = new Map();
+  for (const node of graph.nodes ?? []) {
+    if (node.kind !== "policy") continue;
+    const file = node.icm?.file ?? "";
+    const lines = options.policyTexts?.[file] ? lineCount(options.policyTexts[file]) : (node.icm?.line_count ?? 0);
+    const ok = POLICY_DOC_RE.test(file) && lines <= budgets.l3_max_lines;
+    nodeMetrics[node.id] = { tokens: options.policyTexts?.[file] ? estimateTokens(options.policyTexts[file]) : 0, lines, status: ok ? "ok" : "error", issues: [] };
+    if (lines > budgets.l3_max_lines) {
+      const msg = `${file} excede ${budgets.l3_max_lines} linhas (${lines}).`;
+      pushIssue("error", "l3_line_limit_exceeded", msg, { nodeId: node.id, file });
+      nodeMetrics[node.id].issues.push("l3_line_limit_exceeded");
+    }
+    policyFiles.set(file, node);
+  }
+
+  // Validate graph edges (especially Docs > Outputs and policy sections)
+  const edgeIds = new Set();
+  for (const edge of graph.edges ?? []) {
+    if (edgeIds.has(edge.id)) {
+      pushIssue("error", "duplicate_edge_id", `Aresta duplicada: ${edge.id}`, { edgeId: edge.id });
+    }
+    edgeIds.add(edge.id);
+    const fromNode = nodes.get(edge.from);
+    const toNode = nodes.get(edge.to);
+    if (!fromNode || !toNode) {
+      pushIssue("error", "dangling_edge", `Aresta ${edge.id} referencia nó inexistente (${edge.from} -> ${edge.to}).`, { edgeId: edge.id });
+      continue;
+    }
+
+    if (edge.kind === "reads_policy") {
+      const targetFile = toNode.icm?.file ?? "";
+      if (toNode.kind !== "policy" || !POLICY_DOC_RE.test(targetFile)) {
+        const msg = `Docs > Outputs violada: ${fromNode.id} lê ${toNode.id} (${toNode.layer}) como norma em vez de L3.`;
+        pushIssue("error", "l2_input_not_normative", msg, { nodeId: fromNode.id, edgeId: edge.id, file: contractFileOf(fromNode) });
+        continue;
+      }
+      const sectionTitle = edge.policy_meta?.section ?? "";
+      const sectionSlug = headingKey(sectionTitle);
+      const anchorSlug = headingKey(edge.policy_meta?.anchor ?? sectionTitle);
+      const known = (toNode.icm?.sections ?? []).map((s) => headingKey(s.title));
+      const knownAnchors = (toNode.icm?.sections ?? []).map((s) => headingKey(s.anchor ?? s.title));
+      if (!sectionSlug || (!known.includes(sectionSlug) && !knownAnchors.includes(sectionSlug))) {
+        const msg = `Seção L3 não encontrada: "${sectionTitle}" em ${targetFile}.`;
+        pushIssue("error", "l2_input_section_missing", msg, { nodeId: fromNode.id, edgeId: edge.id, file: contractFileOf(fromNode) });
+      } else if (edge.policy_meta?.anchor && !knownAnchors.includes(anchorSlug) && !known.includes(anchorSlug)) {
+        const msg = `Âncora L3 não encontrada: "#${edge.policy_meta.anchor}" em ${targetFile}.`;
+        pushIssue("error", "l2_input_section_missing", msg, { nodeId: fromNode.id, edgeId: edge.id, file: contractFileOf(fromNode) });
+      }
+      const fromFile = contractFileOf(fromNode);
+      if (fromFile && targetFile) recordPointer(fromFile, targetFile);
+    }
+  }
+
+  // Validate L2 contracts
+  const l2Nodes = (graph.nodes ?? []).filter((n) => n.kind === "role" || n.kind === "workflow");
+  const routeKeys = new Set();
+  for (const node of l2Nodes) {
+    const file = contractFileOf(node);
+    const key = node.icm?.route_key ?? node.id;
+    const nodeIssues = [];
+    if (routeKeys.has(key)) {
+      pushIssue("error", "invalid_direct_route", `route_key duplicada em core/CONTEXT.md: ${key}`, { nodeId: node.id, file });
+      nodeIssues.push("invalid_direct_route");
+    }
+    routeKeys.add(key);
+
+    const text = files[file];
+    const tokens = estimateTokens(text);
+    const lines = lineCount(text);
+    if (tokens < budgets.l2_min_tokens || tokens > budgets.l2_max_tokens) {
+      const msg = `${file} fora da faixa L2 (${tokens} tokens; esperado ${budgets.l2_min_tokens}-${budgets.l2_max_tokens}).`;
+      pushIssue("error", "l2_budget_incompatible", msg, { nodeId: node.id, file });
+      nodeIssues.push("l2_budget_incompatible");
+    }
+    if (hasInlineSecret(text)) {
+      pushIssue("error", "inline_secret", `Possível segredo inline detectado em ${file}.`, { nodeId: node.id, file });
+      nodeIssues.push("inline_secret");
+    }
+
+    const reads = (graph.edges ?? []).filter((e) => e.kind === "reads_policy" && e.from === node.id);
+    if (!reads.length) {
+      pushIssue("error", "l2_inputs_table_invalid", `${file} precisa de ao menos uma aresta reads_policy para política L3.`, { nodeId: node.id, file });
+      nodeIssues.push("l2_inputs_table_invalid");
+    }
+    if (!String(node.icm?.process ?? "").trim()) {
+      pushIssue("error", "l2_process_empty", `${file} está com seção ## Process vazia.`, { nodeId: node.id, file });
+      nodeIssues.push("l2_process_empty");
+    }
+    const produces = (graph.edges ?? []).filter((e) => e.kind === "produces" && e.from === node.id);
+    if (!produces.length) {
+      pushIssue("error", "l2_outputs_table_invalid", `${file} precisa de ao menos uma aresta produces para artefato L4.`, { nodeId: node.id, file });
+      nodeIssues.push("l2_outputs_table_invalid");
+    }
+
+    // Check headings exact match
+    const headings = markdownLines(text)
+      .map((l) => /^ {0,3}##[ \t]+(.+?)\s*#*\s*$/.exec(l)?.[1])
+      .filter(Boolean);
+    if (headings.join("|") !== "Inputs|Process|Outputs") {
+      pushIssue("error", "l2_headings_invalid", `${file} deve ter exatamente ## Inputs, ## Process e ## Outputs.`, { nodeId: node.id, file });
+      nodeIssues.push("l2_headings_invalid");
+    }
+
+    // Check inline links inside L2 don't point backwards
+    for (const href of documentLinks(markdownLines(text))) {
+      const ref = localReference(href, file);
+      if (ref && ref.name !== file) recordPointer(file, ref.name);
+    }
+
+    // Check existing node-specific edge issues
+    for (const iss of issues) {
+      if (iss.nodeId === node.id && !nodeIssues.includes(iss.code)) nodeIssues.push(iss.code);
+    }
+
+    // Warning if L2 role/workflow has no outgoing/incoming flow edge
+    const hasFlow = (graph.edges ?? []).some((e) => (e.kind === "flow" || e.kind === "uses_tool") && (e.from === node.id || e.to === node.id));
+    if (!hasFlow) {
+      pushIssue("warning", "orphan_flow_node", `${node.label} não está conectado ao fluxo visual (arestas flow).`, { nodeId: node.id, file });
+    }
+
+    // Ensure no Orca coupling leaked into core L2
+    if (/\borca\b/i.test(text)) {
+      pushIssue("warning", "core_runtime_coupling", `${file} menciona "orca"; mantenha o núcleo ICM agnóstico.`, { nodeId: node.id, file });
+    }
+
+    const status = nodeIssues.length ? "error" : (tokens < budgets.l2_min_tokens + 20 || tokens > budgets.l2_max_tokens - 25 ? "warn" : "ok");
+    nodeMetrics[node.id] = { tokens, lines, status, issues: nodeIssues };
+    fileMetrics[file] = { layer: "L2", tokens, lines, status };
+  }
+
+  // Metrics for non-ICM operational nodes (trigger, gate, tool, artifact)
+  for (const node of graph.nodes ?? []) {
+    if (!nodeMetrics[node.id]) {
+      const text = node.icm?.decision_rule ?? node.icm?.command ?? node.icm?.description ?? node.icm?.default_format ?? "";
+      nodeMetrics[node.id] = { tokens: estimateTokens(text), lines: lineCount(text), status: "ok", issues: [] };
+    }
+  }
+
+  // Detect cycles in ICM pointer DAG (L0 -> L1 -> L2 -> L3)
+  if (containsCycle(pointerEdges)) {
+    pushIssue("error", "icm_pointer_cycle", "Ciclo detectado no grafo de ponteiros ICM.");
+  }
+
+  // Validate compiled hierarchy.json
+  try {
+    const hObj = JSON.parse(files["core/models/hierarchy.json"]);
+    for (const hIss of validateHierarchyObj(hObj)) {
+      pushIssue("error", hIss.code, hIss.message, { file: "core/models/hierarchy.json", nodeId: hIss.role });
+    }
+  } catch {
+    pushIssue("error", "invalid_model_hierarchy", "Erro ao parsear core/models/hierarchy.json.", { file: "core/models/hierarchy.json" });
+  }
+
+  // Check if core/ files remain agnostic of Orca
+  for (const [fPath, content] of Object.entries(files)) {
+    if (fPath.startsWith("core/") && fPath !== "core/models/hierarchy.json" && /\borca\b/i.test(content)) {
+      if (!issues.some((i) => i.code === "core_runtime_coupling" && i.file === fPath)) {
+        pushIssue("warning", "core_runtime_coupling", `${fPath} menciona "orca"; mantenha core/ agnóstico.`, { file: fPath });
+      }
+    }
+  }
+
+  const errorCount = issues.filter((i) => i.severity === "error").length;
+  return {
+    status: errorCount === 0 ? "healthy" : "needs_attention",
+    error_count: errorCount,
+    warning_count: issues.length - errorCount,
+    issues,
+    nodeMetrics,
+    fileMetrics,
+    summary: compiled.summary,
+  };
+}
+
+/* Pure translator: converts either a v1 journey flowchart JSON or a v2
+ * multi-flowchart JSON into ICM-style instructions (L0, L1, L2, L3 draft)
+ * + Orca blueprint. Zero Node-specific imports so it runs in the browser HTML.
+ */
+
+const ROLE_LABELS = {
+  pm_global: "PM Global",
+  po: "PO do Projeto",
+  scrum_master: "Scrum Master",
+  tech_lead: "Tech Lead",
+  dev: "Dev",
+  reviewer: "Revisor Técnico",
+  qa: "QA Independente",
+  cybersec: "CyberSec",
+  release_manager: "Release Manager",
+  sre_infra: "SRE Infra",
+  auditor_infra: "Auditor Infra",
+  watcher: "Vigia",
+  optimizer: "Otimizador (Melhoria Recursiva)",
+};
+
+const WORKFLOW_LABELS = {
+  preflight: "Pré-voo e Análise Prévia",
+  worktree: "Worktree Isolada",
+  tribunal: "Revisão / Tribunal",
+  p02: "Limpeza P0.2 e Baixa",
+  "self-improvement": "Auto-correção e Melhoria Recursiva",
+  "task-update": "Atualização, Pausa e Cancelamento de Tarefa",
+  "role-memory": "Memória por Papel no Projeto e Sobreposição",
+  "agent-routines": "Rotinas Agendadas dos Agentes",
+  "model-fallback": "Hierarquia, Cota e Backup de Modelos",
+};
+
+const ILLUSTRATIVE_NODE_IDS = new Set(["a_ex_atlas", "a_ex_studio", "a_ex_commerce", "a_ex_personal"]);
+
+function sanitizeCell(text) {
+  return String(text ?? "").replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim();
+}
+
+function resolveCoreText(text) {
+  return String(text ?? "")
+    .replaceAll("{{owner_prefix}}", ":AIH")
+    .replaceAll("{{org}}", "<organização>")
+    .replaceAll("{{org_type}}", "<modelo de organização>")
+    .replaceAll("{{horizontal_agents}}", "<agentes horizontais da organização>")
+    .replaceAll("{{project}}", "<projeto>")
+    .replaceAll("{{tracker}}", "<fila configurada>")
+    .replaceAll("{{envs}}", "<ambientes do perfil>")
+    .replaceAll("{{bot_count}}", "<bots do perfil>")
+    .replaceAll("{{stack}}", "<stack do projeto>")
+    .replaceAll("{{sensitive_paths}}", "<áreas sensíveis configuradas no projeto>")
+    .replace(/\bOWN:/g, "{{owner_prefix}}")
+    .replace(/Org Atlas/gi, "<organização>")
+    .replace(/Org Studio/gi, "<organização>")
+    .replace(/Org Commerce/gi, "<organização>")
+    .replace(/Org Pessoal/gi, "<organização>")
+    .replace(/\bAtlas\b/g, "<organização>")
+    .replace(/\bCoreApp\b/g, "<projeto>")
+    .replace(/\bCommerce\b/g, "<organização>")
+    .replace(/\bOMS\b/g, "<projeto>");
+}
+
+function renderRoleOrWorkflowMd({ title, targetFile, policies, processLines, outputs }) {
+  const lines = [`# ${title}`, "", "## Inputs", ""];
+  if (policies.length) {
+    lines.push("| Source | File | Section | Why |");
+    lines.push("| --- | --- | --- | --- |");
+    for (const p of policies) {
+      const anchor = headingKey(p.section);
+      const href = relativePolicyHref(targetFile, p.file, anchor);
+      const sourceName = p.file.split("/").pop().replace(/\.md$/i, "");
+      lines.push(
+        `| [${sanitizeCell(sourceName)}](${href}) | \`${sanitizeCell(p.file)}\` | ${sanitizeCell(p.section)} | ${sanitizeCell(resolveCoreText(p.why))} |`,
+      );
+    }
+  } else {
+    lines.push("*(Adicione ao menos uma política L3 neste papel antes de promover para produção.)*");
+  }
+
+  lines.push("", "## Process", "");
+  for (const step of processLines) {
+    lines.push(resolveCoreText(step));
+  }
+
+  lines.push("", "## Outputs", "");
+  if (outputs.length) {
+    lines.push("| Artifact | Location | Format |");
+    lines.push("| --- | --- | --- |");
+    for (const o of outputs) {
+      lines.push(`| ${sanitizeCell(resolveCoreText(o.artifact))} | ${sanitizeCell(resolveCoreText(o.location))} | ${sanitizeCell(resolveCoreText(o.format))} |`);
+    }
+  } else {
+    lines.push("| Resumo de etapa | Estado externo L4 | Markdown / JSON |");
+  }
+
+  return lines.join("\n") + "\n";
+}
+
+function buildProfilesAndSelfImprovementPolicy() {
+  return [
+    "# Perfis de projeto, memória por papel e melhoria recursiva",
+    "",
+    "Fonte normativa rascunho 100% agnóstica gerada pelo AIHAUS Studio. Nenhum nome de projeto ou exceção local entra neste arquivo.",
+    "",
+    "## Perfis de projeto",
+    "",
+    "A burocracia segue o tamanho e os ambientes reais de cada projeto:",
+    "",
+    "| Perfil | Ambientes | Faixas de risco | Revisão | Bots dedicados | Entrega |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| **Simples** | 1 ambiente | Não se aplica | 1 revisor independente | ~3 bots | Sobe direto após limpeza |",
+    "| **Padrão** | Homologação + Produção | Só comum vs. sensível | Comum: 1 · Sensível: 3 | ~5 bots | Homologação obrigatória |",
+    "| **Complexo** | Dev + Homologação + Produção | Faixas 1, 2 e 3 + pré-análise em 2/3 | 3 revisores independentes | ~8 bots | Lotes com conferência de pacote |",
+    "",
+    "## Arquitetura em 4 camadas: Core × Organização × Projeto × Papel",
+    "",
+    "O conceito principal de agrupamento é a **Organização**. Cada agente é composto pela soma de **4 camadas separadas**, mantendo o Core 100% agnóstico e preservando agentes horizontais e memória específica:",
+    "",
+    "1. **Camada 1 — Core Agnóstico (`aihaus-studio`):** regras universais, papéis genéricos, travas e prefixo padrão **`:AIH`** (`owner_prefix` configurável).",
+    "2. **Camada 2 — Organização (`.aihaus/orgs/<org>/`):** agrupamento principal. Pode ser **multi-projeto com agentes horizontais** (ex.: SRE Infra e Auditor Infra compartilhados entre projetos irmãos) ou **organização isolada** (sem camada horizontal compartilhada).",
+    "3. **Camada 3 — Ficha & Memória do Projeto (`.aihaus/`):** perfil, fila (`native` ou externa), ambientes, caminhos sensíveis, stack e regras de negócio exclusivas daquele projeto.",
+    "4. **Camada 4 — Memória do Papel no Projeto (`.aihaus/memory/roles/<papel>.md`):** armadilhas, comandos de teste e lições aprendidas daquele cargo naquele código, espelhadas no Bot dedicado daquele papel.",
+    "",
+    "**Roteamento de aprendizado em 3 alcances:** lição específica fica no Projeto/Papel (Camadas 3/4); regra ou cuidado compartilhado entre projetos irmãos vai para a Organização e seus agentes horizontais (Camada 2); melhoria universal vai para a auto-análise diária do Otimizador e só altera o Core (Camada 1) com aprovação do titular.",
+    "",
+    "Cada Bot dedicado atende apenas um papel em um projeto e abre **chat e pasta de trabalho isolados por tarefa** para não misturar contextos.",
+    "",
+    "## Critérios de fila e status",
+    "",
+    "- **Exclusão automática:** tarefas retidas, em *Esperando Você* ou atribuídas a terceiros ficam fora da fila automática.",
+    "- **Ordem de puxar:** 1º Prioridade · 2º Prefixo configurado (`:AIH` por padrão; pula apenas QA humano) · 3º Ordem de chegada (FIFO).",
+    "- **Pré-buffer e zero fantasma:** mantenha 2–3 cards refinados prontos em projetos Padrão/Complexo; só fica em *Fazendo* se houver execução ativa agora.",
+    "- **Worktree híbrida:** abra Chat/Task na entrada; crie a pasta Git isolada somente após Refinamento e 2 Peneiras.",
+    "- **Limpeza obrigatória:** nenhum card vai para *Concluído* sem apagar a pasta descartável e gravar o comprovante.",
+    "",
+    "## Anti-Chute e auto-correção",
+    "",
+    "Qualquer surpresa de regra de negócio ou impedimento inesperado durante o desenvolvimento pausa imediatamente o Bot sem adivinhar. O Tech Lead e o PO devem:",
+    "",
+    "1. Registrar a **causa raiz** (por que não foi detectado na análise prévia).",
+    "2. Se for específica do projeto, atualizar a **Camada 2/3** (`.aihaus/memory/roles/<papel>.md` e memória do Bot local).",
+    "3. Se for falha geral da fábrica, encaminhar para a rotina diária de **Melhoria Recursiva** sem alterar o Core sozinha.",
+    "",
+    "## Melhoria recursiva diária",
+    "",
+    "Uma rotina diária lê os registros L4 do dia (surpresas Anti-Chute, voltas de revisão, travamentos e tempos de espera) e apresenta ao titular um boletim curto com propostas objetivas de melhoria. **Nenhuma regra, checklist ou fluxo do Core é alterado sem aprovação explícita do titular.**",
+    "",
+    "## Atualização, pausa e cancelamento de tarefas",
+    "",
+    "- **Durante *Fazendo* ou *Em Revisão*:** ajuste pequeno vai direto ao mesmo Dev na mesma pasta isolada (re-rodando testes e revisão); mudança grande pausa o Dev na hora e volta para PO, análise prévia e 2 Peneiras.",
+    "- **Em *Homologação* vs. *Concluído*:** em *Homologação*, corrige na mesma frente antes de ir ao ar; já *Concluído* nunca reabre histórico fechado — cria automaticamente uma nova tarefa vinculada herdando o contexto.",
+    "- **Pausar:** para o agente, retira imediatamente de *Fazendo* (trava *Zero tarefa fantasma*) e guarda a branch para retomada.",
+    "- **Cancelar:** para o agente, confirma em card *Needs you* se guarda ou descarta o rascunho e executa limpeza obrigatória da pasta temporária antes de encerrar.",
+    "",
+    "## Prune, precedência e regras sobrescritas na memória",
+    "",
+    "- **Fonte única no Git:** `.aihaus/memory/roles/<papel>.md` e `.aihaus/orgs/<org>/` são a verdade canônica (o Bot apenas espelha). Cada item registra **ID curto**, **origem** (arquivo/commit ou decisão) e **tipo** (`permanente` ou `temporária` com prazo/evento). Quando uma regra muda, **substitui-se no lugar** (o Git preserva histórico — nunca empilhar contradições datadas).",
+    "- **Precedência entre camadas:** **`Core (C1) > Organização (C2) > Projeto (C3) > Papel (C4)`**. Travas do Core (Anti-Chute, limpeza obrigatória, Tribunal em área sensível) são invioláveis; `override` explícito vale apenas para campos configuráveis declarados. Contradição não declarada gera alerta de conflito.",
+    "- **Prune em 2 tempos (zero-IA + Otimizador):**",
+    "  1. Checagem determinística sem IA acusa arquivo acima de **150 linhas**, referências **`stale`** (arquivo ou comando alterado/removido no Git), **exceções temporárias vencidas** e **duplicações entre camadas** (ex.: lição já promovida para Org ou Core que sobrou na memória local).",
+    "  2. O **Otimizador** propõe a poda/compactação e ressincroniza o espelho do Bot; qualquer **contradição real entre regras** sobe em card *Needs you* para decisão explícita do titular.",
+    "",
+    "## Rotinas e ativação por fases",
+    "",
+    "As rotinas agendadas rodam em 3 escopos (**Global**, **Organização Horizontal** e **Projeto**), sempre priorizando precheck zero-IA antes de acordar qualquer modelo:",
+    "",
+    "| Escopo | Papel | Rotina agendada | Frequência | Fase | Perfis |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| Global | PM Global | Boletim executivo diário | 1x/dia (18h) | Piloto Ativo | Todos |",
+    "| Global | PM Global | Vigia de governança e prazos | 1h / 4x dia | Fase 2 | Padrão / Complexo |",
+    "| Global | Otimizador | Auto-análise diária + separação Projeto × Org × Core | 1x/dia | Piloto Ativo | Todos |",
+    "| Org Horizontal | SRE Infra | Saúde de servidor/cloud, SSL e backup cifrado | 1x/dia (05h20) | Fase 2 | Org multi-projeto |",
+    "| Org Horizontal | Auditor Infra | Auditoria de isolamento, acessos e recuo | Semanal | Fase 2 | Org multi-projeto |",
+    "| Org Horizontal | Watcher Infra | Vigia de erros novos em produção | 30 min | Fase 2 (opcional) | Org multi-projeto |",
+    "| Projeto | PO | Overview e triagem matinal da fila | 1x/dia (08h) | Fase 2 | Todos |",
+    "| Projeto | PO | Varredura residual noturna | 1x/dia (22h) | Fase 2 | Padrão / Complexo |",
+    "| Projeto | Vigia | Vigia silencioso antitravamento | 10–30 min | Piloto Ativo | Todos |",
+    "| Projeto | Scrum Master | Reposição de fila/pré-buffer e eventos | 10–15 min | Fase 2 | Padrão / Complexo |",
+    "| Projeto | Release Manager | Esteira e conferência de lotes | 5–15 min | Fase 2 | Complexo |",
+    "| Projeto / Host | Tech Lead | Fila local de testes e limpeza segura de caches | 5 min / 6h | Fase 2 | Padrão+ / Todos |",
+    "",
+    "## Critérios de revisão (Via Rápida, 1 Revisor e Tribunal 3/3)",
+    "",
+    "Nem toda alteração precisa de Tribunal 3/3. O rigor é decidido por 3 níveis objetivos:",
+    "",
+    "| Nível | Quando usar | Revisão |",
+    "| --- | --- | --- |",
+    "| **0 — Via Rápida** | Apenas texto, typo, docs ou CSS simples (**≤30 linhas**), fora de caminhos sensíveis e com build/testes verdes | Pula tribunal; registra comprovante curto |",
+    "| **1 — Revisão Leve** | Mudança comum de lógica sem gatilho crítico | 1 Bot Revisor independente |",
+    "| **2 — Tribunal 3/3** | Qualquer 1 dos 4 gatilhos obrigatórios abaixo | Revisor + QA + CyberSec em paralelo |",
+    "",
+    "**Gatilhos obrigatórios do Tribunal 3/3:**",
+    "",
+    "1. Tocar **caminhos sensíveis** configurados no projeto (ex.: login/permissões, dinheiro/pagamentos/fiscal, dados sensíveis, migração de banco).",
+    "2. Mudança **grande ou estrutural** (muitos arquivos, contrato de API ou infra).",
+    "3. Entrada em **lote** de homologação ou produção em projetos **Complexos**.",
+    "4. **Pedido explícito** do titular.",
+    "",
+    "- **Dupla conferência (enforce):** o Tech Lead classifica na entrada; ao terminar o código, um **script zero-IA lê os arquivos e linhas reais do diff** e sobe o nível automaticamente se o código real violar os limites da Via Rápida ou tocar qualquer gatilho do Tribunal 3/3.",
+    "",
+    "## Vault local de segredos",
+    "",
+    "Senhas, chaves de API e tokens vivem exclusivamente em um **vault local cifrado** (`~/.aihaus-vault/` por padrão, `scrypt` + `AES-256-GCM`, nunca commitado no Git):",
+    "",
+    "- **Separação estrita:** `vault.meta.json` guarda apenas metadados seguros (`vault://<global|org|project>/<namespace>/<key>`, tipo, nome de variável e data de validade); `vault.enc.json` guarda os valores cifrados e **nunca é lido por agentes**.",
+    "- **Injeção mínima:** somente scripts do titular ou do host injetam o valor em variável de ambiente na execução autorizada, sem gravar segredo em chat, Markdown, logs ou L4.",
+    "- **Validade sem IA:** `vault check-expiry --days 14` roda com zero chamadas de modelo e sem passphrase, alertando chaves vencidas ou próximas do vencimento.",
+    "",
+    "## Hierarquia, cota e backup de modelos",
+    "",
+    "Cada papel define uma faixa de capacidade (`critical/xhigh`, `standard/high`, `light/low`) e uma cadeia fixa **`1 (primário) → 2 (backup 1) → 3 (backup 2)`** com preferência por provedores distintos:",
+    "",
+    "- **Troca automática por cota ou erro inicial:** examina as reservas em ordem, pulando candidatos indisponíveis, não autorizados ou com custo extra não aprovado.",
+    "- **Piso crítico inviolável:** papéis críticos (`Dev`, `CyberSec`, `SRE Infra`, `Auditor Infra`) nunca caem para modelo mais fraco; sem opção elegível, bloqueia com `critical_floor_blocked` (ou `no_eligible_backup`) e abre card *Needs you*.",
+    "- **Independência preservada:** nenhuma troca compromete a separação entre executor (`Dev`) e revisores independentes (`Revisor`, `QA`, `CyberSec`).",
+    "- **Retorno ao primário:** quando a cota normaliza, o papel retorna automaticamente à posição 1 com registro `primary_normalized` no estado L4.",
+    "",
+  ].join("\n");
+}
+
+function normalizeToDiagrams(input) {
+  if (input?.kind === "multi_flowchart" && Array.isArray(input.diagrams)) {
+    return input.diagrams;
+  }
+  return [
+    {
+      id: "jornada",
+      title: input?.meta?.name ?? "Jornada",
+      nodes: input?.nodes ?? [],
+      edges: input?.edges ?? [],
+    },
+  ];
+}
+
+function translateJornadaToIcm(input) {
+  const isMulti = input?.kind === "multi_flowchart" && Array.isArray(input.diagrams);
+  const diagrams = normalizeToDiagrams(input);
+  const allNodes = [];
+  const allEdges = [];
+  for (const d of diagrams) {
+    for (const n of d.nodes ?? []) allNodes.push({ ...n, _diagramId: d.id, _diagramTitle: d.title });
+    for (const e of d.edges ?? []) allEdges.push({ ...e, _diagramId: d.id });
+  }
+
+  const nodeById = new Map(allNodes.map((n) => [n.id, n]));
+  const outgoing = new Map();
+  for (const e of allEdges) {
+    if (!outgoing.has(e.from)) outgoing.set(e.from, []);
+    outgoing.get(e.from).push(e);
+  }
+
+  const byRole = new Map();
+  const byWorkflow = new Map();
+  const openQuestions = [];
+
+  for (const n of allNodes) {
+    if (n.open_question) {
+      openQuestions.push({
+        diagram_id: n._diagramId,
+        node_id: n.id,
+        label: n.label,
+        actor: n.actor,
+        question: n.open_question,
+      });
+    }
+    if (ILLUSTRATIVE_NODE_IDS.has(n.id)) continue;
+    const role = n.icm_binding?.role;
+    if (role) {
+      if (!byRole.has(role)) byRole.set(role, []);
+      byRole.get(role).push(n);
+    }
+    const wf = n.icm_binding?.workflow;
+    if (wf) {
+      if (!byWorkflow.has(wf)) byWorkflow.set(wf, []);
+      byWorkflow.get(wf).push(n);
+    }
+  }
+
+  function buildContract(groupNodes, key, kind) {
+    const targetFile = kind === "role" ? `core/roles/${key}.md` : `core/workflows/${key}.md`;
+    const title = kind === "role" ? (ROLE_LABELS[key] ?? key) : (WORKFLOW_LABELS[key] ?? key);
+
+    const polSeen = new Set();
+    const policies = [];
+    const outSeen = new Set();
+    const outputs = [];
+    const processLines = [];
+
+    for (const n of groupNodes) {
+      for (const p of n.icm_binding?.policies ?? []) {
+        const sig = `${p.file}#${headingKey(p.section)}`;
+        if (polSeen.has(sig)) continue;
+        polSeen.add(sig);
+        policies.push(p);
+      }
+      const out = n.icm_binding?.output_artifact;
+      if (out?.artifact && !outSeen.has(out.artifact)) {
+        outSeen.add(out.artifact);
+        outputs.push(out);
+      }
+
+      const tag = isMulti ? ` *(${n._diagramId})*` : "";
+      const stepText = (n.icm_binding?.process_step ?? n.sublabel ?? n.label).trim();
+      const outs = outgoing.get(n.id) ?? [];
+      if (n.shape === "decision" && outs.length) {
+        const branches = outs.map((e) => {
+          const dst = nodeById.get(e.to);
+          return `  - Se **${e.label || "opção"}** → seguir para *${dst?.label ?? e.to}*`;
+        });
+        processLines.push(`- **Decisão — ${n.label}${tag}:** ${stepText}`);
+        processLines.push(...branches);
+      } else {
+        const nextHint = outs.length === 1
+          ? ` Próximo: *${nodeById.get(outs[0].to)?.label ?? outs[0].to}* (${outs[0].label || "avança"}).`
+          : "";
+        processLines.push(`- **${n.label}${tag}:** ${stepText}${nextHint}`);
+      }
+    }
+
+    const md = renderRoleOrWorkflowMd({ title, targetFile, policies, processLines, outputs });
+    return { targetFile, title, md, policiesCount: policies.length, outputsCount: outputs.length };
+  }
+
+  const files = {};
+  const contractStats = [];
+
+  const l0Md = [
+    "# AIHAUS Factory (derivado do Fluxograma Visual)",
+    "",
+    "Papel ativo: `{{role}}`.",
+    "",
+    "Abra [o índice do núcleo]({{core_context}}) e siga o link direto para o contrato L2 do papel ou etapa atual.",
+    "Carregue `.aihaus/config.json` (Camada 2) e `.aihaus/memory/roles/{{role}}.md` (Camada 3) do projeto atual.",
+    "Consulte políticas L3 sob demanda. Fatos e histórico vivem no estado externo L4 fora do repositório.",
+    "Publicação, merge automático e deploy automático permanecem desativados sem autorização explícita.",
+  ].join("\n") + "\n";
+  files["core/roles/templates/AGENTS.md"] = l0Md;
+
+  const ctxLines = [
+    "# Índice do núcleo (rascunho agnóstico derivado do fluxograma)",
+    "",
+    "Siga uma rota direta até o contrato L2. Políticas L3 são consultadas sob demanda.",
+    "",
+    "| Papel | Contrato |",
+    "| --- | --- |",
+  ];
+  for (const [role, groupNodes] of byRole.entries()) {
+    const built = buildContract(groupNodes, role, "role");
+    files[built.targetFile] = built.md;
+    ctxLines.push(`| ${role} | [${built.title}](roles/${role}.md) |`);
+    const tokens = estimateTokens(built.md);
+    const lines = lineCount(built.md);
+    contractStats.push({
+      file: built.targetFile,
+      layer: "L2",
+      tokens,
+      lines,
+      budget_status: tokens < 200 ? "below_200" : tokens > 500 ? "above_500" : "ok",
+    });
+  }
+
+  ctxLines.push("", "| Etapa | Contrato |", "| --- | --- |");
+  for (const [wf, groupNodes] of byWorkflow.entries()) {
+    const built = buildContract(groupNodes, wf, "workflow");
+    files[built.targetFile] = built.md;
+    ctxLines.push(`| ${wf} | [${built.title}](workflows/${wf}.md) |`);
+    const tokens = estimateTokens(built.md);
+    const lines = lineCount(built.md);
+    contractStats.push({
+      file: built.targetFile,
+      layer: "L2",
+      tokens,
+      lines,
+      budget_status: tokens < 200 ? "below_200" : tokens > 500 ? "above_500" : "ok",
+    });
+  }
+
+  if (isMulti) {
+    const policyMd = buildProfilesAndSelfImprovementPolicy();
+    files["core/governance/perfis-e-auto-melhoria.md"] = policyMd;
+    ctxLines.push("", "[Perfis e Auto-melhoria](governance/perfis-e-auto-melhoria.md)");
+  }
+  files["core/CONTEXT.md"] = ctxLines.join("\n") + "\n";
+
+  // Orca blueprint (project-specific overlays live ONLY here, never in core/)
+  const bots = [];
+  const workers = [];
+  const automations = [];
+  const pilotActiveRoutines = [];
+  const phase2Routines = [];
+  const needsYouGates = [];
+
+  for (const n of allNodes) {
+    const actor = String(n.actor ?? "");
+    const action = String(n.orca_action ?? "");
+    const badge = String(n.badge ?? "");
+    if (/^PILOTO ATIVO/i.test(badge) && (n.shape === "pill" || /automation|precheck/i.test(actor + " " + action))) {
+      pilotActiveRoutines.push({ id: n.id, diagram: n._diagramId, label: n.label, sublabel: n.sublabel, action });
+    }
+    if (/^FASE 2/i.test(badge)) {
+      phase2Routines.push({ id: n.id, diagram: n._diagramId, label: n.label, sublabel: n.sublabel, action });
+    }
+    if (/Needs you/i.test(actor) || /needs-you/i.test(action) || badge === "NEEDS YOU") {
+      needsYouGates.push({ id: n.id, diagram: n._diagramId, label: n.label, action });
+    } else if (/Automation/i.test(actor) || /precheck/i.test(action)) {
+      automations.push({ id: n.id, diagram: n._diagramId, label: n.label, badge, action });
+    } else if (/Worker/i.test(actor)) {
+      workers.push({ id: n.id, diagram: n._diagramId, label: n.label, actor, action });
+    } else if (/Bot/i.test(actor)) {
+      bots.push({ id: n.id, diagram: n._diagramId, label: n.label, actor, action });
+    }
+  }
+
+  const projectOverlays = {};
+  const orgMap = new Map();
+  const isolatedProjects = [];
+  for (const preset of input?.project_presets ?? []) {
+    if (preset.id === "core") continue;
+    projectOverlays[preset.id] = {
+      label: preset.label,
+      profile: preset.profile,
+      org: preset.org,
+      org_mode: preset.org_mode,
+      org_type: preset.org_type,
+      horizontal_agents: preset.horizontal_agents,
+      owner_prefix: preset.owner_prefix,
+      tracker: preset.tracker,
+      envs: preset.envs,
+      bot_count: preset.bot_count,
+      stack: preset.stack,
+      ...(preset.sensitive_paths ? { sensitive_paths: preset.sensitive_paths } : {}),
+    };
+    const orgName = preset.org ?? preset.label;
+    if (!orgMap.has(orgName)) {
+      orgMap.set(orgName, {
+        name: orgName,
+        org_mode: preset.org_mode ?? "isolado",
+        org_type: preset.org_type ?? "",
+        owner_prefix: preset.owner_prefix ?? ":AIH",
+        horizontal_agents: preset.horizontal_agents ?? "nenhum",
+        projects: [],
+      });
+    }
+    orgMap.get(orgName).projects.push({
+      id: preset.id,
+      project: preset.project,
+      profile: preset.profile,
+      tracker: preset.tracker,
+      envs: preset.envs,
+    });
+    if (preset.org_mode === "isolado") {
+      isolatedProjects.push(preset.id);
+    }
+  }
+
+  const ROUTINE_LANES = [
+    { id: "ra_pm", key: "pm_global", scope: "global", label: "PM Global" },
+    { id: "ra_otim", key: "optimizer", scope: "global", label: "Otimizador (Auto-Melhoria)" },
+    { id: "ra_infra", key: "squad_infra_org", scope: "org_horizontal", label: "Squad Infra Horizontal (SRE + Auditor)" },
+    { id: "ra_po", key: "po", scope: "project", label: "PO do Projeto" },
+    { id: "ra_sm", key: "scrum_master_watcher", scope: "project", label: "Scrum Master & Vigia" },
+    { id: "ra_rm_tl", key: "release_tech_lead", scope: "project", label: "Release Manager & Tech Lead" },
+  ];
+  const routinesByAgent = {};
+  const raDiag = diagrams.find((d) => d.id === "rotinas_agentes");
+  if (raDiag) {
+    const raNodes = new Map((raDiag.nodes ?? []).map((n) => [n.id, n]));
+    for (const lane of ROUTINE_LANES) {
+      const queue = (raDiag.edges ?? []).filter((e) => e.from === lane.id).map((e) => e.to);
+      const visited = new Set([lane.id]);
+      const items = [];
+      while (queue.length) {
+        const curId = queue.shift();
+        if (visited.has(curId)) continue;
+        visited.add(curId);
+        const node = raNodes.get(curId);
+        if (!node) continue;
+        if (node.shape === "action" || node.shape === "rule") {
+          items.push({
+            id: node.id,
+            label: node.label,
+            actor: node.actor,
+            badge: node.badge,
+            profiles: node.profiles ?? ["simples", "padrao", "complexo"],
+            org_modes: node.org_modes ?? ["org_multi", "isolado"],
+            action: node.orca_action ?? "",
+          });
+        }
+        if (lane.id === "ra_otim") {
+          for (const e of raDiag.edges ?? []) {
+            if (e.from === curId && !visited.has(e.to)) queue.push(e.to);
+          }
+        }
+      }
+      routinesByAgent[lane.key] = {
+        scope: lane.scope,
+        label: lane.label,
+        routines: items,
+      };
+    }
+  }
+
+  const blueprint = {
+    schema_version: isMulti ? 2 : 1,
+    adapter: "orca",
+    source_journey: input?.meta?.name ?? "Jornada AIHAUS",
+    version: input?.meta?.version ?? "1.0.0",
+    default_owner_prefix: input?.decisions_summary?.default_owner_prefix ?? ":AIH",
+    role_memory_path: input?.decisions_summary?.role_memory_path ?? ".aihaus/memory/roles/<role>.md",
+    supported_harnesses: ["orca", "paseo", "hermes", "opencode", "t3", "claude-code", "codex", "generic"],
+    vault_contract: {
+      format: "aihaus-secrets-vault-v1",
+      ref_scheme: "vault://<global|org|project>/<namespace>/<key>",
+      metadata_file: "vault.meta.json",
+      encrypted_file: "vault.enc.json",
+      expiry_precheck: "aihaus-studio vault check-expiry --days 14",
+    },
+    model_backup_policy: {
+      chain: ["primary", "backup_1", "backup_2"],
+      provider_diversity_preferred: true,
+      critical_floor_inviolable: true,
+      return_when_normalized: "primary_normalized",
+      extra_cost_allowed: false,
+    },
+    ...(input?.decisions_summary ? { decisions_summary: input.decisions_summary } : {}),
+    ...(isMulti
+      ? {
+          project_profiles: {
+            simples: { envs: 1, risk_tiers: false, reviewers: 1, bundles: false, deploy: "direct" },
+            padrao: { envs: 2, risk_tiers: "common_vs_sensitive", reviewers: "1_or_3", bundles: false, deploy: "staging_then_prod" },
+            complexo: { envs: 3, risk_tiers: "1_2_3_with_preflight", reviewers: 3, bundles: true, deploy: "verified_bundle" },
+          },
+          dedicated_bots_by_profile: {
+            simples: { count: 3, roles: ["po_tech_lead", "dev", "reviewer"], isolated_chat_per_task: true, role_memory_sync: true },
+            padrao: { count: 5, roles: ["po", "tech_lead", "dev", "reviewer_qa", "release_manager"], isolated_chat_per_task: true, role_memory_sync: true },
+            complexo: { count: 8, roles: ["po", "scrum_master", "tech_lead", "dev", "reviewer", "qa", "cybersec", "release_manager"], isolated_chat_per_task: true, role_memory_sync: true },
+          },
+          project_overlays: projectOverlays,
+          organizations: {
+            by_org: Object.fromEntries(orgMap.entries()),
+            isolated_projects: isolatedProjects,
+          },
+          routines_by_agent: routinesByAgent,
+          diagrams_summary: diagrams.map((d) => ({ id: d.id, title: d.title, nodes: d.nodes.length, edges: d.edges.length })),
+          pilot_active_routines: pilotActiveRoutines,
+          phase2_routines: phase2Routines,
+        }
+      : {}),
+    bots,
+    workers,
+    automations,
+    needs_you_gates: needsYouGates,
+    open_questions: openQuestions,
+    transitions: allEdges.map((e) => ({
+      diagram: e._diagramId,
+      from: e.from,
+      to: e.to,
+      label: e.label,
+      tone: e.tone,
+    })),
+  };
+  files["adapters/orca/blueprint.json"] = JSON.stringify(blueprint, null, 2) + "\n";
+
+  return {
+    files,
+    open_questions: openQuestions,
+    stats: {
+      total_files: Object.keys(files).length,
+      diagrams_count: diagrams.length,
+      roles_generated: byRole.size,
+      workflows_generated: byWorkflow.size,
+      pilot_routines_count: pilotActiveRoutines.length,
+      phase2_routines_count: phase2Routines.length,
+      l0_tokens: estimateTokens(l0Md),
+      l1_tokens: estimateTokens(files["core/CONTEXT.md"]),
+      contracts: contractStats,
+      open_questions_count: openQuestions.length,
+    },
+  };
+}
+
+
+window.JornadaIcm = { estimateTokens, lineCount, headingKey, relativePolicyHref, translateJornadaToIcm };
+})();
+</script>
+<script>
+(() => {
+  const RAW_INITIAL = {"schema_version":1,"kind":"journey_flowchart","meta":{"name":"Jornada AIHAUS no Orca — Fluxo de Decisão (v1)","version":"1.0.0","description":"Visão inicial editável da jornada Titular -> PM Global -> Tarefa nova vs Acompanhamento -> PO -> Refinamento/2 Peneiras -> Worktree/Dev -> Tribunal 3/3 -> Release -> P0.2, pronta para traduzir em instruções ICM.","layout":"vertical"},"nodes":[{"id":"n_owner","shape":"pill","label":"Titular (Owner)","sublabel":"Envia pedido, dúvida ou acompanha projetos","actor":"Titular","actor_color":"#ec4899","branch_tags":["all","tracking","new_task"],"x":420,"y":30,"orca_action":"Mensagem no chat do bot PM Global","open_question":null,"icm_binding":{"role":"pm_global","workflow":null,"policies":[],"process_step":"Recebe solicitação direta do titular (Titular) com escopo, dúvida ou pedido de status.","output_artifact":null}},{"id":"n_pm_chat","shape":"action","label":"Conversa com PM Global","sublabel":"Recebe mensagem no chat principal leve do portfólio","actor":"PM Global · Bot","actor_color":"#3b82f6","branch_tags":["all","tracking","new_task"],"x":420,"y":140,"orca_action":"Bot durável PM Global (chat leve, sem tocar código)","open_question":null,"icm_binding":{"role":"pm_global","workflow":null,"policies":[{"file":"core/governance/fluxo-enxuto.md","section":"Tópicos paralelos e escala","why":"Manter o chat principal leve apenas como roteador de decisões."}],"process_step":"Enquadra o pedido no projeto correto mantendo o chat principal leve (< 30s, sem executar código).","output_artifact":{"artifact":"Triagem inicial","location":"Estado externo do run","format":"Registro curto (tipo, projeto, prioridade)"}}},{"id":"n_dec_tipo","shape":"decision","label":"É tarefa nova ou acompanhamento?","sublabel":"Classifica intenção do Titular","actor":"PM Global · Bot","actor_color":"#f59e0b","branch_tags":["all","tracking","new_task"],"x":420,"y":270,"orca_action":"Roteamento lógico no prompt ICM do PM Global","open_question":null,"icm_binding":{"role":"pm_global","workflow":null,"policies":[{"file":"core/governance/operacao-continua.md","section":"Gatilhos","why":"Distinguir acompanhamento por prontidão/tempo decorrido de nova demanda."}],"process_step":"Decide se o pedido é acompanhamento de frente existente ou abertura de tarefa nova.","output_artifact":null}},{"id":"n_acomp_check","shape":"action","label":"Consulta Estado L4 / Painel","sublabel":"Lê runs, bloqueios e fila sem abrir worktree nem gastar workers","actor":"PM Global / SM · Bot","actor_color":"#06b6d4","branch_tags":["all","tracking"],"x":80,"y":425,"orca_action":"Leitura determinística de estado L4 / orca worktree ps","open_question":null,"icm_binding":{"role":"pm_global","workflow":null,"policies":[{"file":"core/governance/ICM-GUIDE.md","section":"Docs > Outputs","why":"Ler fatos observados em L4 sem confundir histórico com regra."}],"process_step":"No acompanhamento, lê estado externo L4 (runs, bloqueios, fila e recibos) antes de acionar outros bots.","output_artifact":null}},{"id":"n_dec_acomp_ok","shape":"decision","label":"Precisa acionar PO / SM?","sublabel":"Falta contexto ou decisão viva?","actor":"PM Global · Bot","actor_color":"#f59e0b","branch_tags":["all","tracking","discuss"],"x":80,"y":565,"orca_action":"Decisão de escalonamento para PO/SM","open_question":"DISCUSSÃO 2: Consultar estado L4 direto primeiro (mais rápido e barato) ou sempre pedir atualização ao PO do projeto?","icm_binding":{"role":"pm_global","workflow":null,"policies":[],"process_step":"Se o estado L4 já responder com evidência atual, responde direto; caso contrário, solicita posição ao PO/SM do projeto.","output_artifact":null}},{"id":"n_acomp_po","shape":"action","label":"Solicita posição ao PO / SM","sublabel":"Pede status objetivo no chat do projeto (sem tocar Git)","actor":"PO / SM · Bot","actor_color":"#3b82f6","branch_tags":["all","tracking"],"x":80,"y":715,"orca_action":"send para chat do PO ou Scrum Master do projeto","open_question":null,"icm_binding":{"role":"po","workflow":null,"policies":[{"file":"core/governance/POLICY.md","section":"Ficou pronto, sobe","why":"Identificar o que está livre para subir vs. espera isolada."}],"process_step":"Consolidar status objetivo da frente, bloqueios ativos e próximo gate (sem tocar Git ou worktree).","output_artifact":{"artifact":"Posição de acompanhamento","location":"Chat PM Global / L4","format":"Resumo curto (estado, bloqueio, próximo passo)"}}},{"id":"n_acomp_resp","shape":"pill","label":"Responde resumo ao Titular","sublabel":"Status consolidado, pendências e próximos passos","actor":"PM Global → Titular","actor_color":"#14b8a6","branch_tags":["all","tracking"],"x":80,"y":845,"orca_action":"Resposta direta no chat do PM Global","open_question":null,"icm_binding":{"role":"pm_global","workflow":null,"policies":[],"process_step":"Devolve resumo consolidado ao titular com evidência datada e itens que dependem dele.","output_artifact":{"artifact":"Resumo de acompanhamento","location":"Chat do titular","format":"Markdown curto"}}},{"id":"n_dec_wt_timing","shape":"decision","label":"Worktree agora ou pós-Peneiras?","sublabel":"Ponto de alinhamento do fluxo","actor":"Decisão de Fluxo [?]","actor_color":"#f59e0b","branch_tags":["all","new_task","discuss"],"x":760,"y":425,"orca_action":"Definir momento exato de orca worktree create","open_question":"DISCUSSÃO 1 (PRINCIPAL): No seu exemplo a worktree abre antes do PO; na v8 do OpenBot só abre após Refinamento + 2 Peneiras (evita acumular centenas de worktrees paradas em projetos grandes). No Orca, prefere abrir só Chat/Task agora e a Git Worktree pós-Peneiras?","icm_binding":{"role":"tech_lead","workflow":"worktree","policies":[{"file":"core/governance/branches.md","section":"Origem e integração","why":"Garantir que a branch/worktree nasça sempre da base explícita origin/main."}],"process_step":"Decidir se a criação da worktree ocorre na admissão (imediata) ou somente após Refinamento e 2 Peneiras (recomendado).","output_artifact":null}},{"id":"n_open_chat_task","shape":"action","label":"Abre Chat / Task do Projeto","sublabel":"Cria frente isolada sem alocar worktree ainda (ou abre se escolhido)","actor":"Orca · Task/Chat","actor_color":"#3b82f6","branch_tags":["all","new_task"],"x":760,"y":575,"orca_action":"orca orchestration run-create + task-create (sem worktree ainda)","open_question":null,"icm_binding":{"role":"pm_global","workflow":null,"policies":[],"process_step":"Abre uma frente isolada (Run/Task) para a nova demanda antes de alocar recursos de Git/disco.","output_artifact":{"artifact":"Run registrado","location":"Estado externo L4","format":"JSON (run_id, projeto, origem)"}}},{"id":"n_trig_auto","shape":"pill","label":"Evento Linear / GitHub / Vigia","sublabel":"Acorda PO (card {{owner_prefix}}) ou Vigia só quando precheck zero-LLM sinaliza","actor":"Orca Automation · --precheck","actor_color":"#ec4899","branch_tags":["all","new_task","discuss"],"x":1100,"y":575,"orca_action":"orca automations create --on / --precheck watchdog","open_question":"DISCUSSÃO 4: Quer ligar gatilhos automáticos (Linear/GitHub/Vigia) já no primeiro piloto do Orca ou começar 100% acionado por você no chat?","icm_binding":{"role":"watcher","workflow":null,"policies":[{"file":"core/governance/POLICY.md","section":"Prefixo do titular","why":"Aplicar tratamento {{owner_prefix}} somente para pular QA humano mantendo Tribunal 3/3."}],"process_step":"Eventos externos e vigia determinístico (--precheck) só acordam o PO/Tech Lead quando há alerta real.","output_artifact":{"artifact":"Alerta deduplicado","location":"Estado externo L4","format":"JSON"}}},{"id":"n_po_intake","shape":"action","label":"Dispara para o PO","sublabel":"Valida escopo, registra fila (Linear ou .aihaus) e aciona SM + Tech Lead","actor":"PO do Projeto · Bot","actor_color":"#3b82f6","branch_tags":["all","new_task"],"x":760,"y":690,"orca_action":"Bot PO recebe a demanda (nunca pula o PO)","open_question":null,"icm_binding":{"role":"po","workflow":null,"policies":[{"file":"core/governance/POLICY.md","section":"Alçada e autonomia operacional","why":"Separar decisões autônomas do agente das reservas ao titular."}],"process_step":"Valida escopo, prioridade e autoridade de fila (nativa .aihaus ou externa Linear) e despacha ao Tech Lead e SM.","output_artifact":{"artifact":"Demanda admitida","location":"Fila autorizada / L4","format":"Card / run_id + critérios"}}},{"id":"n_tl_refina","shape":"action","label":"Refinamento & Leitura Prévia","sublabel":"Lê código + .aihaus somente leitura e classifica risco","actor":"Tech Lead · Bot","actor_color":"#10b981","branch_tags":["all","new_task"],"x":760,"y":805,"orca_action":"Bot Tech Lead em leitura (preflight CLI zero-LLM)","open_question":null,"icm_binding":{"role":"tech_lead","workflow":"preflight","policies":[{"file":"core/governance/fluxo-enxuto.md","section":"Pacote de acessos","why":"Conferir leituras, escritas e recuo de uma vez antes de avançar."}],"process_step":"Lê código, .aihaus, RLS e migrações em modo somente leitura e roda preflight antes de abrir worktree.","output_artifact":{"artifact":"Checklist de pré-voo","location":"Estado externo L4","format":"Markdown (escopo, faixa, riscos)"}}},{"id":"n_dec_faixa","shape":"decision","label":"Faixa de Risco 1, 2 ou 3?","sublabel":"Define necessidade de pré-voo 3/3","actor":"Tech Lead · Bot","actor_color":"#f59e0b","branch_tags":["all","new_task"],"x":760,"y":935,"orca_action":"Classificação de risco no contrato L2 preflight","open_question":null,"icm_binding":{"role":"tech_lead","workflow":"preflight","policies":[{"file":"core/governance/criticidade.md","section":"Critérios e veredictos","why":"Aplicar rigor proporcional ao risco real da mudança."}],"process_step":"Classifica a mudança em Faixa 1 (baixo risco), Faixa 2 (médio) ou Faixa 3 (auth/dinheiro/migração/segurança).","output_artifact":null}},{"id":"n_prevoo_3","shape":"parallel","label":"Pré-voo 1 Rodada (Faixa 2/3)","sublabel":"Revisor + QA + CyberSec em paralelo fecham Contrato de Aceite","actor":"Workers · Read-Only","actor_color":"#a855f7","branch_tags":["all","new_task"],"x":1100,"y":935,"orca_action":"orca orchestration worker-start paralelo (read-only)","open_question":null,"icm_binding":{"role":"reviewer","workflow":"preflight","policies":[{"file":"core/governance/criticidade.md","section":"Critérios e veredictos","why":"Fechar invariantes, cenários e armadilhas antes do Dev codificar."}],"process_step":"Em Faixas 2 e 3, Revisor, QA e CyberSec respondem em 1 única rodada curta para fechar o Contrato de Aceite.","output_artifact":{"artifact":"Contrato de Aceite Fechado","location":"Estado externo L4","format":"Markdown (invariantes + testes)"}}},{"id":"n_peneira_1","shape":"action","label":"Peneira 1 (PO)","sublabel":"Clarifica requisitos já pedidos; proibido alterar regra de negócio","actor":"PO do Projeto · Bot","actor_color":"#3b82f6","branch_tags":["all","new_task"],"x":760,"y":1080,"orca_action":"Bot PO resolve dúvidas técnicas/UX dentro do pedido original","open_question":null,"icm_binding":{"role":"po","workflow":null,"policies":[{"file":"core/governance/POLICY.md","section":"Reservas ao titular","why":"Impedir decisão ou sugestão unilateral em regra de negócio ou §4."}],"process_step":"Esclarece apenas requisitos já pedidos por humano/produto; dúvidas de regra de negócio sobem como pergunta aberta.","output_artifact":null}},{"id":"n_dec_peneira_2","shape":"decision","label":"Envolve §4 ou Regra de Negócio?","sublabel":"Gasto, credencial, prod, migração destrutiva","actor":"PO / PM Global","actor_color":"#f59e0b","branch_tags":["all","new_task","discuss"],"x":760,"y":1215,"orca_action":"Filtro anti-ruído antes de incomodar o Titular","open_question":"DISCUSSÃO 3: No Orca, toda Peneira 2 sobe automaticamente como card 'Needs you' com 3 opções (recomendada marcada)?","icm_binding":{"role":"po","workflow":null,"policies":[{"file":"core/governance/POLICY.md","section":"Reservas ao titular","why":"Subir ao titular apenas matérias exclusivas §4 ou regra de negócio."}],"process_step":"Verifica se há matéria §4 ou mudança de regra de negócio; se não houver, segue autônomo.","output_artifact":null}},{"id":"n_needs_you","shape":"action","label":"Peneira 2 — Card 'Needs you'","sublabel":"Titular aprova gasto, credencial, migração destrutiva ou regra de negócio","actor":"Titular · Orca Needs you","actor_color":"#ec4899","branch_tags":["all","new_task"],"x":1100,"y":1215,"orca_action":"orca bot set --questions needs-you (3 opções, recomendada primeiro)","open_question":null,"icm_binding":{"role":"pm_global","workflow":null,"policies":[{"file":"core/governance/POLICY.md","section":"Reservas ao titular","why":"Registrar aprovação explícita do titular antes de liberar Dev/Infra."}],"process_step":"Envia 1 bloco consolidado com 3 opções (recomendada marcada) e segura apenas o item dependente até aprovação.","output_artifact":{"artifact":"Decisão do titular","location":"Needs you / Estado L4","format":"JSON (decisao_ref)"}}},{"id":"n_open_wt_dev","shape":"action","label":"Abre Worktree + Worker Dev","sublabel":"Branch aihaus/<run_id> de origin/main; Dev implementa e roda fila de testes","actor":"Orca Worktree + Worker Dev","actor_color":"#10b981","branch_tags":["all","new_task"],"x":760,"y":1365,"orca_action":"orca worktree create + worker-start (codex/claude) + test-queue CLI","open_question":null,"icm_binding":{"role":"dev","workflow":"worktree","policies":[{"file":"core/governance/branches.md","section":"Origem e integração","why":"Criar branch isolada sempre a partir de origin/main explícito."},{"file":"core/governance/POLICY.md","section":"Validação pelo Dev","why":"Rodar testes do diff via fila local e entregar SHA limpo."}],"process_step":"Cria worktree isolada de origin/main, implementa o escopo aprovado, roda testes pela fila local e congela candidate_sha limpo.","output_artifact":{"artifact":"Entrega do Dev","location":"Worktree / Estado L4","format":"candidate_sha + logs/hashes"}}},{"id":"n_tribunal","shape":"parallel","label":"Tribunal 3/3 no mesmo SHA","sublabel":"Revisor + QA + CyberSec independentes (ou dev-light em bundle)","actor":"Workers · 3/3 Read-Only","actor_color":"#a855f7","branch_tags":["all","new_task"],"x":760,"y":1485,"orca_action":"3 workers efêmeros independentes em paralelo no mesmo candidate_sha","open_question":null,"icm_binding":{"role":"reviewer","workflow":"tribunal","policies":[{"file":"core/governance/criticidade.md","section":"Critérios e veredictos","why":"Classificar achados em P0-P3 com cenário realista e origem no diff."}],"process_step":"Reúne pareceres independentes de Revisor Técnico, QA Independente e CyberSec no mesmo SHA limpo.","output_artifact":{"artifact":"Três pareceres independentes","location":"Estado externo L4","format":"JSON (veredito, achados, SHA)"}}},{"id":"n_dec_tribunal","shape":"decision","label":"Tribunal 3/3 passou?","sublabel":"P0/P1 real = Fail · P2/P3 = Pass c/ backlog","actor":"CLI verify-gate","actor_color":"#06b6d4","branch_tags":["all","new_task"],"x":760,"y":1620,"orca_action":"aihaus-factory verify-gate (zero-LLM, determinístico)","open_question":null,"icm_binding":{"role":"tech_lead","workflow":"tribunal","policies":[{"file":"core/governance/criticidade.md","section":"Critérios e veredictos","why":"Somente P0/P1 real bloqueia; P2/P3 segue com ressalvas e backlog."}],"process_step":"Executa verify-gate determinístico conferindo HEAD limpo, 3 revisores distintos e matriz P0-P3.","output_artifact":{"artifact":"Resultado 3/3","location":"Estado externo L4","format":"JSON (gate PASS/FAIL)"}}},{"id":"n_dec_ciclo3","shape":"decision","label":"Ciclo 3+ sem P0/§4?","sublabel":"Evita espiral infinita de revisões","actor":"Tech Lead / PO","actor_color":"#f59e0b","branch_tags":["all","new_task"],"x":1100,"y":1620,"orca_action":"send Delta-Only para mesmo worker ou pedido de waiver ao PO","open_question":null,"icm_binding":{"role":"tech_lead","workflow":"tribunal","policies":[{"file":"core/governance/criticidade.md","section":"Delta-Only e waiver","why":"No Ciclo 3+, submeter bloqueio fora de P0/§4 ao PO em 1 turno."}],"process_step":"A partir do Ciclo 2 aplica Delta-Only; no Ciclo 3+, bloqueio não-P0 fora de §4 vai ao PO para correção objetiva ou waiver.","output_artifact":null}},{"id":"n_release","shape":"action","label":"Lote, verify-bundle & Deploy","sublabel":"Trava Regra 6 + merge/deploy (SRE + Auditor Infra quando aplicável)","actor":"Release Manager / Infra","actor_color":"#06b6d4","branch_tags":["all","new_task"],"x":760,"y":1765,"orca_action":"aihaus-factory verify-bundle + Bot RM / Squad Infra","open_question":null,"icm_binding":{"role":"release_manager","workflow":null,"policies":[{"file":"core/governance/branches.md","section":"Lotes e trava local","why":"Reprovar commit/cherry-pick/squash fora do manifesto do lote."},{"file":"core/governance/POLICY.md","section":"Ficou pronto, sobe","why":"Promover assim que gates estiverem verdes sem janelas artificiais."}],"process_step":"Aplica trava local verify-bundle, integra por prontidão e coordena SRE + Auditor Infra quando houver servidor.","output_artifact":{"artifact":"Plano e recibo de lote","location":"Estado externo L4","format":"JSON (manifesto + verificação)"}}},{"id":"n_p02","shape":"action","label":"Limpeza P0.2 & Baixa Adm.","sublabel":"Remove worktree descartável, grava recibo L4, SM dá baixa na fila","actor":"Tech Lead + SM","actor_color":"#10b981","branch_tags":["all","new_task"],"x":760,"y":1880,"orca_action":"aihaus-factory p02 + orca worktree rm + baixa SM","open_question":null,"icm_binding":{"role":"scrum_master","workflow":"p02","policies":[{"file":"core/governance/fluxo-enxuto.md","section":"Saneamento e fechamento P0.2","why":"Separar limpeza técnica (Tech Lead) de baixa administrativa (SM)."}],"process_step":"Tech Lead limpa worktree descartável e grava recibo P0.2 preservando branch; só então SM dá baixa na fila.","output_artifact":{"artifact":"Recibo Final P0.2","location":"Estado externo L4","format":"Markdown + JSON"}}},{"id":"n_fim_entregue","shape":"pill","label":"Entrega Consolidada ao Titular","sublabel":"Recibo final, SHA, evidências e itens de backlog sugerido","actor":"PO → PM Global → Titular","actor_color":"#14b8a6","branch_tags":["all","new_task"],"x":760,"y":1995,"orca_action":"PO consolida e devolve resultado final ao PM Global/Titular","open_question":null,"icm_binding":{"role":"po","workflow":null,"policies":[],"process_step":"Devolve entrega consolidada ao PM Global e a Titular com SHA, evidências e backlog sugerido.","output_artifact":{"artifact":"Entrega consolidada","location":"Chat PM Global / L4","format":"Resumo final"}}}],"edges":[{"id":"e01","from":"n_owner","to":"n_pm_chat","label":"Mensagem","tone":"default","branch_tags":["all","tracking","new_task"]},{"id":"e02","from":"n_pm_chat","to":"n_dec_tipo","label":"Classifica","tone":"default","branch_tags":["all","tracking","new_task"]},{"id":"e03","from":"n_dec_tipo","to":"n_acomp_check","label":"Acompanhamento","tone":"track","branch_tags":["all","tracking"]},{"id":"e04","from":"n_acomp_check","to":"n_dec_acomp_ok","label":"Confere estado","tone":"track","branch_tags":["all","tracking"]},{"id":"e05","from":"n_dec_acomp_ok","to":"n_acomp_resp","label":"Não (já basta)","tone":"yes","branch_tags":["all","tracking"]},{"id":"e06","from":"n_dec_acomp_ok","to":"n_acomp_po","label":"Sim (detalhe)","tone":"warn","branch_tags":["all","tracking","discuss"]},{"id":"e07","from":"n_acomp_po","to":"n_acomp_resp","label":"Status PO","tone":"track","branch_tags":["all","tracking"]},{"id":"e08","from":"n_dec_tipo","to":"n_dec_wt_timing","label":"Tarefa nova","tone":"yes","branch_tags":["all","new_task"]},{"id":"e09","from":"n_dec_wt_timing","to":"n_open_chat_task","label":"Pós-Peneiras (rec.) / Imediata","tone":"warn","branch_tags":["all","new_task","discuss"]},{"id":"e10","from":"n_open_chat_task","to":"n_po_intake","label":"Dispara pro PO","tone":"default","branch_tags":["all","new_task"]},{"id":"e11","from":"n_trig_auto","to":"n_po_intake","label":"Evento / {{owner_prefix}}","tone":"parallel","branch_tags":["all","new_task","discuss"]},{"id":"e12","from":"n_po_intake","to":"n_tl_refina","label":"Demanda admitida","tone":"default","branch_tags":["all","new_task"]},{"id":"e13","from":"n_tl_refina","to":"n_dec_faixa","label":"Avalia risco","tone":"default","branch_tags":["all","new_task"]},{"id":"e14","from":"n_dec_faixa","to":"n_peneira_1","label":"Faixa 1 (direto)","tone":"yes","branch_tags":["all","new_task"]},{"id":"e15","from":"n_dec_faixa","to":"n_prevoo_3","label":"Faixa 2 / 3","tone":"warn","branch_tags":["all","new_task"]},{"id":"e16","from":"n_prevoo_3","to":"n_peneira_1","label":"Contrato de Aceite","tone":"parallel","branch_tags":["all","new_task"]},{"id":"e17","from":"n_peneira_1","to":"n_dec_peneira_2","label":"Dúvidas filtradas","tone":"default","branch_tags":["all","new_task"]},{"id":"e18","from":"n_dec_peneira_2","to":"n_needs_you","label":"Sim (§4 / Negócio)","tone":"warn","branch_tags":["all","new_task","discuss"]},{"id":"e19","from":"n_needs_you","to":"n_open_wt_dev","label":"Titular aprovou","tone":"yes","branch_tags":["all","new_task"]},{"id":"e20","from":"n_dec_peneira_2","to":"n_open_wt_dev","label":"Não (autônomo)","tone":"yes","branch_tags":["all","new_task"]},{"id":"e21","from":"n_open_wt_dev","to":"n_tribunal","label":"SHA limpo + testes","tone":"default","branch_tags":["all","new_task"]},{"id":"e22","from":"n_tribunal","to":"n_dec_tribunal","label":"3 pareceres","tone":"parallel","branch_tags":["all","new_task"]},{"id":"e23","from":"n_dec_tribunal","to":"n_dec_ciclo3","label":"Fail (P0/P1)","tone":"no","branch_tags":["all","new_task"]},{"id":"e24","from":"n_dec_ciclo3","to":"n_open_wt_dev","label":"Retrabalho Delta-Only","tone":"no","branch_tags":["all","new_task"]},{"id":"e25","from":"n_dec_ciclo3","to":"n_release","label":"Waiver PO (não-P0)","tone":"warn","branch_tags":["all","new_task"]},{"id":"e26","from":"n_dec_tribunal","to":"n_release","label":"Pass / Pass c/ notas","tone":"yes","branch_tags":["all","new_task"]},{"id":"e27","from":"n_release","to":"n_p02","label":"Publicado","tone":"yes","branch_tags":["all","new_task"]},{"id":"e28","from":"n_p02","to":"n_fim_entregue","label":"Recibo P0.2","tone":"yes","branch_tags":["all","new_task"]}]};
+  const CONFIG = {"serverMode":false};
+  const STORAGE_KEY = "aihaus-workflow-multi-v26";
+
+  const SHAPE_SIZE = {
+    pill: { w: 238, h: 66 },
+    action: { w: 252, h: 88 },
+    parallel: { w: 256, h: 90 },
+    rule: { w: 256, h: 90 },
+    decision: { w: 248, h: 116 },
+  };
+  const TONE_COLOR = {
+    default: "#64748b",
+    yes: "#22c55e",
+    no: "#ef4444",
+    warn: "#f59e0b",
+    track: "#06b6d4",
+    parallel: "#a855f7",
+  };
+
+  function normalizeModel(obj) {
+    if (obj?.kind === "multi_flowchart" && Array.isArray(obj.diagrams)) return structuredClone(obj);
+    return {
+      schema_version: 2,
+      kind: "multi_flowchart",
+      meta: obj?.meta ?? { name: "Fluxograma", version: "1.0.0", layout: "vertical" },
+      diagrams: [{
+        id: "jornada",
+        title: obj?.meta?.name ?? "1. Jornada",
+        subtitle: obj?.meta?.description ?? "",
+        supports_profile_filter: false,
+        nodes: structuredClone(obj?.nodes ?? []),
+        edges: structuredClone(obj?.edges ?? []),
+      }],
+    };
+  }
+
+  function loadInitial() {
+    if (!CONFIG.serverMode) {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed?.kind === "multi_flowchart" && Array.isArray(parsed.diagrams)) return parsed;
+        }
+      } catch {}
+    }
+    return normalizeModel(RAW_INITIAL);
+  }
+
+  let model = loadInitial();
+  const presets = Array.isArray(model.project_presets) && model.project_presets.length
+    ? model.project_presets
+    : [
+        { id: "core", label: "Core Agnóstico", profile: "all", org_mode: "all", org: "{{organização}}", project: "{{projeto}}", owner_prefix: ":AIH", tracker: "fila do projeto", envs: "conforme perfil", bot_count: "3–8 bots", stack: "agnóstico" },
+        { id: "personal-simple", label: "Pessoal · Simples", profile: "simples", org_mode: "isolado", org: "Pessoal", project: "App Pessoal", owner_prefix: ":AIH", tracker: ".aihaus/", envs: "1 ambiente", bot_count: "3 bots", stack: "direto" },
+        { id: "commerce-oms", label: "Commerce · OMS", profile: "padrao", org_mode: "isolado", org: "Commerce", project: "OMS", owner_prefix: ":AIH", tracker: ".aihaus/", envs: "Homolog → Prod", bot_count: "5 bots", stack: "padrão" },
+        { id: "atlas-coreapp", label: "Atlas · CoreApp", profile: "complexo", org_mode: "org_multi", org: "Atlas", project: "CoreApp", owner_prefix: "OWN:", tracker: "Rastreador Externo", envs: "Dev → Staging → Prod", bot_count: "8 bots", stack: "complexo" },
+      ];
+  let activePresetId = presets[0]?.id ?? "core";
+  let activeDiagramId = model.diagrams[0]?.id;
+  let profileFilter = "all";
+  let orgFilter = "all";
+  let layoutMode = model.meta?.layout || "vertical";
+  let selectedNodeId = null;
+  let selectedEdgeId = null;
+  let connectMode = false;
+  let connectFromId = null;
+  let undoStack = [];
+  let verticalSnaps = new Map();
+  let translated = JornadaIcm.translateJornadaToIcm(model);
+  let activeFile = "core/governance/perfis-e-auto-melhoria.md";
+
+  let scale = 0.65;
+  let tx = 40;
+  let ty = 32;
+  let rafId = null;
+
+  const $ = (id) => document.getElementById(id);
+  const canvasWrap = $("canvas-wrap");
+  const viewport = $("viewport");
+  const edgesSvg = $("edges-svg");
+  const labelsSvg = $("labels-svg");
+  const nodesLayer = $("nodes-layer");
+  const inspBody = $("insp-body");
+
+  function activeDiagram() {
+    return model.diagrams.find((d) => d.id === activeDiagramId) ?? model.diagrams[0];
+  }
+
+  function saveDraft() {
+    if (CONFIG.serverMode) return;
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(model)); } catch {}
+  }
+
+  function pushUndo() {
+    undoStack.push(JSON.stringify(model));
+    if (undoStack.length > 40) undoStack.shift();
+    $("btn-undo").disabled = undoStack.length === 0;
+  }
+
+  function toast(msg) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => el.classList.remove("show"), 2200);
+  }
+
+  function esc(s) {
+    return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function sizeOf(node) { return SHAPE_SIZE[node.shape] ?? SHAPE_SIZE.action; }
+
+  function badgeClass(text) {
+    const t = String(text ?? "").toUpperCase();
+    if (/PILOTO ATIVO|SIMPLES|MELHORIA|PRUNE|TROCA/.test(t)) return "yes";
+    if (/NEEDS YOU|ANTI-CHUTE|AUTO-CORRE|PRECED/.test(t)) return "pink";
+    if (/FASE 2/.test(t)) return "muted";
+    if (/PARALELO|COMPLEXO|ROTINA|HORIZONTA/.test(t)) return "parallel";
+    if (/PADRÃO|PRÉ-BUFFER/.test(t)) return "track";
+    if (/VAULT|BACKUP/.test(t)) return "warn";
+    return "warn";
+  }
+
+  function matchesProfile(item) {
+    const diag = activeDiagram();
+    if (!diag?.supports_profile_filter) return true;
+    const pOk = profileFilter === "all" || (item.profiles ?? ["simples", "padrao", "complexo"]).includes(profileFilter);
+    const oOk = orgFilter === "all" || !Array.isArray(item.org_modes) || item.org_modes.includes(orgFilter);
+    return pOk && oOk;
+  }
+
+  function applyTransform() {
+    viewport.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+    $("zoom-lbl").textContent = `${Math.round(scale * 100)}%`;
+  }
+
+  function fitView() {
+    const diag = activeDiagram();
+    if (!diag?.nodes?.length) return;
+    const nodes = diag.nodes.filter(matchesProfile);
+    const list = nodes.length ? nodes : diag.nodes;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const n of list) {
+      const sz = sizeOf(n);
+      minX = Math.min(minX, n.x);
+      minY = Math.min(minY, n.y);
+      maxX = Math.max(maxX, n.x + sz.w);
+      maxY = Math.max(maxY, n.y + sz.h);
+    }
+    const cw = canvasWrap.clientWidth || 760;
+    const ch = canvasWrap.clientHeight || 620;
+    const pad = 48;
+    scale = Math.max(0.26, Math.min(1.02, Math.min((cw - pad * 2) / Math.max(240, maxX - minX), (ch - pad * 2 - 24) / Math.max(240, maxY - minY))));
+    tx = pad - minX * scale + (cw - pad * 2 - (maxX - minX) * scale) / 2;
+    ty = 26 + pad - minY * scale + (ch - pad * 2 - 24 - (maxY - minY) * scale) / 2;
+    applyTransform();
+  }
+
+  function switchLayout(mode) {
+    if (mode === layoutMode) return;
+    pushUndo();
+    layoutMode = mode;
+    model.meta.layout = mode;
+    for (const d of model.diagrams) {
+      if (mode === "vertical") {
+        const snap = verticalSnaps.get(d.id);
+        if (snap) {
+          for (const n of d.nodes) {
+            const p = snap.get(n.id);
+            if (p) { n.x = p.x; n.y = p.y; }
+          }
+        }
+      } else {
+        verticalSnaps.set(d.id, new Map(d.nodes.map((n) => [n.id, { x: n.x, y: n.y }])));
+        const xs = [...new Set(d.nodes.map((n) => Math.round(n.x / 60) * 60))].sort((a, b) => a - b);
+        const ys = [...new Set(d.nodes.map((n) => Math.round(n.y / 60) * 60))].sort((a, b) => a - b);
+        const rowMap = new Map(ys.map((y, i) => [y, i]));
+        const colMap = new Map(xs.map((x, i) => [x, i]));
+        for (const n of d.nodes) {
+          const oldR = rowMap.get(Math.round(n.y / 60) * 60) ?? 0;
+          const oldC = colMap.get(Math.round(n.x / 60) * 60) ?? 0;
+          n.x = 60 + oldR * 450;
+          n.y = 60 + oldC * 210;
+        }
+      }
+    }
+    $("layout-seg").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.layout === mode));
+    saveDraft();
+    renderAll();
+    fitView();
+  }
+
+  function anchorPoints(fromNode, toNode) {
+    const fs = sizeOf(fromNode);
+    const ts = sizeOf(toNode);
+    const fcx = fromNode.x + fs.w / 2;
+    const fcy = fromNode.y + fs.h / 2;
+    const tcx = toNode.x + ts.w / 2;
+    const tcy = toNode.y + ts.h / 2;
+    const dx = tcx - fcx;
+    const dy = tcy - fcy;
+
+    // Loopback upwards on right edge
+    if (layoutMode === "vertical" && dy < -90) {
+      return {
+        x1: fromNode.x + fs.w, y1: fcy,
+        x2: toNode.x + ts.w, y2: tcy,
+        c1x: Math.max(fromNode.x + fs.w, toNode.x + ts.w) + 120, c1y: fcy,
+        c2x: Math.max(fromNode.x + fs.w, toNode.x + ts.w) + 120, c2y: tcy,
+      };
+    }
+
+    if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+      const right = dx >= 0;
+      const x1 = right ? fromNode.x + fs.w : fromNode.x;
+      const x2 = right ? toNode.x : toNode.x + ts.w;
+      const bend = Math.max(44, Math.abs(x2 - x1) * 0.45);
+      return { x1, y1: fcy, x2, y2: tcy, c1x: x1 + (right ? bend : -bend), c1y: fcy, c2x: x2 - (right ? bend : -bend), c2y: tcy };
+    }
+    const down = dy >= 0;
+    const y1 = down ? fromNode.y + fs.h : fromNode.y;
+    const y2 = down ? toNode.y : toNode.y + ts.h;
+    const bend = Math.max(36, Math.abs(y2 - y1) * 0.48);
+    return { x1: fcx, y1, x2: tcx, y2, c1x: fcx, c1y: y1 + (down ? bend : -bend), c2x: tcx, c2y: y2 - (down ? bend : -bend) };
+  }
+
+  function cubicMid(a) {
+    const t = 0.5, mt = 1 - t;
+    return {
+      x: mt**3 * a.x1 + 3 * mt**2 * t * a.c1x + 3 * mt * t**2 * a.c2x + t**3 * a.x2,
+      y: mt**3 * a.y1 + 3 * mt**2 * t * a.c1y + 3 * mt * t**2 * a.c2y + t**3 * a.y2,
+    };
+  }
+
+  function activePreset() {
+    return (model.project_presets ?? presets).find((p) => p.id === activePresetId) ?? presets[0];
+  }
+
+  function resolveTpl(str) {
+    const p = activePreset();
+    return String(str ?? "")
+      .replaceAll("{{org}}", p.org ?? "{{organização}}")
+      .replaceAll("{{org_type}}", p.org_type ?? "conforme org")
+      .replaceAll("{{horizontal_agents}}", p.horizontal_agents ?? "conforme org")
+      .replaceAll("{{project}}", p.project ?? "{{projeto}}")
+      .replaceAll("{{owner_prefix}}", p.owner_prefix ?? ":AIH")
+      .replaceAll("{{tracker}}", p.tracker ?? "fila do projeto")
+      .replaceAll("{{envs}}", p.envs ?? "conforme perfil")
+      .replaceAll("{{bot_count}}", p.bot_count ?? "3–8 bots")
+      .replaceAll("{{stack}}", p.stack ?? "agnóstico")
+      .replaceAll("{{sensitive_paths}}", p.sensitive_paths ?? "configurável por projeto");
+  }
+
+  function renderPresetBar() {
+    const list = model.project_presets ?? presets;
+    $("profile-seg").innerHTML = list.map((p) =>
+      `<button data-preset="${esc(p.id)}" class="${p.id === activePresetId ? "active" : ""}">${esc(p.label)}</button>`
+    ).join("");
+    $("profile-seg").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+      activePresetId = b.dataset.preset;
+      const p = activePreset();
+      profileFilter = p.profile || "all";
+      orgFilter = p.org_mode || "all";
+      renderPresetBar();
+      renderTabs();
+      renderEdges();
+      renderNodes();
+      renderInspector();
+      fitView();
+    }));
+  }
+
+  function renderTabs() {
+    $("diagram-tabs").innerHTML = model.diagrams.map((d) =>
+      `<button class="tab-btn ${d.id === activeDiagramId ? "active" : ""}" data-tab="${esc(d.id)}">${esc(d.title)}</button>`
+    ).join("");
+    $("diagram-tabs").querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click", () => {
+      activeDiagramId = b.dataset.tab;
+      selectedNodeId = null;
+      selectedEdgeId = null;
+      setConnectMode(false, null);
+      renderAll();
+      fitView();
+    }));
+    const diag = activeDiagram();
+    const p = activePreset();
+    const simPill = p.id === "core"
+      ? `Core Agnóstico · 4 Camadas (Core → Org → Projeto → Papel) · Prefixo padrão: ${p.owner_prefix}`
+      : `Org ${p.org} → ${p.project} (${p.org_type}) · ${p.profile.toUpperCase()} · Prefixo: ${p.owner_prefix} · ${p.bot_count}`;
+    $("diag-subtitle").textContent = `${diag?.subtitle || ""}  |  ${simPill}`;
+    $("brand-title").textContent = model.meta?.name || "AIHAUS no Orca";
+  }
+
+  function renderEdges() {
+    const diag = activeDiagram();
+    const defs = edgesSvg.querySelector("defs");
+    edgesSvg.innerHTML = "";
+    edgesSvg.appendChild(defs);
+    labelsSvg.innerHTML = "";
+    if (!diag) return;
+    const byId = new Map(diag.nodes.map((n) => [n.id, n]));
+    const ns = "http://www.w3.org/2000/svg";
+
+    for (const e of diag.edges) {
+      const fn = byId.get(e.from);
+      const tn = byId.get(e.to);
+      if (!fn || !tn) continue;
+      const a = anchorPoints(fn, tn);
+      const d = `M ${a.x1} ${a.y1} C ${a.c1x} ${a.c1y}, ${a.c2x} ${a.c2y}, ${a.x2} ${a.y2}`;
+      const isSel = e.id === selectedEdgeId;
+      const dim = !matchesProfile(e);
+      const stroke = isSel ? "#3b82f6" : (TONE_COLOR[e.tone] ?? TONE_COLOR.default);
+      const mk = isSel ? "mk-sel" : `mk-${TONE_COLOR[e.tone] ? e.tone : "default"}`;
+
+      const line = document.createElementNS(ns, "path");
+      line.setAttribute("d", d);
+      line.setAttribute("stroke", stroke);
+      line.setAttribute("marker-end", `url(#${mk})`);
+      line.setAttribute("class", `e-line${isSel ? " selected" : ""}${dim ? " dim" : ""}`);
+      edgesSvg.appendChild(line);
+
+      const hit = document.createElementNS(ns, "path");
+      hit.setAttribute("d", d);
+      hit.setAttribute("class", "e-hit");
+      hit.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        selectedEdgeId = e.id; selectedNodeId = null;
+        renderEdges(); updateSelectionClasses(); renderInspector();
+      });
+      edgesSvg.appendChild(hit);
+
+      if (e.label) {
+        const renderedLbl = resolveTpl(e.label);
+        const mid = cubicMid(a);
+        const w = Math.max(46, renderedLbl.length * 6.3 + 18);
+        const g = document.createElementNS(ns, "g");
+        g.setAttribute("class", `e-lbl-g${dim ? " dim" : ""}`);
+        const rect = document.createElementNS(ns, "rect");
+        rect.setAttribute("x", String(mid.x - w / 2));
+        rect.setAttribute("y", String(mid.y - 10));
+        rect.setAttribute("width", String(w));
+        rect.setAttribute("height", "20");
+        rect.setAttribute("rx", "10");
+        rect.setAttribute("stroke", stroke);
+        rect.setAttribute("class", "e-lbl-bg");
+        const txt = document.createElementNS(ns, "text");
+        txt.setAttribute("x", String(mid.x));
+        txt.setAttribute("y", String(mid.y));
+        txt.setAttribute("class", "e-lbl-txt");
+        txt.textContent = renderedLbl;
+        g.appendChild(rect); g.appendChild(txt);
+        g.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          selectedEdgeId = e.id; selectedNodeId = null;
+          renderEdges(); updateSelectionClasses(); renderInspector();
+        });
+        labelsSvg.appendChild(g);
+      }
+    }
+  }
+
+  function renderNodes() {
+    const diag = activeDiagram();
+    nodesLayer.innerHTML = "";
+    if (!diag) return;
+    for (const n of diag.nodes) {
+      const sz = sizeOf(n);
+      const col = n.actor_color || "#3b82f6";
+      const dim = !matchesProfile(n);
+      const el = document.createElement("div");
+      el.className = `fc-node${n.id === selectedNodeId ? " selected" : ""}${n.id === connectFromId ? " connect-src" : ""}${dim ? " dim" : ""}`;
+      el.dataset.id = n.id;
+      el.style.left = `${n.x}px`;
+      el.style.top = `${n.y}px`;
+      el.style.width = `${sz.w}px`;
+      el.style.height = `${sz.h}px`;
+      el.style.setProperty("--n-col", col);
+
+      const tagHtml = n.badge ? `<span class="tag ${badgeClass(n.badge)}">${esc(n.badge)}</span>` : "";
+      const rLabel = resolveTpl(n.label);
+      const rSub = resolveTpl(n.sublabel);
+      const rActor = resolveTpl(n.actor);
+      if (n.shape === "decision") {
+        const hw = sz.w / 2, hh = sz.h / 2;
+        el.innerHTML = `
+          <div class="diamond-wrap">
+            <svg class="diamond-svg" viewBox="0 0 ${sz.w} ${sz.h}" preserveAspectRatio="none">
+              <polygon class="diamond-poly" points="${hw},2 ${sz.w - 2},${hh} ${hw},${sz.h - 2} 2,${hh}" />
+            </svg>
+            <div class="diamond-content">
+              ${tagHtml || `<span class="n-actor" style="font-size:8.5px;">DECISÃO</span>`}
+              <div class="n-label" style="font-size:11.2px;">${esc(rLabel)}</div>
+            </div>
+          </div>`;
+      } else {
+        el.innerHTML = `
+          <div class="shape-box ${esc(n.shape)}">
+            <div class="n-top">
+              <span class="n-actor">${esc(rActor)}</span>
+              ${tagHtml}
+            </div>
+            <div class="n-label">${esc(rLabel)}</div>
+            ${n.sublabel ? `<div class="n-sub">${esc(rSub)}</div>` : ""}
+          </div>`;
+      }
+
+      el.addEventListener("pointerdown", (ev) => {
+        ev.stopPropagation();
+        if (connectMode) { handleConnect(n.id); return; }
+        selectedNodeId = n.id; selectedEdgeId = null;
+        updateSelectionClasses(); renderEdges(); renderInspector();
+        startDrag(ev, n, el);
+      });
+      nodesLayer.appendChild(el);
+    }
+  }
+
+  function updateSelectionClasses() {
+    for (const el of nodesLayer.querySelectorAll(".fc-node")) {
+      el.classList.toggle("selected", el.dataset.id === selectedNodeId);
+      el.classList.toggle("connect-src", el.dataset.id === connectFromId);
+    }
+  }
+
+  function startDrag(ev, node, el) {
+    const sx = ev.clientX, sy = ev.clientY, ox = node.x, oy = node.y;
+    let moved = false, pushed = false;
+    const onMove = (mv) => {
+      const dx = (mv.clientX - sx) / scale, dy = (mv.clientY - sy) / scale;
+      if (!moved && Math.hypot(dx, dy) < 3) return;
+      moved = true;
+      if (!pushed) { pushUndo(); pushed = true; }
+      node.x = Math.round(ox + dx);
+      node.y = Math.round(oy + dy);
+      el.style.left = `${node.x}px`;
+      el.style.top = `${node.y}px`;
+      if (!rafId) rafId = requestAnimationFrame(() => { rafId = null; renderEdges(); });
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      if (moved) saveDraft();
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }
+
+  canvasWrap.addEventListener("pointerdown", (ev) => {
+    if (ev.target !== canvasWrap && ev.target !== viewport) return;
+    selectedNodeId = null; selectedEdgeId = null;
+    updateSelectionClasses(); renderEdges(); renderInspector();
+    const sx = ev.clientX, sy = ev.clientY, otx = tx, oty = ty;
+    canvasWrap.classList.add("panning");
+    const onMove = (mv) => { tx = otx + (mv.clientX - sx); ty = oty + (mv.clientY - sy); applyTransform(); };
+    const onUp = () => { canvasWrap.classList.remove("panning"); window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp); };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  });
+
+  canvasWrap.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    const rect = canvasWrap.getBoundingClientRect();
+    const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+    const next = Math.max(0.24, Math.min(1.9, scale * (ev.deltaY < 0 ? 1.1 : 0.9)));
+    const ratio = next / scale;
+    tx = mx - (mx - tx) * ratio; ty = my - (my - ty) * ratio; scale = next;
+    applyTransform();
+  }, { passive: false });
+
+  function setConnectMode(on, fromId = null) {
+    connectMode = on; connectFromId = fromId;
+    canvasWrap.classList.toggle("connecting", on);
+    $("btn-connect").classList.toggle("active-mode", on);
+    $("connect-banner").classList.toggle("visible", on);
+    $("connect-msg").textContent = fromId ? `De "${fromId}" → clique no destino` : "Clique no bloco de origem…";
+    updateSelectionClasses();
+  }
+
+  function handleConnect(id) {
+    if (!connectFromId) { setConnectMode(true, id); return; }
+    if (connectFromId === id) { toast("Escolha outro bloco"); return; }
+    const diag = activeDiagram();
+    pushUndo();
+    const tone = $("connect-tone").value;
+    const e = {
+      id: `e_${Date.now().toString(36)}`,
+      from: connectFromId, to: id,
+      label: tone === "yes" ? "Sim" : tone === "no" ? "Não" : "Próximo",
+      tone,
+      profiles: ["simples", "padrao", "complexo"],
+    };
+    diag.edges.push(e);
+    setConnectMode(false, null);
+    selectedEdgeId = e.id; selectedNodeId = null;
+    saveDraft(); renderAll();
+    toast("Seta criada — edite o rótulo no painel");
+  }
+
+  function renderInspector() {
+    const diag = activeDiagram();
+    if (!diag) return;
+    if (selectedEdgeId) {
+      const e = diag.edges.find((x) => x.id === selectedEdgeId);
+      if (!e) { selectedEdgeId = null; renderInspector(); return; }
+      $("insp-title").textContent = `Seta: ${e.label || "(sem rótulo)"}`;
+      const pList = e.profiles ?? ["simples", "padrao", "complexo"];
+      inspBody.innerHTML = `
+        <div class="mini"><div class="mono">${esc(e.from)} → ${esc(e.to)}</div></div>
+        <div class="field"><label>Texto sobre a seta</label><input id="e-lbl" value="${esc(e.label ?? "")}"></div>
+        <div class="field"><label>Cor / Semântica</label>
+          <select id="e-tone">${["default","yes","no","warn","track","parallel"].map((t) => `<option value="${t}" ${e.tone === t ? "selected" : ""}>${t}</option>`).join("")}</select>
+        </div>
+        ${diag.supports_profile_filter ? `
+          <div class="field"><label>Aparece em quais perfis?</label>
+            <div class="prof-checks">
+              ${["simples","padrao","complexo"].map((p) => `<label><input type="checkbox" data-ep="${p}" ${pList.includes(p) ? "checked" : ""}> ${p}</label>`).join("")}
+            </div>
+          </div>` : ""}
+        <button class="btn danger" id="btn-del-e">Remover seta</button>
+      `;
+      $("e-lbl").addEventListener("input", (ev) => { e.label = ev.target.value; $("insp-title").textContent = `Seta: ${e.label || "(sem rótulo)"}`; saveDraft(); renderEdges(); });
+      $("e-tone").addEventListener("change", (ev) => { e.tone = ev.target.value; saveDraft(); renderEdges(); });
+      inspBody.querySelectorAll("[data-ep]").forEach((cb) => cb.addEventListener("change", () => {
+        e.profiles = [...inspBody.querySelectorAll("[data-ep]:checked")].map((x) => x.dataset.ep);
+        saveDraft(); renderEdges();
+      }));
+      $("btn-del-e").addEventListener("click", () => { pushUndo(); diag.edges = diag.edges.filter((x) => x.id !== e.id); selectedEdgeId = null; saveDraft(); renderAll(); });
+      return;
+    }
+
+    const n = diag.nodes.find((x) => x.id === selectedNodeId);
+    if (!n) {
+      $("insp-title").textContent = diag.title;
+      inspBody.innerHTML = `<div class="mini">Clique em qualquer bloco ou rótulo de seta para editar. Use o filtro de <strong>Perfil do projeto</strong> acima para ver como o mesmo fluxo se simplifica para projetos Simples, Padrão ou Complexos.</div>`;
+      return;
+    }
+    $("insp-title").textContent = n.label;
+    const rel = diag.edges.filter((e) => e.from === n.id || e.to === n.id);
+    const pList = n.profiles ?? ["simples", "padrao", "complexo"];
+    const roles = ["", "pm_global", "po", "scrum_master", "tech_lead", "dev", "reviewer", "qa", "cybersec", "release_manager", "sre_infra", "auditor_infra", "watcher", "optimizer"];
+
+    const hasTpl = /\{\{/.test((n.label ?? "") + (n.sublabel ?? "") + (n.actor ?? ""));
+    inspBody.innerHTML = `
+      ${hasTpl ? `<div class="mini"><div class="mono">Prévia em ${esc(activePreset().label)}:</div><div><strong>${esc(resolveTpl(n.label))}</strong> — ${esc(resolveTpl(n.sublabel))}</div></div>` : ""}
+      <div class="field"><label>Título</label><input id="fn-label" value="${esc(n.label)}"></div>
+      <div class="field"><label>Descrição curta</label><textarea id="fn-sub" rows="2">${esc(n.sublabel ?? "")}</textarea></div>
+      <div class="row2">
+        <div class="field"><label>Forma</label>
+          <select id="fn-shape">${["pill","action","decision","parallel","rule"].map((s) => `<option value="${s}" ${n.shape === s ? "selected" : ""}>${s}</option>`).join("")}</select>
+        </div>
+        <div class="field"><label>Etiqueta (badge)</label><input id="fn-badge" value="${esc(n.badge ?? "")}" placeholder="TRAVA, FASE 2..."></div>
+      </div>
+      <div class="field"><label>Ator / Responsável</label><input id="fn-actor" value="${esc(n.actor ?? "")}"></div>
+      ${diag.supports_profile_filter ? `
+        <div class="field"><label>Perfis de projeto aplicáveis</label>
+          <div class="prof-checks">
+            ${["simples","padrao","complexo"].map((p) => `<label><input type="checkbox" data-np="${p}" ${pList.includes(p) ? "checked" : ""}> ${p}</label>`).join("")}
+          </div>
+        </div>` : ""}
+      <div class="field"><label>Ação no Harness (Orca / Paseo / Hermes / CLI)</label><input id="fn-orca" value="${esc(n.orca_action ?? "")}"></div>
+      <div class="field"><label>Papel ICM (L2)</label>
+        <select id="fn-role">${roles.map((r) => `<option value="${r}" ${(n.icm_binding?.role ?? "") === r ? "selected" : ""}>${r || "(nenhum)"}</option>`).join("")}</select>
+      </div>
+      <div class="field"><label>Instrução ICM (## Process)</label><textarea id="fn-proc" rows="3">${esc(n.icm_binding?.process_step ?? "")}</textarea></div>
+      <div class="field"><label>Setas ligadas (${rel.length})</label>
+        ${rel.map((e) => `<div class="mini"><div class="mini-head"><span class="mono">${esc(e.from === n.id ? "→ " + e.to : "← " + e.from)}</span><button class="btn sm danger" data-del="${esc(e.id)}">×</button></div><div>${esc(e.label || "(sem rótulo)")}</div></div>`).join("")}
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button class="btn sm" id="btn-from-here">Conectar daqui →</button>
+        <button class="btn sm danger" id="btn-del-node">Excluir bloco</button>
+      </div>
+    `;
+
+    const bind = (id, fn) => $(id).addEventListener("input", (ev) => { fn(ev.target.value); saveDraft(); });
+    bind("fn-label", (v) => { n.label = v; $("insp-title").textContent = v; renderNodes(); });
+    bind("fn-sub", (v) => { n.sublabel = v; renderNodes(); });
+    bind("fn-badge", (v) => { n.badge = v.trim() || null; renderNodes(); });
+    bind("fn-actor", (v) => { n.actor = v; renderNodes(); });
+    bind("fn-orca", (v) => { n.orca_action = v; });
+    bind("fn-proc", (v) => { n.icm_binding = n.icm_binding ?? {}; n.icm_binding.process_step = v; });
+    $("fn-shape").addEventListener("change", (ev) => { pushUndo(); n.shape = ev.target.value; saveDraft(); renderAll(); });
+    $("fn-role").addEventListener("change", (ev) => { n.icm_binding = n.icm_binding ?? {}; n.icm_binding.role = ev.target.value || null; saveDraft(); });
+    inspBody.querySelectorAll("[data-np]").forEach((cb) => cb.addEventListener("change", () => {
+      n.profiles = [...inspBody.querySelectorAll("[data-np]:checked")].map((x) => x.dataset.np);
+      saveDraft(); renderNodes();
+    }));
+    inspBody.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => {
+      pushUndo(); diag.edges = diag.edges.filter((x) => x.id !== b.dataset.del); saveDraft(); renderAll();
+    }));
+    $("btn-from-here").addEventListener("click", () => setConnectMode(true, n.id));
+    $("btn-del-node").addEventListener("click", () => {
+      pushUndo();
+      diag.nodes = diag.nodes.filter((x) => x.id !== n.id);
+      diag.edges = diag.edges.filter((e) => e.from !== n.id && e.to !== n.id);
+      selectedNodeId = null; saveDraft(); renderAll();
+    });
+  }
+
+  function renderAll() {
+    const totalN = model.diagrams.reduce((acc, d) => acc + d.nodes.length, 0);
+    const totalE = model.diagrams.reduce((acc, d) => acc + d.edges.length, 0);
+    $("sub-stats").textContent = `${model.diagrams.length} abas · ${totalN} blocos · ${totalE} setas`;
+    renderPresetBar();
+    renderTabs();
+    renderEdges();
+    renderNodes();
+    renderInspector();
+    applyTransform();
+  }
+
+  function addQuickNode(shape) {
+    const diag = activeDiagram();
+    pushUndo();
+    const id = `n_${Date.now().toString(36)}`;
+    const base = diag.nodes.find((n) => n.id === selectedNodeId) ?? { x: 420, y: 200 };
+    const node = {
+      id, shape,
+      label: shape === "decision" ? "Nova decisão?" : shape === "rule" ? "Nova regra / trava" : "Nova ação",
+      sublabel: "Edite no painel lateral",
+      actor: shape === "decision" ? "Decisão" : shape === "rule" ? "Regra" : "Bot / Worker",
+      actor_color: shape === "decision" ? "#f59e0b" : shape === "rule" ? "#22c55e" : "#3b82f6",
+      profiles: ["simples", "padrao", "complexo"],
+      badge: shape === "rule" ? "TRAVA" : null,
+      x: base.x + 290, y: base.y,
+      orca_action: "",
+      icm_binding: { role: "po", workflow: null, policies: [], process_step: "Descreva a instrução ICM.", output_artifact: null },
+    };
+    diag.nodes.push(node);
+    selectedNodeId = id; selectedEdgeId = null;
+    saveDraft(); renderAll();
+    toast("Bloco adicionado");
+  }
+
+  function openIcmModal() {
+    translated = JornadaIcm.translateJornadaToIcm(model);
+    $("icm-summary").textContent = `${translated.stats.total_files} arquivos · ${translated.stats.roles_generated} papéis · ${translated.stats.workflows_generated} etapas`;
+    $("btn-srv-save").style.display = CONFIG.serverMode ? "inline-flex" : "none";
+    $("icm-modal").classList.add("open");
+    renderModalFiles();
+  }
+
+  function renderModalFiles() {
+    const keys = Object.keys(translated.files).sort();
+    if (!translated.files[activeFile]) activeFile = keys[0];
+    $("m-file-list").innerHTML = keys.map((k) => {
+      const t = JornadaIcm.estimateTokens(translated.files[k]);
+      return `<button class="file-item ${k === activeFile ? "active" : ""}" data-f="${esc(k)}">
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(k)}</span>
+        <span style="color:var(--fc-muted-fg);">${t}t</span>
+      </button>`;
+    }).join("");
+    $("m-file-list").querySelectorAll("[data-f]").forEach((b) => b.addEventListener("click", () => {
+      activeFile = b.dataset.f;
+      renderModalFiles();
+    }));
+    const txt = translated.files[activeFile] ?? "";
+    $("m-file-path").textContent = activeFile;
+    $("m-file-stats").textContent = `${JornadaIcm.estimateTokens(txt)} tok · ${JornadaIcm.lineCount(txt)} linhas`;
+    $("m-file-content").textContent = txt;
+  }
+
+  function download(name, text) {
+    const blob = new Blob([text], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1200);
+  }
+
+  // Wire controls (profile/project preset bar binds inside renderPresetBar)
+  $("layout-seg").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => switchLayout(b.dataset.layout)));
+  $("btn-add-action").addEventListener("click", () => addQuickNode("action"));
+  $("btn-add-decision").addEventListener("click", () => addQuickNode("decision"));
+  $("btn-add-rule").addEventListener("click", () => addQuickNode("rule"));
+  $("btn-connect").addEventListener("click", () => setConnectMode(!connectMode, null));
+  $("btn-cancel-connect").addEventListener("click", () => setConnectMode(false, null));
+  $("btn-undo").addEventListener("click", () => {
+    if (!undoStack.length) return;
+    model = JSON.parse(undoStack.pop());
+    $("btn-undo").disabled = undoStack.length === 0;
+    saveDraft(); renderAll(); toast("Alteração desfeita");
+  });
+  $("btn-toggle-insp").addEventListener("click", () => { $("inspector").classList.toggle("collapsed"); setTimeout(fitView, 60); });
+  $("btn-reset").addEventListener("click", () => {
+    pushUndo();
+    model = normalizeModel(RAW_INITIAL);
+    activePresetId = (model.project_presets ?? presets)[0]?.id ?? "core";
+    activeDiagramId = model.diagrams[0]?.id;
+    profileFilter = "all";
+    orgFilter = "all";
+    layoutMode = model.meta?.layout || "vertical";
+    if (!CONFIG.serverMode) localStorage.removeItem(STORAGE_KEY);
+    renderAll(); fitView(); toast("Versão original restaurada");
+  });
+  $("btn-zin").addEventListener("click", () => { scale = Math.min(1.9, scale * 1.15); applyTransform(); });
+  $("btn-zout").addEventListener("click", () => { scale = Math.max(0.24, scale / 1.15); applyTransform(); });
+  $("btn-fit").addEventListener("click", fitView);
+
+  $("btn-export").addEventListener("click", () => { download("orca-workflow-v2.icm-flow.json", JSON.stringify(model, null, 2)); toast("Workflow exportado"); });
+  $("btn-import").addEventListener("click", () => $("import-input").click());
+  $("import-input").addEventListener("change", (ev) => {
+    const f = ev.target.files?.[0];
+    if (!f) return;
+    const r = new FileReader();
+    r.onload = () => {
+      try {
+        const parsed = normalizeModel(JSON.parse(String(r.result)));
+        pushUndo(); model = parsed; activeDiagramId = model.diagrams[0]?.id;
+        saveDraft(); renderAll(); fitView(); toast("Workflow importado");
+      } catch (err) { toast("Erro: " + err.message); }
+    };
+    r.readAsText(f); ev.target.value = "";
+  });
+
+  $("btn-translate").addEventListener("click", openIcmModal);
+  $("btn-close-modal").addEventListener("click", () => $("icm-modal").classList.remove("open"));
+  $("btn-copy-icm").addEventListener("click", () => {
+    const txt = translated.files[activeFile] ?? "";
+    navigator.clipboard?.writeText(txt).then(() => toast("Copiado!")).catch(() => toast("Copie manualmente"));
+  });
+  $("btn-dl-json").addEventListener("click", () => download("orca-workflow-v2.icm-flow.json", JSON.stringify(model, null, 2)));
+  $("btn-dl-icm").addEventListener("click", () => download("workflow-v2-icm-bundle.json", JSON.stringify(translated.files, null, 2)));
+  $("btn-srv-save").addEventListener("click", async () => {
+    const res = await fetch("/api/save", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ graph: model }),
+    });
+    const out = await res.json();
+    toast(out.ok ? "Salvo no disco!" : "Erro ao salvar");
+  });
+
+  renderAll();
+  setTimeout(fitView, 40);
+})();
+</script>
+</body>
+</html>
