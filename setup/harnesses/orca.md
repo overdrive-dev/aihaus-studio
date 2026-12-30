@@ -16,12 +16,14 @@
 
 ## Watcher de produto (opcional, desligado por padrão)
 
-Com [observabilidade](../SETUP-WITH-LLM.md#observabilidade-de-produto-opcional) habilitada, aplique o [template de triagem](../templates/souls/watcher.example.md). O Vigia do fluxo (`watchdog`) continua independente.
+Com [observabilidade](../SETUP-WITH-LLM.md#observabilidade-de-produto-opcional) habilitada, aplique o [template de triagem](../templates/souls/watcher.example.md). O papel `watcher` do Core já atende ao Vigia do fluxo (`watchdog`). Compartilhe apenas a seleção de modelo e nunca carregue o contrato do Vigia no bot de telemetria.
 
-- **`automation_precheck` (padrão)** — no `PO — <projeto>`, configure um webhook ou uma automação com `--precheck` local sem IA. Acorde o modelo apenas com novidade acionável (saída 0). Sem novidade, retorne 1. Dispensa bot adicional.
+- **`automation_precheck` (padrão)** — no `PO — <projeto>`, agende uma automação com `--precheck` local sem IA, sem bot adicional. O script do host deve retornar 0 com novidade acionável e 1 sem novidade. Erros e timeouts também pulam a execução. Teste ambos os casos em rodadas agendadas e confira `skipped_precheck` no histórico. A execução manual ignora o precheck.
 - **`org_watcher_bot`** — somente para alto volume, abra a exceção à lista de bots fixos e crie um `Watcher — <Org>`. Desative a automação equivalente para evitar triagem dupla e mantenha cada projeto isolado.
 
-Restrinja o acesso à leitura. Classifique o impacto, consulte o backlog e entregue a proposta sanitizada apenas ao PO do projeto (`routing: "po"`). Nunca edite código ou infraestrutura. O SRE Infra cuida da infraestrutura e não recebe a triagem de produto.
+O comando `orca automations trigger-options` não lista um webhook genérico. Se um receptor externo alimentar a automação por webhook, valide a assinatura ou o segredo compartilhado e aplique um limite de frequência antes de aceitar eventos.
+
+Use uma credencial do provedor somente de leitura por projeto, guardada fora da configuração e injetada pelo host. Classifique o impacto, consulte o backlog e entregue a proposta sanitizada apenas ao PO do projeto (`routing: "po"`). Nunca edite código ou infraestrutura. O SRE Infra cuida da infraestrutura e não recebe a triagem de produto.
 
 ## Vault local no Orca
 - Os bots podem rodar apenas `node bin/aihaus-studio.mjs vault list` e `vault check-expiry`.

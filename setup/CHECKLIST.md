@@ -20,9 +20,9 @@
 - [ ] Contratos ICM compilados (`translate-jornada`)
 
 ## Observabilidade de produto (opcional)
-- [ ] Sem adesão, bloco ausente ou `enabled: false`, sem rotina ou bot adicional.
-- [ ] Se habilitada, valide os provedores e `routing: "po"` com `observability-validate --config config.json`.
-- [ ] Escolha `automation_precheck` (padrão, precheck sem IA ou webhook no PO) ou, para alto volume, `org_watcher_bot` (um `Watcher — <Org>`).
+- [ ] Sem adesão, confirme a ausência de bloco nos dois níveis ou use `enabled: false` no projeto para excluí-lo da configuração da organização.
+- [ ] Valide os provedores e `routing: "po"` com `observability-validate --config config.json` e confira os caminhos em `blocks`.
+- [ ] Se habilitada, escolha `automation_precheck` (padrão, precheck agendado sem IA no PO) ou, para alto volume, `org_watcher_bot` (um `Watcher — <Org>`).
 - [ ] Simule um evento e sua repetição. Confirme leitura apenas, criticidade e uma única proposta ao PO do projeto, sem segredos ou edição de código/infra. O SRE Infra cuida apenas de infraestrutura.
 
 ## Piloto Ativo (Dia 1)

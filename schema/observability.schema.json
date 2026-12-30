@@ -23,7 +23,11 @@
       "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean", "default": false },
-        "providers": { "type": "array", "items": { "type": "string", "pattern": "\\S" }, "default": [] },
+        "providers": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "\\S", "not": { "pattern": "://|@" } },
+          "default": []
+        },
         "mode": { "enum": ["automation_precheck", "org_watcher_bot"], "default": "automation_precheck" },
         "routing": { "const": "po", "default": "po" }
       },

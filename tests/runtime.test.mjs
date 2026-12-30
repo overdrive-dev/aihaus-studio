@@ -35,6 +35,44 @@ function initGitRepo(dir) {
   return git;
 }
 
+test("observability: o schema protege os blocos da raiz, organizações e projetos", () => {
+  const schema = JSON.parse(readFileSync(path.join(STUDIO_ROOT, "schema/observability.schema.json"), "utf8"));
+  const { organization, project, observability } = schema.$defs;
+  assert.equal(schema.$ref, "#/$defs/organization");
+  assert.deepEqual(schema.properties.organizations, { type: "array", items: { $ref: "#/$defs/organization" } });
+  assert.equal(organization.$ref, "#/$defs/project");
+  assert.deepEqual(organization.properties.projects, { type: "array", items: { $ref: "#/$defs/project" } });
+  assert.equal(project.type, "object");
+  assert.equal(project.properties.observability.$ref, "#/$defs/observability");
+  assert.equal(observability.type, "object");
+  assert.equal(observability.additionalProperties, false);
+  assert.equal(observability.properties.enabled.type, "boolean");
+  assert.deepEqual(observability.if, { required: ["enabled"], properties: { enabled: { const: true } } });
+  assert.deepEqual(observability.then, { required: ["providers"], properties: { providers: { minItems: 1 } } });
+  const { providers } = observability.properties;
+  assert.equal(providers.type, "array");
+  assert.equal(providers.items.type, "string");
+  assert.doesNotMatch("  ", new RegExp(providers.items.pattern));
+  const forbidden = new RegExp(providers.items.not.pattern);
+  assert.match("nome://destino", forbidden);
+  assert.match("nome@destino", forbidden);
+  assert.doesNotMatch("outro provedor", forbidden);
+});
+
+test("observability: rejeita raiz e coleções inválidas e valida projects na raiz", () => {
+  for (const [config, path] of [
+    [null, "$"], [[], "$"], ["texto", "$"],
+    [{ projects: {} }, "projects"], [{ organizations: null }, "organizations"],
+    [{ projects: [null] }, "projects[0]"], [{ organizations: [[]] }, "organizations[0]"],
+    [{ organizations: [{ projects: false }] }, "organizations[0].projects"],
+    [{ projects: [{}, { observability: { routing: "dev" } }] }, "projects[1].observability.routing"],
+  ]) {
+    const result = validateObservabilityConfig(config);
+    assert.equal(result.ok, false);
+    assert.equal(result.issues[0].path, path);
+  }
+});
+
 test("observability: bloco ausente ou vazio preserva a configuração e não ativa o Watcher", () => {
   const defaults = { enabled: false, providers: [], mode: "automation_precheck", routing: "po" };
   const legacy = { profile: "simples" };
@@ -65,6 +103,7 @@ test("observability: erros apontam o campo inválido mesmo com o módulo desliga
     [{ enabled: true }, ".providers"], [{ enabled: true, providers: [] }, ".providers"],
     [{ providers: "sentry" }, ".providers"], [{ providers: ["  "] }, ".providers"],
     [{ providers: ["outro", 1] }, ".providers"], [{ providers: null }, ".providers"],
+    [{ providers: ["nome://destino"] }, ".providers"], [{ providers: ["nome@destino"] }, ".providers"],
     [{ mode: "manual" }, ".mode"], [{ mode: null }, ".mode"],
     [{ routing: "sre_infra" }, ".routing"], [{ routing: "dev" }, ".routing"],
     [{ routing: null }, ".routing"], [{ routing: ["po"] }, ".routing"],
@@ -86,17 +125,32 @@ test("observability-validate: valida organização e projetos sem exibir dados d
     const res = spawnSync(process.execPath, [path.join(STUDIO_ROOT, "bin/aihaus-studio.mjs"),
       "observability-validate", "--config", file], { encoding: "utf8" });
     assert.equal(res.status, status, res.stdout);
-    assert.doesNotMatch(res.stdout, /marcador-privado/);
+    assert.doesNotMatch(res.stderr, /ExperimentalWarning/);
+    assert.doesNotMatch(res.stdout + res.stderr, /marcador-privado/);
     return JSON.parse(res.stdout);
   }
-  const project = { observability: { providers: ["marcador-privado"], enabled: true } };
-  const org = { observability: { mode: "org_watcher_bot" }, projects: [project] };
-  assert.equal(run(JSON.stringify({ organizations: [org] }), 0).ok, true);
-  org.observability.mode = "inválido";
+  assert.deepEqual(run('{"observabilty":{}}', 0).blocks, []);
+  assert.deepEqual(run('{"observability":{}}', 0).blocks,
+    [{ path: "observability", enabled: false, mode: "automation_precheck" }]);
+  const project = { name: "marcador-privado", observability: { providers: ["marcador-privado"], enabled: true } };
+  const org = { name: "marcador-privado", observability: { mode: "org_watcher_bot" }, projects: [project] };
+  const valid = run(JSON.stringify({ organizations: [org] }), 0);
+  assert.equal(valid.ok, true);
+  assert.deepEqual(valid.blocks, [
+    { path: "organizations[0].observability", enabled: false, mode: "org_watcher_bot" },
+    { path: "organizations[0].projects[0].observability", enabled: true, mode: "automation_precheck" },
+  ]);
+  org.observability.mode = "marcador-privado";
   project.observability.routing = "sre_infra";
   const result = run(JSON.stringify({ organizations: [org] }), 2);
+  assert.equal(result.blocks[0].mode, null);
   assert.deepEqual(result.issues.map((i) => i.path).sort(),
     ["organizations[0].observability.mode", "organizations[0].projects[0].observability.routing"]);
+  const bad = run(JSON.stringify({ observability: {
+    enabled: "marcador-privado", providers: ["nome://marcador-privado@destino"],
+  } }), 2);
+  assert.deepEqual(bad.blocks, [{ path: "observability", enabled: null, mode: "automation_precheck" }]);
+  assert.ok(bad.issues.some((issue) => issue.path === "observability.providers"));
   assert.equal(run("marcador-privado", 2).ok, false);
 });
 

@@ -437,8 +437,8 @@ export function main(argv) {
         if (err instanceof SyntaxError) throw new Error("JSON inválido no arquivo de configuração.");
         throw err;
       }
-      const { ok, issues, model_calls } = validateObservabilityConfig(config);
-      print({ ok, issues, model_calls });
+      const { ok, issues, blocks, model_calls } = validateObservabilityConfig(config);
+      print({ ok, issues, blocks, model_calls });
       return ok ? 0 : 2;
     }
 
