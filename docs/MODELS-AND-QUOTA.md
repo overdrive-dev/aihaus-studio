@@ -2,23 +2,25 @@
 
 Sim — o modelo da software house prevê **troca e backup automáticos de modelos quando a cota acaba ou há erro inicial**, sem quebrar a segurança nem misturar quem executa com quem revisa.
 
-## 1. Faixas de capacidade por papel
+## 1. Faixas de capacidade por papel (piso configurável por agência)
 
-| Faixa (`agent_tier`) | Esforço (`reasoning_effort`) | Papéis |
+Cada agência pode personalizar o esforço mínimo por papel usando `"min_effort"` (`low | medium | high | xhigh | max`) em `model-hierarchy.json`. Os padrões abaixo valem quando `min_effort` não é informado:
+
+| Faixa (`agent_tier`) | Esforço padrão (`reasoning_effort`) | Papéis |
 | --- | --- | --- |
 | **`critical`** | `xhigh` | `Dev`, `CyberSec`, `SRE Infra`, `Auditor Infra` |
 | **`standard`** | `high` | `PM Global`, `PO`, `Scrum Master`, `Tech Lead`, `Revisor`, `QA`, `Release Manager`, `Otimizador` |
 | **`light`** | `low` | `Vigia` *(só quando o script zero-IA não bastar)* |
 
-## 2. Cadeia fixa de reservas (`1 → 2 → 3`)
+## 2. Cadeia customizável de reservas (`1 → 2 → 3 → ... → N`)
 
-Cada papel configura 1 modelo primário e até 2 reservas em `model-hierarchy.json` (exemplo em [setup/templates/model-hierarchy.example.json](../setup/templates/model-hierarchy.example.json)), validável e resolvível diretamente pela CLI (`aihaus-studio model-validate` e `aihaus-studio model-resolve`):
+Cada papel configura 1 modelo primário e de 1 até **10 reservas** em `model-hierarchy.json` (exemplo em [setup/templates/model-hierarchy.example.json](../setup/templates/model-hierarchy.example.json)), validável e resolvível diretamente pela CLI (`aihaus-studio model-validate` e `aihaus-studio model-resolve`):
 
 1. **Prefira diversidade de provedor:** colocar um provedor diferente em `backup_1` evita parar quando uma conta/API inteira cai ou bate limite.
-2. **Ordem determinística:** em `quota_exhausted`, `initial_error` ou `unavailable`, o roteador testa `backup_1` e depois `backup_2`, pulando opções não autorizadas ou com custo extra (`extraCost: true`).
-3. **Piso crítico inviolável:** se um papel `critical` ficar sem nenhuma opção `critical/xhigh` gratuita e autorizada, **ele nunca cai para um modelo fraco** — retorna `critical_floor_blocked` (ou `no_eligible_backup`) e abre card **`Needs you`**.
+2. **Ordem determinística:** em `quota_exhausted`, `initial_error` ou `unavailable`, o roteador percorre as reservas configuradas em ordem, pulando opções não autorizadas ou com custo extra (`extraCost: true`).
+3. **Piso crítico inviolável:** o esforço configurado em `min_effort` (ou o padrão do papel) nunca é rebaixado — se um papel `critical` ficar sem nenhuma opção elegível dentro do piso, retorna `critical_floor_blocked` (ou `no_eligible_backup`) e abre card **`Needs you`**.
 4. **Independência preservada:** nenhuma troca pode colocar o mesmo agente/execução revisando o próprio código.
-5. **Retorno automático:** quando o primário normaliza, o papel volta à posição `1` com motivo `primary_normalized` registrado em L4.
+5. **Retorno automático:** quando o primário normaliza, o papel volta à posição `1` (de qualquer reserva `2..N`) com motivo `primary_normalized` registrado em L4.
 
 ## 3. Como cada harness executa isso
 

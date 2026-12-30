@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "note": "Substitua os provedores/modelos sintéticos pelos modelos autorizados da sua assinatura/API. Mantenha provedores diferentes entre primary e backup_1 e nunca reduza o piso critical/xhigh.",
+  "note": "Cada agência define sua própria cadeia 1 -> N (até 10 reservas) e pode ajustar min_effort por papel (low | medium | high | xhigh | max). Substitua pelos modelos autorizados da sua assinatura/API mantendo diversidade de provedor e piso mínimo inviolável.",
   "chain_positions": {
     "1": "primary",
     "2": "backup_1",

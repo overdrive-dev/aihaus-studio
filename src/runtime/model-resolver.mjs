@@ -11,7 +11,9 @@ const FLOORS = new Map([
 export const MODEL_ROLES = Object.freeze([...FLOORS.keys()]);
 
 const TIERS = ["light", "standard", "critical"];
-const EFFORTS = ["low", "high", "xhigh"];
+const TIER_RANK = new Map(TIERS.map((t, i) => [t, i]));
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const EFFORT_RANK = new Map(EFFORTS.map((e, i) => [e, i]));
 const CRITICAL_CODE = "critical_floor_blocked";
 const REVIEW_ROLES = ["dev", "reviewer", "qa", "cybersec"];
 const STATUSES = ["available", "quota_exhausted", "initial_error", "unavailable"];
@@ -74,49 +76,78 @@ function parseCatalog(hierarchy) {
       if (!EFFORTS.includes(eff)) continue;
       if (!derived.has(k)) {
         derived.set(k, { provider: c.provider, model: c.model, tier, reasoningEfforts: [eff] });
-      } else if (!derived.get(k).reasoningEfforts.includes(eff)) {
-        derived.get(k).reasoningEfforts.push(eff);
+      } else {
+        const cur = derived.get(k);
+        if (TIER_RANK.get(tier) > TIER_RANK.get(cur.tier)) cur.tier = tier;
+        if (!cur.reasoningEfforts.includes(eff)) cur.reasoningEfforts.push(eff);
       }
     }
   }
   return derived.size ? derived : null;
 }
 
-function candidateIssue(role, candidate, catalog) {
+function rolePolicy(role, spec) {
+  const defaultFloor = FLOORS.get(role);
+  const customFloor = spec?.min_effort ?? spec?.minEffort ?? null;
+  const customFloorValid = customFloor === null || EFFORTS.includes(customFloor);
+  const floor = customFloor !== null && customFloorValid ? customFloor : defaultFloor;
+  const tier = TIERS.includes(spec?.agent_tier)
+    ? spec.agent_tier
+    : (defaultFloor === "xhigh" ? "critical" : defaultFloor === "low" ? "light" : "standard");
+  return { floor, tier, customFloorValid };
+}
+
+function candidateIssue(role, spec, candidate, catalog) {
   if (!isObj(candidate) || !isId(candidate.provider) || !isId(candidate.model)
     || (candidate.providerAccountId != null && !isId(candidate.providerAccountId))) {
     return "invalid_candidate";
   }
   const entry = catalog.get(catalogKey(candidate));
   if (!entry) return "model_out_of_catalog";
-  const floor = FLOORS.get(role);
+  const { floor, tier } = rolePolicy(role, spec);
   const eff = candidate.reasoningEffort ?? candidate.reasoning_effort;
-  if (floor === "xhigh" && (entry.tier !== "critical" || eff !== floor || !entry.reasoningEfforts.includes(floor))) {
-    return CRITICAL_CODE;
+  if (!EFFORTS.includes(eff) || !entry.reasoningEfforts.includes(eff)) {
+    return tier === "critical" ? CRITICAL_CODE : "tier_effort_incompatible";
   }
-  if (eff !== floor || !entry.reasoningEfforts.includes(floor)
-    || (floor === "low" ? entry.tier !== "light" : entry.tier === "light")) {
+  if (tier === "critical") {
+    if (TIER_RANK.get(entry.tier) < TIER_RANK.get("critical") || EFFORT_RANK.get(eff) < EFFORT_RANK.get(floor)) {
+      return CRITICAL_CODE;
+    }
+    return null;
+  }
+  if (tier === "light") {
+    if (entry.tier !== "light" || EFFORT_RANK.get(eff) < EFFORT_RANK.get(floor)) {
+      return "tier_effort_incompatible";
+    }
+    return null;
+  }
+  if (entry.tier === "light" || EFFORT_RANK.get(eff) < EFFORT_RANK.get(floor)) {
     return "tier_effort_incompatible";
   }
   return null;
 }
 
-function inspectChain(role, spec, catalog) {
+function inspectChain(role, spec, catalog, policy) {
   if (!isObj(spec)) return { issues: [{ code: "role_hierarchy_missing", role }], candidates: [] };
   const primary = normalizePrimary(spec);
   const cfg = spec.backupModels;
   const validChain = isObj(cfg) && cfg.automatic === true
-    && Array.isArray(cfg.order) && cfg.order.length >= 1 && cfg.order.length <= 2;
+    && Array.isArray(cfg.order) && cfg.order.length >= 1 && cfg.order.length <= 10;
   const issues = [];
+  if (!rolePolicy(role, spec).customFloorValid) {
+    issues.push({ code: "invalid_min_effort", role });
+  }
   if (!validChain && (role !== "watcher" || cfg !== null)) {
     issues.push({ code: "backup_hierarchy_missing_or_invalid", role });
   }
   const candidates = [primary, ...(validChain ? cfg.order : [])].map((m, idx) => {
     const position = idx + 1;
-    const issue = candidateIssue(role, m, catalog);
+    const issue = candidateIssue(role, spec, m, catalog);
     if (issue) issues.push({ code: issue, role, position });
     return { model: m, position, issue };
   });
+  const checkDiversityOrder = policy?.strict_provider_diversity_order === true
+    || (validChain && cfg.order.length <= 2 && policy?.strict_provider_diversity_order !== false);
   const seen = new Set();
   let sawSameProvider = false;
   for (const { model, position, issue } of candidates) {
@@ -124,7 +155,7 @@ function inspectChain(role, spec, catalog) {
     const k = modelKey(model);
     if (seen.has(k)) issues.push({ code: "duplicate_candidate", role, position });
     seen.add(k);
-    if (position === 1) continue;
+    if (position === 1 || !checkDiversityOrder) continue;
     if (model.provider === primary.provider) sawSameProvider = true;
     else if (sawSameProvider) issues.push({ code: "provider_diversity_order", role, position });
   }
@@ -141,7 +172,7 @@ export function validateModelHierarchy(hierarchy) {
       issues.push({ code: "unknown_model_role", role });
       continue;
     }
-    issues.push(...inspectChain(role, hierarchy.roles[role], catalog).issues);
+    issues.push(...inspectChain(role, hierarchy.roles[role], catalog, hierarchy.policy).issues);
   }
   return { ok: issues.length === 0, checked_roles: presentRoles.length, issue_count: issues.length, issues, model_calls: 0 };
 }
@@ -202,7 +233,7 @@ export function resolveModel({
   if (!catalog || !state) return blocked("invalid_model_inputs");
   const spec = hierarchy.roles[role];
   if (!spec) return blocked("role_hierarchy_missing");
-  const { issues, candidates } = inspectChain(role, spec, catalog);
+  const { issues, candidates } = inspectChain(role, spec, catalog, hierarchy.policy);
   const primary = candidates[0];
   if (primary?.issue === CRITICAL_CODE) return blocked(CRITICAL_CODE);
   if (issues.some((i) => i.code !== CRITICAL_CODE)) return blocked("invalid_model_hierarchy");
@@ -218,7 +249,7 @@ export function resolveModel({
   const { model, position } = selected;
   const primaryHealth = state.health.get(modelKey(primary.model));
   let reason = "primary";
-  if (position === 1 && previous?.status === "selected" && previous.role === role && [2, 3].includes(previous.position)) {
+  if (position === 1 && previous?.status === "selected" && previous.role === role && typeof previous.position === "number" && previous.position > 1) {
     reason = "primary_normalized";
   } else if (position > 1) {
     reason = state.allowed.get(accountKey(primary.model)) !== true

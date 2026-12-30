@@ -138,6 +138,100 @@ test("model-resolver: valida template, fallback por cota, piso crítico inviolá
   assert.equal(resolveModel({ hierarchy: bad, role: "dev", accounts, availability: [] }).code, "critical_floor_blocked");
 });
 
+test("model-resolver: suporta cadeia customizada 1->5 com medium/high/xhigh, min_effort e retorno", () => {
+  const custom = {
+    schema_version: 1,
+    policy: { extra_cost_allowed: false, critical_floor_inviolable: true },
+    roles: {
+      pm_global: {
+        agent_tier: "standard",
+        min_effort: "medium",
+        primary: { provider: "prov-c", model: "fast-pro", reasoningEffort: "medium" },
+        backupModels: {
+          automatic: true,
+          order: [
+            { provider: "prov-a", model: "flagship-a", reasoningEffort: "high" },
+            { provider: "prov-b", model: "flagship-b", reasoningEffort: "high" },
+            { provider: "prov-c", model: "flagship-a", reasoningEffort: "medium" },
+            { provider: "prov-c", model: "flagship-b", reasoningEffort: "high" },
+          ],
+        },
+      },
+      tech_lead: {
+        agent_tier: "critical",
+        min_effort: "high",
+        primary: { provider: "prov-a", model: "flagship-a", reasoningEffort: "high" },
+        backupModels: {
+          automatic: true,
+          order: [
+            { provider: "prov-b", model: "flagship-b", reasoningEffort: "xhigh" },
+            { provider: "prov-c", model: "flagship-a", reasoningEffort: "high" },
+            { provider: "prov-c", model: "flagship-b", reasoningEffort: "xhigh" },
+            { provider: "prov-c", model: "fast-pro", reasoningEffort: "high" },
+          ],
+        },
+      },
+      optimizer: {
+        agent_tier: "standard",
+        min_effort: "medium",
+        primary: { provider: "prov-c", model: "fast-pro", reasoningEffort: "high" },
+        backupModels: {
+          automatic: true,
+          order: [
+            { provider: "prov-a", model: "flagship-a", reasoningEffort: "high" },
+            { provider: "prov-c", model: "flagship-a", reasoningEffort: "medium" },
+            { provider: "prov-c", model: "flagship-b", reasoningEffort: "medium" },
+            { provider: "prov-b", model: "flagship-b", reasoningEffort: "medium" },
+          ],
+        },
+      },
+    },
+  };
+
+  const val = validateModelHierarchy(custom);
+  assert.equal(val.ok, true, JSON.stringify(val.issues));
+
+  const accounts = [
+    { provider: "prov-a", authorized: true, extraCost: false },
+    { provider: "prov-b", authorized: true, extraCost: false },
+    { provider: "prov-c", authorized: true, extraCost: false },
+  ];
+
+  // Exhaust positions 1..4 -> selects position 5
+  const swap5 = resolveModel({
+    hierarchy: custom,
+    role: "tech_lead",
+    accounts,
+    availability: [
+      { provider: "prov-a", model: "flagship-a", status: "quota_exhausted" },
+      { provider: "prov-b", model: "flagship-b", status: "quota_exhausted" },
+      { provider: "prov-c", model: "flagship-a", status: "quota_exhausted" },
+      { provider: "prov-c", model: "flagship-b", status: "quota_exhausted" },
+      { provider: "prov-c", model: "fast-pro", status: "available" },
+    ],
+  });
+  assert.equal(swap5.status, "selected");
+  assert.equal(swap5.position, 5);
+  assert.equal(swap5.reason, "quota_exhausted");
+  assert.equal(swap5.selection.model, "fast-pro");
+
+  // Recover position 1 from position 5 -> primary_normalized
+  const back = resolveModel({
+    hierarchy: custom,
+    role: "tech_lead",
+    accounts,
+    previous: swap5,
+    availability: [{ provider: "prov-a", model: "flagship-a", status: "available" }],
+  });
+  assert.equal(back.position, 1);
+  assert.equal(back.reason, "primary_normalized");
+
+  // Downgrade critical role below custom min_effort ("high" -> "medium") -> critical_floor_blocked
+  const downgraded = structuredClone(custom);
+  downgraded.roles.tech_lead.primary.reasoningEffort = "medium";
+  assert.equal(resolveModel({ hierarchy: downgraded, role: "tech_lead", accounts, availability: [] }).code, "critical_floor_blocked");
+});
+
 test("memory-prune: detecta teto >150 ln, stale Git commit, expirada, duplicata C2 e conflito Core", () => {
   const repo = tempDir("aihaus-mem-");
   const orgDir = tempDir("aihaus-org-");
