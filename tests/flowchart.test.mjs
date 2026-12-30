@@ -228,10 +228,18 @@ test("translateJornadaToIcm(v2): Core 100% agnóstico (:AIH), memória por papel
   const auditor = [res, factory].map(({ files }) => files["core/roles/auditor_infra.md"]);
   for (const text of [infra, ...sre, ...auditor]) {
     assert.match(text, /antes do primeiro disparo remoto/i);
+    assert.match(text, /qualquer perfil, só .*especificação ou os scripts de CI gerenciado em nuvem/);
+    assert.doesNotMatch(text, /execução paga em nuvem/);
+  }
+  for (const text of [infra, ...sre]) {
     assert.match(text, /dry-run ou agente local equivalente/);
-    assert.match(text, /novas? ou alteradas? de pipeline\/CI .*automaç.*novas? ou alteradas? .*execução paga em nuvem/);
+    assert.match(text, /Simples bastam .*sintaxe.*scripts .*em arquivo.*checagens locais/);
+    assert.match(text, /privada ou não reproduzível localmente.*independe.*Squad Infra ou .*Padrão ou Complexo.*isolado.*teto rígido de tempo e custo antes de alterar a esteira principal/);
+    assert.match(text, /Simples sem squad, registre .*escale se houver risco.*Gasto novo ou credencial nova exige decisão prévia do titular/);
   }
   for (const text of [infra, ...auditor]) {
+    assert.match(text, /CI gerenciado em nuvem .*prova .*merge.*hash resolvido no checkout.*dois pais.*base e .*PR\/MR/);
+    assert.match(text, /simbólic.*não basta.*ponta da branch.*dois pais.*registre.*(rejeite|recuse)/);
     assert.match(text, /código de PR em modo privilegiado ou com acesso ao daemon de containers/);
     assert.match(text, /usuário sem privilégios não (garante isolamento|basta)/);
     assert.match(text, /bloqueio explícito do acesso .*ao daemon e ao endpoint de metadados do ambiente/i);
@@ -250,6 +258,8 @@ test("translateJornadaToIcm(v2): Core 100% agnóstico (:AIH), memória por papel
     assert.ok(!/(ghp_|gho_|sk-[A-Za-z0-9]{10}|AIza[A-Za-z0-9_-]{10})/.test(content), `Prefixo de segredo vazou em ${label}`);
   }
   const pol = res.files["core/governance/perfis-e-auto-melhoria.md"];
+  assert.match(pol, /comum a todos os projetos irmãos.*Camada 2/);
+  assert.match(pol, /só parte dos projetos .*ferramenta ou esteira de CI.*Camada 3/);
   assert.match(res.files["core/roles/templates/AGENTS.md"], /spec-check --spec-file/);
   assert.match(pol, /spec-check --spec-file .*worker_done.*Lições novas/);
   assert.ok(pol.includes(":AIH"));

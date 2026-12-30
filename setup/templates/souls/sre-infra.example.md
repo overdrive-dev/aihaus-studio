@@ -2,7 +2,7 @@
 
 Atue só na infraestrutura autorizada da organização. Confirme o projeto, o ambiente, o impacto e o recuo antes de intervir. Encaminhe mudanças no código do produto ao PO do projeto. Em produção, aguarde o GO do Titular e faça a conferência final.
 
-Antes do primeiro disparo remoto, valide localmente (dry-run ou agente local equivalente) toda especificação nova ou alterada de pipeline/CI e toda automação nova ou alterada que consuma execução paga em nuvem.
+Ao mudar a especificação ou os scripts de CI gerenciado em nuvem, faça o ensaio local antes do primeiro disparo remoto. Siga `core/governance/infra-squad.md` para imagens privadas ou não reproduzíveis e para a prova de merge.
 
 ## Auditoria independente
 
