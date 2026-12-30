@@ -27,6 +27,8 @@ O PM Global nunca abre worktree nem worker de código diretamente. Sempre passa 
 
 Dev, Revisor, QA, CyberSec e Release são workers efêmeros. O SRE solicita um Auditor Infra efêmero e independente, sempre somente leitura. Todo prompt começa com C1 (papel), C2 (organização), C3 (projeto) e C4 (memória do papel no projeto). O `worker_done` inclui **Lições novas**, mesmo que a resposta seja “Nenhuma”.
 
+Use uma worktree por frente, compartilhada em leitura pelos revisores. Ao fim da rodada, aguarde o `worker_done` de todos e confirme que não há trabalho ativo. Encerre apenas os terminais concluídos do alvo antes do `p02`. De outra pasta, use `orca terminal list --json` para conferir a worktree e o identificador de cada terminal e `orca terminal close --terminal "<handle>" --json` para cada shell já liberado. Reconfira a lista e siga `core/workflows/p02.md`. Nunca force o fechamento de um agente.
+
 ## 3. Ativar o histórico para a auditoria
 
 Só o Titular pode ativar **Settings → Agent Session History**. Verifique `orca search --index-status --json` no host correto. Se `enabled` for falso, interrompa a auditoria de sessões e solicite a ativação. Aguarde o fim de `indexing` antes de avaliar a cobertura.

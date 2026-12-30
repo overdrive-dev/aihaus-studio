@@ -6,7 +6,10 @@
  * - cleanupWorktreeP02 (safe disposable worktree removal preserving branch + receipt)
  */
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync,
+  realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync,
+} from "node:fs";
 import path from "node:path";
 
 const SHA40_RE = /^[0-9a-f]{40}$/i;
@@ -14,8 +17,9 @@ const PRIORITIES = ["prod", "staging", "dev-int", "card-dev"];
 const DEFAULT_MIGRATION_RE = /(?:^|\/)(?:migrations|alembic\/versions|db\/migrate)\//i;
 
 function git(repo, args, opts = {}) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
   const res = spawnSync("git", ["-C", repo, ...args], {
-    encoding: opts.binary ? null : "utf8",
+    encoding: opts.binary ? null : "utf8", env, input: opts.input, maxBuffer: 32 * 1024 * 1024,
   });
   if (res.status !== 0 && opts.check !== false) {
     throw new Error(`git ${args.join(" ")} falhou: ${String(res.stderr || res.stdout || "").trim()}`);
@@ -365,82 +369,175 @@ export function testQueue({ stateFile, operation, input = {}, now = new Date().t
   });
 }
 
-export function listLinkedWorktrees(repo) {
+function canonicalPath(value) {
+  try {
+    return realpathSync.native(value);
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err;
+    return path.resolve(value);
+  }
+}
+
+function inventory(repo, includePrunable = false) {
   const output = git(repo, ["worktree", "list", "--porcelain", "-z"]).stdout;
   if (!output.startsWith("worktree ")) throw new Error("Inventário Git indisponível.");
-  // O primeiro registro é a raiz principal, inclusive quando Git roda numa auxiliar.
-  return output.split("\0\0").slice(1).filter(Boolean).map((block) => {
+  // A primeira entrada é sempre a raiz principal, mesmo a partir de uma auxiliar.
+  const linked = [];
+  for (const block of output.split("\0\0").slice(1).filter(Boolean)) {
     const [root, ...fields] = block.split("\0");
-    return {
-      path: path.resolve(root.slice("worktree ".length)),
+    if (!includePrunable && fields.some((f) => f.startsWith("prunable"))) continue;
+    linked.push({
+      path: canonicalPath(root.slice("worktree ".length)),
       branch: fields.find((f) => f.startsWith("branch "))?.slice(7) ?? null,
       head: fields.find((f) => f.startsWith("HEAD "))?.slice(5),
-    };
-  });
+    });
+  }
+  return linked;
+}
+
+export function listLinkedWorktrees(repo) {
+  return inventory(repo);
+}
+
+const REGENERABLE_DIRS = ["node_modules", "__pycache__", ".next", "vendor", "dist"];
+
+function inspectWorktree(dir, allowed) {
+  const gitDir = git(dir, ["rev-parse", "--absolute-git-dir"]).stdout.trim();
+  if (["MERGE_HEAD", "rebase-apply", "rebase-merge"].some((file) => existsSync(path.join(gitDir, file)))) {
+    throw new Error("Recusado: merge ou rebase em andamento.");
+  }
+  const blocked = [];
+  const discarded = [];
+  const files = git(dir, ["ls-files", "-v", "-z"]).stdout.split("\0");
+  for (const entry of files) {
+    if (/^[a-zS] /.test(entry) && lstatSync(path.join(dir, entry.slice(2)), { throwIfNoEntry: false })) {
+      blocked.push(entry.slice(2));
+    }
+  }
+  const status = git(dir, ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all",
+    "--ignored=matching", "--ignore-submodules=none"]).stdout;
+  for (const entry of status.split("\0").filter(Boolean)) {
+    const name = entry.slice(3);
+    if (entry.startsWith("!! ") && name.endsWith("/") && allowed.includes(path.posix.basename(name)) &&
+        lstatSync(path.join(dir, name.slice(0, -1))).isDirectory()) {
+      discarded.push(name);
+    } else {
+      blocked.push(name);
+    }
+  }
+  if (blocked.length) throw new Error(`Recusado: alterações locais ou ignorados protegidos: ${blocked.join(", ")}`);
+
+  // O reflog de HEAD é próprio da worktree e desaparece com ela.
+  const history = git(dir, ["reflog", "show", "--format=%H", "HEAD"]).stdout;
+  if (git(dir, ["rev-list", "-1", "HEAD", "--not", "--branches", "--remotes", "--stdin"], { input: history }).stdout) {
+    throw new Error("Recusado: commit de HEAD ou do reflog sem branch local ou referência remota.");
+  }
+  if (process.platform === "win32") {
+    // O Windows testa o compartilhamento de exclusão mesmo sem mudar o nome.
+    try { renameSync(dir, dir); } catch {
+      throw new Error("Worktree em uso ou sem acesso. Encerre os terminais concluídos do alvo antes do p02.");
+    }
+  }
+  return discarded;
+}
+
+// O Git para Windows pode deixar junctions para trás. Desvincule só os links,
+// sem descer no destino, depois de verificar novamente a árvore e os workers.
+function unlinkGeneratedLinks(dir) {
+  if (!lstatSync(dir).isDirectory()) throw new Error("Pasta regenerável substituída durante a limpeza.");
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const child = path.join(dir, entry.name);
+    if (entry.isSymbolicLink()) unlinkSync(child);
+    else if (entry.isDirectory()) unlinkGeneratedLinks(child);
+  }
 }
 
 export function cleanupWorktreeP02({
-  repo,
-  worktreePath,
-  runId,
-  snapshot = null,
-  receiptOut = null,
-  dryRun = true,
-  now = new Date().toISOString(),
+  repo, worktreePath, runId, config = {}, snapshot = null, snapshotFile = null,
+  receiptOut = null, dryRun = true, now = new Date().toISOString(),
 } = {}) {
-  const repoDir = realpathSync(repo);
-  const wtDir = realpathSync(worktreePath);
-  if (repoDir === wtDir) {
-    throw new Error("Recusado: worktreePath não pode ser o repositório principal.");
+  const repoDir = realpathSync.native(repo);
+  const wtDir = canonicalPath(worktreePath);
+  if (repoDir === wtDir) throw new Error("Recusado: worktreePath não pode ser o repositório principal.");
+  if (!dryRun && !receiptOut) throw new Error("Recusado: --execute exige --receipt-out.");
+  if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error("--config: ficha inválida.");
+  const { p02_regenerable_dirs: allowed = REGENERABLE_DIRS } = config;
+  if (!Array.isArray(allowed) || allowed.some((name) => typeof name !== "string" ||
+      !/^[\w.-]+$/.test(name) || [".", "..", ".git"].includes(name.toLowerCase()))) {
+    throw new Error("--config: p02_regenerable_dirs deve listar nomes simples de pastas regeneráveis.");
   }
 
-  const matched = listLinkedWorktrees(repoDir).find((wt) => wt.path === wtDir);
-  if (!matched) {
-    throw new Error(`Worktree não registrada em ${repoDir}: ${wtDir}`);
+  const sameTarget = (file) => typeof file === "string" && path.relative(wtDir, file) === "";
+  const lookup = () => inventory(repoDir, true).find((wt) => sameTarget(wt.path));
+  const out = receiptOut && path.resolve(receiptOut);
+  let pending;
+  if (!dryRun && out && lstatSync(out, { throwIfNoEntry: false })) {
+    try {
+      if (lstatSync(out).isFile()) pending = JSON.parse(readFileSync(out, "utf8"));
+    } catch { /* Um recibo desconhecido nunca é sobrescrito. */ }
+    if (pending?.kind !== "p02_cleanup_receipt" || pending.worktree_removed !== false || pending.dry_run !== false ||
+        pending.repo !== repoDir || !sameTarget(pending.worktree_path) || pending.run_id !== runId || !pending.target_id) {
+      throw new Error("Recibo já existente. Escolha um caminho novo ou retome a mesma remoção pendente.");
+    }
   }
 
-  if (git(wtDir, ["status", "--porcelain", "--untracked-files=normal", "--ignored", "--ignore-submodules=none"]).stdout) {
-    throw new Error("Recusado: alterações locais ou arquivos pendentes na worktree.");
-  }
-  if (git(wtDir, ["rev-list", "-1", "HEAD", "--not", "--remotes"]).stdout) {
-    throw new Error("Recusado: commits não publicados ou sem confirmação em referência remota.");
-  }
-  if (!dryRun || snapshot) {
-    const records = snapshot?.hygiene_watch?.worktrees?.filter((wt) =>
-      wt.path && existsSync(wt.path) && realpathSync(wt.path) === wtDir) ?? [];
+  function checkIdle(head) {
+    const state = snapshotFile ? JSON.parse(readFileSync(snapshotFile, "utf8")) : snapshot;
+    if (dryRun && !snapshotFile && !state) return;
+    const records = state?.hygiene_watch?.worktrees?.filter((wt) => wt.path && sameTarget(canonicalPath(wt.path))) ?? [];
     const [wt] = records;
-    if (records.length !== 1 || !path.isAbsolute(wt.path) || !runId || wt.run_id !== runId || !matched.head || wt.head_sha !== matched.head ||
-        wt.idle !== true || wt.has_active_worker !== false) {
+    if (records.length !== 1 || !path.isAbsolute(wt.path) || !runId || wt.run_id !== runId || !head ||
+        wt.head_sha !== head || wt.idle !== true || wt.has_active_worker !== false) {
       throw new Error("Recusado: --input deve confirmar worktree idle, sem worker ativo, no mesmo run e SHA.");
     }
   }
 
-  const receipt = {
-    schema_version: 1,
-    kind: "p02_cleanup_receipt",
-    run_id: runId,
-    repo: repoDir,
-    worktree_removed: !dryRun,
-    worktree_path: matched.path,
-    head_sha: matched.head,
-    branch_preserved: matched.branch,
-    dry_run: Boolean(dryRun),
-    cleaned_at: new Date(now).toISOString(),
-    model_calls: 0,
-  };
-  if (!dryRun && !receiptOut) throw new Error("Recusado: --execute exige --receipt-out.");
-  if (receiptOut) {
-    const outAbs = path.resolve(receiptOut);
-    mkdirSync(path.dirname(outAbs), { recursive: true });
-    const dir = realpathSync(path.dirname(outAbs));
-    if (dir === wtDir || dir.startsWith(wtDir + path.sep)) throw new Error("Guarde o recibo fora da worktree.");
-    // Confirme espaço para o recibo antes de remover, inclusive durante um hold de disco.
-    const pending = { ...receipt, worktree_removed: false };
-    writeFileSync(outAbs, JSON.stringify(pending, null, 2) + "\n", { flag: "wx" });
-    if (!dryRun) {
-      git(repoDir, ["worktree", "remove", wtDir]);
-      writeFileSync(outAbs, JSON.stringify(receipt, null, 2) + "\n", "utf8");
-    }
+  const matched = lookup();
+  const stat = lstatSync(wtDir, { bigint: true, throwIfNoEntry: false });
+  const targetId = stat && `${stat.dev}:${stat.ino}`;
+  if (pending && ((stat && pending.target_id !== targetId) || (matched && pending.head_sha !== matched.head))) {
+    throw new Error("Recibo já existente para outro alvo ou SHA.");
   }
+  if (!matched && !pending) throw new Error(`Worktree não registrada em ${repoDir}: ${wtDir}`);
+  checkIdle(matched?.head ?? pending?.head_sha);
+
+  let receipt = pending;
+  if (matched && stat && existsSync(path.join(wtDir, ".git"))) {
+    const discarded = inspectWorktree(wtDir, allowed);
+    receipt = {
+      schema_version: 1, kind: "p02_cleanup_receipt", run_id: runId, repo: repoDir,
+      worktree_removed: false, worktree_path: wtDir, target_id: targetId, head_sha: matched.head,
+      branch_preserved: matched.branch, regenerable_dirs: discarded, dry_run: Boolean(dryRun),
+      cleaned_at: new Date(now).toISOString(), model_calls: 0,
+    };
+    if (dryRun) return { ok: true, ...receipt };
+    mkdirSync(path.dirname(out), { recursive: true });
+    const dir = realpathSync.native(path.dirname(out));
+    if (dir === wtDir || dir.startsWith(wtDir + path.sep)) throw new Error("Guarde o recibo fora da worktree.");
+    if (!pending) writeFileSync(out, JSON.stringify(receipt, null, 2) + "\n", { flag: "wx" });
+
+    const current = lookup();
+    if (JSON.stringify(inspectWorktree(wtDir, allowed)) !== JSON.stringify(discarded) ||
+        current?.head !== matched.head || current.branch !== matched.branch) {
+      throw new Error("Worktree alterada durante a conferência. Repita a simulação.");
+    }
+    checkIdle(matched.head);
+    if (process.platform === "win32") {
+      for (const name of discarded) unlinkGeneratedLinks(path.join(wtDir, name));
+    }
+  } else if (!pending) {
+    throw new Error("Worktree incompleta sem recibo pendente.");
+  } else if (stat) {
+    // Retomada limitada à mesma pasta vazia. Uma pasta sem .git ainda
+    // presente impede o Git de remover seu registro prunable.
+    rmdirSync(wtDir);
+  }
+
+  if (matched) git(repoDir, ["worktree", "remove", wtDir]);
+  if (lstatSync(wtDir, { throwIfNoEntry: false }) || lookup()) {
+    throw new Error("Remoção incompleta. Confira o alvo e repita o p02 com o mesmo recibo.");
+  }
+  receipt.worktree_removed = true;
+  writeFileSync(out, JSON.stringify(receipt, null, 2) + "\n", "utf8");
   return { ok: true, ...receipt };
 }

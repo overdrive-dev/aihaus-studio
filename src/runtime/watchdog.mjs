@@ -22,7 +22,10 @@ export function checkWorktreeCapacity({ worktreePath, repo, config = {}, statfs 
     path: path.resolve(worktreePath), min_free_gb: min, free_bytes: null,
     max_worktrees: max, worktree_count: null, model_calls: 0, network_calls: 0,
   };
-  const hold = (reason) => ({ ...result, ok: false, status: "hold", reason });
+  const hold = (reason) => ({
+    ...result, ok: false, status: "hold", reason,
+    action: "Pause por ask, não encerre em silêncio e retome só após nova checagem verde.",
+  });
   try {
     const { bavail, bsize } = statfs(result.path, { bigint: true });
     if (typeof bavail !== "bigint" || typeof bsize !== "bigint" || bavail < 0n || bsize <= 0n) return hold("disk_unavailable");

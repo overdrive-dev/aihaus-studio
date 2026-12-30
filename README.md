@@ -85,7 +85,7 @@ node bin/aihaus-studio.mjs verify-gate --input gate.json --repo <wt>
 node bin/aihaus-studio.mjs plan-bundle --input bundle.json
 node bin/aihaus-studio.mjs verify-bundle --repo <repo> --base origin/main --input manifest.json
 node bin/aihaus-studio.mjs test-queue --state-file queue.json --operation status --lane default
-node bin/aihaus-studio.mjs p02 --repo <repo> --worktree <wt> --run-id <id> --input estado.json --dry-run
+node bin/aihaus-studio.mjs p02 --repo <repo> --worktree <wt> --run-id <id> --input estado.json --config config.json --dry-run
 node bin/aihaus-studio.mjs kanban <init|create|move|list|next> --repo <repo>
 node bin/aihaus-studio.mjs doctor --dir ~/.aihaus-agency/compiled-icm
 

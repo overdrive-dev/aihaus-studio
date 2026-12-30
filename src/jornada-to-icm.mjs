@@ -98,11 +98,11 @@ function renderRoleOrWorkflowMd({ title, policies, processLines, outputs }) {
 }
 
 const DISK_GUARD = [
-  "Antes de abrir cada worktree, execute `aihaus-studio watchdog --worktree \"<pasta-pai-existente>\" --repo \"<repo>\" --config \"<ficha>\"` no host de destino. Serialize a conferência e a abertura por repositório. O teto `max_worktrees` é 4 auxiliares, incluindo ociosas, fora o checkout principal.",
-  "Antes de instalar dependências, rodar build ou suíte pesada, repita na própria worktree sem `--repo`. Exija saída 0 e `clean`. O mínimo `min_free_gb` é 10 GB (1024³ bytes por GB). Disco insuficiente ou não mensurável gera `hold`.",
+  "Antes de abrir cada worktree, execute `aihaus-studio watchdog --worktree \"<pasta-pai-existente>\" --repo \"<repo>\" --config \"<ficha>\"` no host de destino. Serialize a conferência e a abertura por repositório. O teto `max_worktrees` é 4 auxiliares, incluindo ociosas, fora o checkout principal. Use uma worktree por frente, compartilhada em leitura pelos revisores no SHA congelado.",
+  "Antes de instalar dependências, rodar build ou suíte pesada, repita na própria worktree sem `--repo`. Exija saída 0, `clean` e `free_bytes` numérico. O mínimo `min_free_gb` é 10 GB (1024³ bytes por GB). Disco insuficiente ou não mensurável gera `hold`.",
   "Em `hold` ou erro, suspenda a operação e avise o PO. O worker registra SHA e próximo passo, envia `ask` e encerra o turno aguardando resposta. Preserve a branch e retire a tarefa de Fazendo. Nunca mate a sessão (evite `Worker stopped without reporting`). Só responda para retomar após nova checagem verde.",
 ];
-const ROUND_CLEANUP = "Ao fim de cada rodada, o Tech Lead aplica `p02` às worktrees descartáveis `idle` de revisores ou rodadas encerradas, sem esperar a baixa do card. Preserve branch e recibo L4 por remoção. Nunca remova com alterações locais, commits não publicados, worker ativo ou estado incerto.";
+const ROUND_CLEANUP = "Ao fim de cada rodada, encerre os terminais concluídos do alvo antes do `p02`. O Tech Lead limpa só auxiliares descartáveis `idle`, sem esperar a baixa do card. Preserve branch e recibo L4. Nunca remova com alterações locais, commits sem branch local ou referência remota, worker ativo ou estado incerto.";
 
 function buildProfilesAndSelfImprovementPolicy() {
   return [
@@ -367,7 +367,8 @@ export function translateJornadaToIcm(input) {
     if (kind === "workflow" && key === "p02") {
       processLines.push("- " + ROUND_CLEANUP,
         "- Bloqueie novos despachos ao alvo e confirme o fim dos workers no harness. Atualize as referências remotas e `hygiene_watch.worktrees` em L4 (run_id, path absoluto, head_sha, idle verdadeiro, has_active_worker falso).",
-        "- Simule `aihaus-studio p02 --repo \"<repo>\" --worktree \"<alvo>\" --run-id <id> --input \"<estado.json>\"`. Reconfira o estado e, se autorizado, repita com `--execute --receipt-out \"<recibo-novo.json>\"` fora da worktree. Nunca force. A limpeza parcial não encerra o card.");
+        "- Simule `aihaus-studio p02 --repo \"<repo>\" --worktree \"<alvo>\" --run-id <id> --config \"<ficha>\" --input \"<estado.json>\"`. Confira os ignorados regeneráveis em `p02_regenerable_dirs`. Outros ignorados, merge ou rebase e commits exclusivos do reflog impedem a remoção.",
+        "- Reconfira o estado e, se autorizado, repita com `--execute --receipt-out \"<recibo-novo.json>\"` fora da worktree. Em falha parcial, repita com o mesmo recibo pendente. Exija `worktree_removed: true`. Nunca force. A limpeza parcial não encerra o card.");
     }
 
     for (const n of groupNodes) {

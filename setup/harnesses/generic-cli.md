@@ -6,7 +6,7 @@
    ```bash
    git worktree add ../wt-<run-id> -b aihaus/<run-id> origin/main
    ```
-   Ao fim de cada rodada, siga `core/workflows/p02.md` para limpar as auxiliares ociosas com recibo.
+   Use uma worktree por frente, compartilhada em leitura pelos revisores. Ao fim de cada rodada, encerre os terminais concluídos do alvo antes de seguir `core/workflows/p02.md` para limpar as auxiliares ociosas com recibo.
 3. **Portão humano:** antes de gastar dinheiro, mexer em credencial, regra de negócio ou resolver conflito de memória, pare e apresente 3 opções claras ao Titular.
 4. **Rotinas (Piloto Ativo):** configure `cron` ou Task Scheduler:
    - Vigia (10–30 min): script zero-IA primeiro; só acorda a CLI se houver anomalia.

@@ -2,7 +2,7 @@
 
 ## Mapeamento das 5 primitivas
 1. **Perfis / Agentes:** crie agentes nomeados por `<Papel> — <Projeto>` e `<Papel Horizontal> — <Org>`, apontando o system prompt para o contrato L2 em `~/.aihaus-agency/compiled-icm/core/roles/<papel>.md` + `.aihaus/memory/roles/<papel>.md`.
-2. **Workspaces isolados:** abra um workspace/branch dedicado por tarefa após as 2 Peneiras.
+2. **Workspaces isolados:** após as 2 Peneiras, aplique a [guarda de disco](../../docs/ROUTINES-AND-GOVERNANCE.md#guarda-de-disco-e-limpeza-incremental) antes da criação e das operações pesadas. Use uma worktree por frente, compartilhada em leitura pelos revisores. Encerre os terminais concluídos do alvo antes do `p02`.
 3. **Portão humano:** pause somente a tarefa afetada e solicite aprovação explícita com 3 opções claras (recomendada primeiro).
 4. **Rotinas (Piloto Ativo):** cadastre schedules/heartbeats para:
    - `PM Global` (1x/dia, 18h)

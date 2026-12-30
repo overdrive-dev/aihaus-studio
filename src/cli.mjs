@@ -36,11 +36,11 @@ function parseArgs(argv) {
     subcmd = argv[1];
     start = 2;
   }
-  const flags = {};
+  const flags = Object.create(null);
   for (let i = start; i < argv.length; i += 1) {
     const token = argv[i];
     if (!token.startsWith("--")) continue;
-    if ((cmd === "diff-check" && token.startsWith("--config=")) ||
+    if ((["diff-check", "p02"].includes(cmd) && token.startsWith("--config=")) ||
         (cmd === "watchdog" && /^--(?:config|worktree|repo)=/.test(token))) {
       const index = token.indexOf("=");
       flags[token.slice(2, index)] = token.slice(index + 1);
@@ -516,6 +516,9 @@ export function main(argv) {
     }
 
     if (cmd === "watchdog") {
+      const options = ["worktree", "repo", "config", "precheck", "input", "state-file", "cooldown-minutes", "now", "dry-run", "hygiene"];
+      const unknown = Object.keys(flags).find((key) => !options.includes(key));
+      if (subcmd || unknown !== undefined) throw new Error(`Opção desconhecida do watchdog: ${subcmd ?? "--" + unknown}`);
       if (flags.worktree !== undefined || flags.repo !== undefined || flags.config !== undefined) {
         if (flags.precheck || flags.input || flags["state-file"]) {
           throw new Error("Use a guarda de worktree separadamente do Vigia periódico.");
@@ -587,13 +590,14 @@ export function main(argv) {
     if (cmd === "p02") {
       if (!flags.repo || !flags.worktree || typeof flags["run-id"] !== "string" ||
           (flags.execute && (flags.execute !== true || flags["dry-run"]))) {
-        throw new Error("Uso: p02 --repo <dir> --worktree <dir> --run-id <id> [--input <estado.json>] [--receipt-out <file.json> --execute]");
+        throw new Error("Uso: p02 --repo <dir> --worktree <dir> --run-id <id> [--config <ficha>] [--input <estado.json>] [--receipt-out <file.json> --execute]");
       }
       const res = cleanupWorktreeP02({
         repo: flags.repo,
         worktreePath: flags.worktree,
         runId: flags["run-id"],
-        snapshot: flags.input ? readGraph(flags.input) : null,
+        config: flags.config === undefined ? {} : readProjectConfig(flags.config),
+        snapshotFile: flags.input,
         receiptOut: flags["receipt-out"] || null,
         dryRun: !flags.execute,
         now: flags.now || new Date().toISOString(),
@@ -673,7 +677,7 @@ export function main(argv) {
         "plan-bundle --input <bundle.json>",
         "verify-bundle --repo <dir> --base <ref> --input <manifest.json> [--candidate HEAD]",
         "test-queue --state-file <queue.json> --operation <op> [--input <job.json>]",
-        "p02 --repo <dir> --worktree <dir> --run-id <id> [--input <estado.json>] [--receipt-out <file.json> --execute]",
+        "p02 --repo <dir> --worktree <dir> --run-id <id> [--config <ficha>] [--input <estado.json>] [--receipt-out <file.json> --execute]",
         "kanban <init|create|move|list|next> --repo <dir>",
         "doctor --dir <compiled-icm-dir> [--strict]",
       ],
