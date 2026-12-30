@@ -75,6 +75,7 @@ node bin/aihaus-studio.mjs spec-check --spec-file prompt.md
 node bin/aihaus-studio.mjs diff-check --repo <repo> --base origin/main --sensitive auth/,migrations/
 node bin/aihaus-studio.mjs diff-check --repo . --base origin/main --config project-config.json
 node bin/aihaus-studio.mjs model-validate --hierarchy ~/.aihaus-agency/model-hierarchy.json
+node bin/aihaus-studio.mjs observability-validate --config config.json # Watcher opcional, desligado por padrão
 node bin/aihaus-studio.mjs model-resolve --hierarchy ~/.aihaus-agency/model-hierarchy.json --role dev --input state.json
 node bin/aihaus-studio.mjs memory-prune --repo <repo> [--org-dir <org>] [--core-dir <core>]
 node bin/aihaus-studio.mjs watchdog --state-file state.json --dry-run [--precheck] # --precheck: exit 0 = acordar LLM, 1 = silêncio

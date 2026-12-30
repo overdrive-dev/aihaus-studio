@@ -77,6 +77,32 @@ node bin/aihaus-studio.mjs vault doctor
    ```
 5. Peça ao Titular para abrir `~/.aihaus-agency/workflow.html` e confirmar se alguma etapa, rotina ou critério precisa de ajuste.
 
+### Observabilidade de produto (opcional)
+
+Mantenha o Watcher desligado até o Titular optar pela triagem. No `config.json` privado de projeto ou organização, ou no objeto correspondente em `agency-profile.json`, use o [schema de observabilidade](../schema/observability.schema.json). As listas `organizations` e `projects` aceitam apenas objetos.
+
+Ao configurar o harness, use o bloco do projeto quando existir. Ele substitui **por inteiro** o da organização, sem combinar campos. Defina `enabled: false` no projeto para excluí-lo. Se o projeto não tiver bloco, use o da organização. Sem bloco nos dois níveis ou sem `enabled` no bloco escolhido, a rotina fica desligada.
+
+```json
+{
+  "observability": {
+    "enabled": false,
+    "providers": ["sentry", "posthog"],
+    "mode": "automation_precheck",
+    "routing": "po"
+  }
+}
+```
+
+Para ativar, defina `enabled` como `true` e informe pelo menos um nome em `providers`. Sentry e PostHog são exemplos. Nomes com `://` ou `@` são recusados. Mantenha credenciais fora do arquivo. Escolha um único modo para cada projeto atendido.
+
+- **`automation_precheck` (padrão)** — para volume baixo ou moderado, use uma automação agendada com precheck sem IA no PO do projeto, sem bot fixo adicional. Se usar um webhook externo, valide a assinatura ou o segredo compartilhado e limite a frequência dos eventos.
+- **`org_watcher_bot`** — para alto volume compartilhado, configure um único bot fixo `Watcher — <Org>` e separe a triagem e o backlog de cada projeto.
+
+Valide o arquivo privado com `node bin/aihaus-studio.mjs observability-validate --config config.json` (ou informe o perfil completo). O comando verifica os blocos individualmente e retorna 0 se válidos ou 2 em caso de erro. Confira em `blocks` o caminho, `enabled` e `mode` de cada bloco declarado, antes da herança. Se esperava um bloco e ele não aparece, confira a grafia de `observability`. A configuração não agenda rotinas nem conecta provedores.
+
+No harness, use o [template do Watcher](templates/souls/watcher.example.md) para consultar a telemetria em somente leitura, classificar o impacto e conferir duplicatas no backlog. O nome `watcher` também identifica o Vigia do Core. Nunca carregue o contrato do Vigia no bot de telemetria. O único destino é `po` (padrão). O PO decide sobre a tarefa. O Watcher nunca edita código ou infraestrutura nem encaminha demandas ao SRE Infra, responsável pela infraestrutura.
+
 ## Fase 4 — Traduzir para instruções ICM & criar memória em Git
 
 1. Traduza o fluxograma aprovado e valide com o `doctor` autônomo:

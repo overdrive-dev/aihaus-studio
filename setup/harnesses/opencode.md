@@ -7,5 +7,8 @@
 4. **Rotinas (Piloto Ativo):** use `cron` (Linux/macOS) ou Task Scheduler (Windows) chamando scripts zero-IA primeiro e invocando o agente em modo não interativo apenas quando houver alerta real ou horário do boletim/Otimizador.
 5. **Backup de modelos:** configure modelos primário e alternativos por agente seguindo `~/.aihaus-agency/model-hierarchy.json`. Se a cota esgotar em papel `critical`, não rebaixe o esforço — alerte o Titular.
 
+## Papel opcional de observabilidade
+Use o [papel `watcher`](../templates/souls/watcher.example.md) no PO com precheck sem IA. Crie um agente dedicado por organização somente se a observabilidade estiver habilitada em `org_watcher_bot`.
+
 ## Vault local no OpenCode
 - Use apenas `vault list` e `vault check-expiry` dentro do agente. Injete valores reais via variáveis de ambiente no script wrapper do host.
