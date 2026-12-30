@@ -62,17 +62,16 @@ function resolveCoreText(text) {
     .replace(/\bOMS\b/g, "<projeto>");
 }
 
-function renderRoleOrWorkflowMd({ title, targetFile, policies, processLines, outputs }) {
+function renderRoleOrWorkflowMd({ title, policies, processLines, outputs }) {
   const lines = [`# ${title}`, "", "## Inputs", ""];
   if (policies.length) {
     lines.push("| Source | File | Section | Why |");
     lines.push("| --- | --- | --- | --- |");
     for (const p of policies) {
-      const anchor = headingKey(p.section);
-      const href = relativePolicyHref(targetFile, p.file, anchor);
-      const sourceName = p.file.split("/").pop().replace(/\.md$/i, "");
+      const sourceName = sanitizeCell(p.file.split("/").pop().replace(/\.md$/i, ""));
+      const source = p.href ? `[${sourceName}](${p.href})` : `${sourceName} (externo)`;
       lines.push(
-        `| [${sanitizeCell(sourceName)}](${href}) | \`${sanitizeCell(p.file)}\` | ${sanitizeCell(p.section)} | ${sanitizeCell(resolveCoreText(p.why))} |`,
+        `| ${source} | \`${sanitizeCell(p.file)}\` | ${sanitizeCell(p.section)} | ${sanitizeCell(resolveCoreText(p.why))} |`,
       );
     }
   } else {
@@ -210,7 +209,7 @@ function buildProfilesAndSelfImprovementPolicy() {
     "",
     "## Hierarquia, cota e backup de modelos",
     "",
-    "Cada papel define uma faixa de capacidade (`critical/xhigh`, `standard/high`, `light/low`) e uma cadeia fixa **`1 (primário) → 2 (backup 1) → 3 (backup 2)`** com preferência por provedores distintos:",
+    "Cada papel define uma faixa de capacidade (`critical/xhigh`, `standard/high`, `light/low`) e uma cadeia **`1 → N`** com até 10 backups, piso `min_effort` por papel e preferência por provedores distintos.",
     "",
     "- **Troca automática por cota ou erro inicial:** examina as reservas em ordem, pulando candidatos indisponíveis, não autorizados ou com custo extra não aprovado.",
     "- **Piso crítico inviolável:** papéis críticos (`Dev`, `CyberSec`, `SRE Infra`, `Auditor Infra`) nunca caem para modelo mais fraco; sem opção elegível, bloqueia com `critical_floor_blocked` (ou `no_eligible_backup`) e abre card *Needs you*.",
@@ -322,6 +321,15 @@ export function translateJornadaToIcm(input) {
     }
   }
 
+  const files = { "core/governance/perfis-e-auto-melhoria.md": buildProfilesAndSelfImprovementPolicy() };
+  if (isMulti) files["core/governance/infra-squad.md"] = buildInfraSquadPolicy();
+  // Políticas externas continuam identificadas, sem criar links para fora do pacote.
+  const bundled = new Set([
+    ...Object.keys(files),
+    ...Array.from(byWorkflow.keys(), (wf) => `core/workflows/${wf}.md`),
+    ...Array.from(byRole.keys(), (role) => `core/roles/${role}.md`),
+  ]);
+
   function buildContract(groupNodes, key, kind) {
     const targetFile = kind === "role" ? `core/roles/${key}.md` : `core/workflows/${key}.md`;
     const title = kind === "role" ? (ROLE_LABELS[key] ?? key) : (WORKFLOW_LABELS[key] ?? key);
@@ -337,7 +345,8 @@ export function translateJornadaToIcm(input) {
         const sig = `${p.file}#${headingKey(p.section)}`;
         if (polSeen.has(sig)) continue;
         polSeen.add(sig);
-        policies.push(p);
+        const href = bundled.has(p.file) ? relativePolicyHref(targetFile, p.file, headingKey(p.section)) : null;
+        policies.push({ ...p, href });
       }
       const out = n.icm_binding?.output_artifact;
       if (out?.artifact && !outSeen.has(out.artifact)) {
@@ -363,11 +372,10 @@ export function translateJornadaToIcm(input) {
       }
     }
 
-    const md = renderRoleOrWorkflowMd({ title, targetFile, policies, processLines, outputs });
+    const md = renderRoleOrWorkflowMd({ title, policies, processLines, outputs });
     return { targetFile, title, md, policiesCount: policies.length, outputsCount: outputs.length };
   }
 
-  const files = {};
   const contractStats = [];
 
   const l0Md = [
@@ -376,7 +384,7 @@ export function translateJornadaToIcm(input) {
     "Papel ativo: `{{role}}`.",
     "",
     "Abra [o índice do núcleo]({{core_context}}) e siga o link direto para o contrato L2 do papel ou etapa atual.",
-    "Carregue `.aihaus/config.json` (Camada 2) e `.aihaus/memory/roles/{{role}}.md` (Camada 3) do projeto atual.",
+    "Leia o papel no Core (C1), a organização em `.aihaus/orgs/<org>/README.md` (C2), `.aihaus/config.json` (C3) e `.aihaus/memory/roles/{{role}}.md` (C4).",
     "Consulte políticas L3 sob demanda. Fatos e histórico vivem no estado externo L4 fora do repositório.",
     "Publicação, merge automático e deploy automático permanecem desativados sem autorização explícita.",
   ].join("\n") + "\n";
@@ -421,13 +429,8 @@ export function translateJornadaToIcm(input) {
     });
   }
 
-  if (isMulti) {
-    const policyMd = buildProfilesAndSelfImprovementPolicy();
-    files["core/governance/perfis-e-auto-melhoria.md"] = policyMd;
-    const infraMd = buildInfraSquadPolicy();
-    files["core/governance/infra-squad.md"] = infraMd;
-    ctxLines.push("", "[Perfis e Auto-melhoria](governance/perfis-e-auto-melhoria.md) · [Squad Infra](governance/infra-squad.md)");
-  }
+  ctxLines.push("", "[Perfis e Auto-melhoria](governance/perfis-e-auto-melhoria.md)" +
+    (isMulti ? " · [Squad Infra](governance/infra-squad.md)" : ""));
   files["core/CONTEXT.md"] = ctxLines.join("\n") + "\n";
 
   // Orca blueprint (project-specific overlays live ONLY here, never in core/)

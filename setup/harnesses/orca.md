@@ -1,19 +1,59 @@
-# Harness Guide: Orca
+# Configurar o Orca
 
-## Mapeamento das 5 primitivas
-1. **Bots fixos × Workers efêmeros:**
-   - Crie **bots fixos** apenas para `PM Global`, `Otimizador`, `PO — <projeto>` (projetos ativos) e **`SRE Infra — <org>`** (organizações multi-projeto com infra).
-   - Dispare `Dev`, `Revisor`, `QA`, `CyberSec`, `Release` e **sempre `Auditor Infra (RO)`** como **workers efêmeros** em sessão limpa sob o `PO` (código) ou `PM Global` / `SRE` (auditoria independente), carregando a memória curada em `.aihaus/memory/roles/` e `.aihaus/orgs/`.
-   - **Trava de roteamento:** `PM Global` nunca abre worktree nem worker de código diretamente — delega sempre por handoff ao `PO — <projeto>`.
-2. **Isolamento por tarefa:** cada execução de desenvolvimento abre worktree própria (`orca worktree create`) e chat isolado.
-3. **Portão humano:** use cards **`Needs you`** nativos com 3 opções (recomendada marcada) para Peneira 2, conflitos de memória, cancelamento e aprovações diárias do Otimizador.
-4. **Rotinas com precheck zero-IA (Piloto Ativo):** *(no Orca, `--precheck` acorda o LLM somente em exit `0` e pula em exit não-zero)*
-   - `PM Global` diário (18h) — lê L4 em silêncio.
-   - `Vigia` (10–30 min): `orca automations create --name "AIHAUS Vigia" --trigger "*/15 * * * *" --precheck "node <studio>/bin/aihaus-studio.mjs watchdog --state-file <state.json> --precheck" --provider claude --prompt "Tratar alertas do Vigia"`
-   - `Otimizador` diário — analisa L4 + roda `aihaus-studio memory-prune --repo <repo>` (use `--precheck` opcional para acordar só quando houver poda ou conflito).
-   - *(Fase 2)* `aihaus-studio vault check-expiry --days 14 --precheck` (exit `0` acorda alerta quando há segredo vencendo; exit `1` fica em silêncio).
-5. **Backup de modelos:** configure `backupModels.order` conforme `~/.aihaus-agency/model-hierarchy.json`, mantendo piso crítico inviolável.
+Substitua os campos entre `<...>` apenas no ambiente privado. Use os caminhos do host onde o bot executa.
 
-## Vault local no Orca
-- Os bots podem rodar apenas `node bin/aihaus-studio.mjs vault list` e `vault check-expiry`.
-- Nunca passe `AIHAUS_VAULT_PASSPHRASE` nas instruções dos bots.
+## 1. Conferir os modelos antes de montar a hierarquia
+
+Rode `orca agent models --json` e confira os IDs disponíveis por agente no host de destino. Para consultar só um agente, use `orca agent models --agent "<agente>" --json`. Confirme também a conta autorizada, o esforço suportado e os custos com o Titular.
+
+Monte `~/.aihaus-agency/model-hierarchy.json` a partir do [exemplo](../templates/model-hierarchy.example.json). A cadeia `1 → N` aceita até 10 backups em `backupModels.order`. Respeite o `min_effort` de cada papel. Valide com `node bin/aihaus-studio.mjs model-validate --hierarchy "<agencia>/model-hierarchy.json"`. O resolvedor do Studio escolhe a reserva. O comando `bot set` configura um modelo por vez.
+
+## 2. Propor, hidratar e configurar os bots
+
+Crie bots fixos para [PM Global](../templates/souls/pm-global.example.md), [Otimizador](../templates/souls/optimizer.example.md), [PO por projeto ativo](../templates/souls/po.example.md) e [SRE Infra por organização com infraestrutura compartilhada](../templates/souls/sre-infra.example.md).
+
+1. No chat de um bot, proponha cada novo bot sem `--worktree`. Exemplo de oferta para o PO
+   ```sh
+   orca bot create --offer --name "PO - <projeto>" --purpose "Coordenar a fila e a entrega do projeto"
+   ```
+2. Aguarde o Titular aceitar o cartão. O Orca inicia o `SOUL.md` com a finalidade informada. Na pasta privada do bot, preserve essa finalidade, incorpore o template do papel e preencha os caminhos das quatro camadas. Confira os limites de atuação antes de delegar.
+3. Aplique a escolha validada e configure as perguntas em **Needs you**. Para o PO, direcione o código aos workers.
+   ```sh
+   orca bot set --bot "<bot>" --agent "<agente>" --model "<modelo>" --effort "<esforco>"
+   orca bot set --bot "PO - <projeto>" --code-work workers --questions needs-you
+   ```
+
+O PM Global nunca abre worktree nem worker de código diretamente. Sempre passa pelo PO do projeto. Após refinamento e duas peneiras, o PO isola cada tarefa em chat e worktree própria com `orca worktree create --name "<tarefa>" --repo "<repo>" --base-branch "origin/<base>"`. Use **Needs you** para decisões do Titular, incluindo a segunda peneira, cancelamentos, conflitos de memória e mudanças no Core.
+
+Dev, Revisor, QA, CyberSec e Release são workers efêmeros. O SRE solicita um Auditor Infra efêmero e independente, sempre somente leitura. Todo prompt começa com C1 (papel), C2 (organização), C3 (projeto) e C4 (memória do papel no projeto). O `worker_done` inclui **Lições novas**, mesmo que a resposta seja “Nenhuma”.
+
+## 3. Ativar o histórico para a auditoria
+
+Só o Titular pode ativar **Settings → Agent Session History**. Verifique `orca search --index-status --json` no host correto. Se `enabled` for falso, interrompa a auditoria de sessões e solicite a ativação. Aguarde o fim de `indexing` antes de avaliar a cobertura.
+
+Confirme com `orca search "<marcador-do-piloto>" --scope conversation --path "<caminho-absoluto-do-projeto>" --fresh --limit 5 --json`. A busca cobre as mensagens de usuário e agente e exclui a saída das ferramentas. O Otimizador cruza o histórico autorizado com L4 e envia apenas propostas neutras ao PO do setup.
+
+## 4. Isolar integrações por bot e organização
+
+Para Composio nativo, execute `orca bot composio setup --app "<app>"` no chat do bot de destino. O Titular usa os cartões de configuração e login. Repita o comando para a aplicação se faltar a etapa de conexão.
+
+Para um servidor MCP adicional, use `orca bot tools add "<url-ou-comando-sem-segredos>" --name "<ferramenta>" --bot "<bot>"`. Se exigir login no navegador, rode `orca bot tools connect "<ferramenta>" --bot "<bot>"`. Esse cadastro é específico do bot e preserva ferramentas herdadas do Titular. Revise também essas permissões. Separe contas, conexões e escopos por organização e por bot, com privilégio mínimo. Nunca compartilhe acesso de escrita do SRE com o Auditor.
+
+## 5. Iniciar o piloto
+
+Com a autorização do Titular, ative **desde o primeiro dia** o PM Global diário às 18h, o Otimizador diário e o Vigia por projeto a cada 10–30 minutos. Inicialize uma vez o estado privado de cada projeto, sem `--dry-run` nem `--precheck`.
+
+```sh
+node bin/aihaus-studio.mjs watchdog --state-file "<projeto-privado>/watchdog-state.json"
+```
+
+Confira `persisted: true`. O arquivo começa apenas com históricos e horário de verificação. Alimente `flow_watch`, `hygiene_watch` e `capacity_watch` com o estado atual do projeto, preservando os históricos. Sem esses dados, o Vigia não detecta problemas da fila.
+
+```sh
+orca automations create --name "Vigia - <projeto>" --bot "PO - <projeto>" --trigger "*/15 * * * *" --precheck "node '<studio>/bin/aihaus-studio.mjs' watchdog --state-file '<projeto-privado>/watchdog-state.json' --precheck" --prompt "Trate os alertas do Vigia deste projeto"
+orca automations create --name "Revisão diária" --bot "<otimizador>" --trigger daily --prompt "Audite as sessões autorizadas e L4, confira a poda e sincronize propostas neutras com o PO do setup"
+```
+
+No agendamento, `--precheck` só acorda o agente com saída `0`. Qualquer outro código, erro ou timeout pula a execução. Confira falhas no histórico das automações. O Otimizador roda `aihaus-studio memory-prune --repo "<repo>"` sem condicionar a auditoria diária à existência de poda.
+
+Deixe o alerta periódico `aihaus-studio vault check-expiry --days 14 --precheck` para a Fase 2. Para o Vault, os bots só consultam `vault list` e `vault check-expiry`. A senha mestra nunca entra no bot.

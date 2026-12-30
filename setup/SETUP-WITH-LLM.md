@@ -12,7 +12,7 @@ Leia setup/SETUP-WITH-LLM.md e setup/CHECKLIST.md neste repositório e execute o
 
 ## Regras invioláveis para o agente executor
 
-1. **Nunca peça nem imprima segredos em claro** (senhas, tokens, API keys, passphrase do vault). O Titular digita/exporta localmente na própria máquina.
+1. **Nunca peça nem imprima segredos em claro** (senhas, tokens, API keys, passphrase do vault). O Titular digita os valores apenas nos prompts protegidos do terminal local.
 2. **Não contamine o repositório público/boilerplate** com nomes reais de clientes, prefixos pessoais ou credenciais. Salve a configuração real do Titular em **`~/.aihaus-agency/`** (ou no diretório privado escolhido por ele) e o cofre cifrado em **`~/.aihaus-vault/`**.
 3. **Valide cada fase com o Titular** antes de ligar rotinas agendadas ou publicar em produção.
 4. **Comece leve:** ative no Dia 1 apenas as rotinas do **Piloto Ativo**; deixe a **Fase 2** desligada até validar o 1º projeto.
@@ -38,39 +38,33 @@ Faça as perguntas abaixo em bloco curto (sem jargão desnecessário) e aguarde 
    - Quais projetos existem dentro dela e qual o perfil de cada projeto (**Simples**, **Padrão** ou **Complexo**)?
    - Qual a fila/tracker de cada projeto (`nativa .aihaus/` ou externa) e quais os **caminhos sensíveis** (ex.: `auth/`, `migrations/`, `billing/`)?
 3. **Harness principal:** onde você quer rodar os agentes (`orca`, `paseo`, `hermes`, `opencode`, `t3`, `claude-code`, `codex` ou `generic`)?
-4. **Modelos e backup por cota:** quais provedores/contas autorizados você possui (sem custo extra) para montar a cadeia **`1 (primário) → 2 (backup 1) → 3 (backup 2)`** respeitando diversidade de provedor e piso crítico (`critical/xhigh`)?
+4. **Modelos e backup por cota.** Quais contas autorizadas sem custo extra podem compor a cadeia `1 → N` (primário e até 10 backups)? Qual o piso `min_effort` por papel? Prefira provedores distintos e preserve `critical/xhigh` nos papéis críticos.
 5. **Segredos:** quais integrações exigem chaves/tokens (ex.: provedores LLM, Git, cloud/VPS, tracker, SMTP)? Peça apenas os **nomes das referências** (`vault://<scope>/<namespace>/<key>`), **nunca os valores**.
 
 ## Fase 2 — Inicializar o Vault local cifrado (Titular executa os segredos)
 
-Instrua o Titular a rodar **no próprio terminal** (não cole a passphrase no chat!):
+Prepare `~/.aihaus-agency/vault-refs.json` a partir do [exemplo](templates/vault-refs.example.json), preservando o arquivo existente se houver. Em `refs`, use uma entrada por URI única com `ref`, `kind`, `env_hint`, `expires_at` e `notes`. Inclua apenas metadados de uma linha. Nunca grave valores, inclusive nas notas.
 
-```bash
-# Definir a senha mestra só na sessão atual do terminal
-# macOS/Linux:
-export AIHAUS_VAULT_PASSPHRASE="coloque-uma-senha-forte-aqui"
-node bin/aihaus-studio.mjs vault init
+Peça ao Titular para executar **um dos scripts interativos** na raiz do Studio, em terminal local privado e sem gravação da sessão.
 
-# Registrar cada referência listada na Fase 1 (exemplo):
-export AIHAUS_SECRET_VALUE="coloque-o-valor-real-aqui"
-node bin/aihaus-studio.mjs vault set --ref vault://global/llm/provider-a --kind api_key --env PROVIDER_A_API_KEY --expires 2027-06-01
-unset AIHAUS_SECRET_VALUE
-```
+- PowerShell 7 — `pwsh -NoProfile -File ./setup/scripts/setup-vault.ps1`
+- Bash — `bash setup/scripts/setup-vault.sh`
 
-*(No Windows/PowerShell, use `$env:AIHAUS_VAULT_PASSPHRASE` e `Remove-Item Env:AIHAUS_SECRET_VALUE` ao final.)*
+Para outro diretório privado, passe o caminho de `vault-refs.json` como primeiro argumento do script e defina `AIHAUS_VAULT_DIR` para o diretório do cofre. O padrão é `~/.aihaus-vault/`.
 
-Depois que o Titular confirmar, o agente pode validar apenas os metadados (zero acesso a valores):
+Digite a senha mestra (mínimo de 8 caracteres) e cada valor somente quando solicitado, com entrada oculta. O script inicializa o cofre novo ou verifica o existente, cadastra apenas referências ausentes e limpa as variáveis temporárias ao sair. Em caso de erro, corrija a causa e execute novamente. O Titular confirma que `vault list` contém as referências esperadas e que o `vault doctor` final mostra `healthy` e `decrypted_checked: true`.
+
+Depois da confirmação, o agente pode consultar apenas os metadados em uma sessão sem a senha mestra.
 ```bash
 node bin/aihaus-studio.mjs vault list
 node bin/aihaus-studio.mjs vault check-expiry --days 14
-node bin/aihaus-studio.mjs vault doctor
 ```
 
 ## Fase 3 — Gerar perfil privado da agência & fluxograma personalizado
 
 1. Copie `setup/templates/agency-profile.example.json` para `~/.aihaus-agency/agency-profile.json` e preencha com as respostas da Fase 1.
-2. Copie `setup/templates/model-hierarchy.example.json` para `~/.aihaus-agency/model-hierarchy.json` e preencha com os provedores/modelos reais autorizados (mantendo o piso `critical/xhigh` nos papéis críticos).
-3. Copie `setup/templates/vault-refs.example.json` para `~/.aihaus-agency/vault-refs.json` contendo apenas URIs `vault://`, nomes de variáveis e prazos (zero segredos).
+2. No Orca, consulte `orca agent models --json` antes de montar a hierarquia. Copie `setup/templates/model-hierarchy.example.json` para `~/.aihaus-agency/model-hierarchy.json`. Por papel, configure `primary`, `backupModels.automatic: true` e de 1 a 10 reservas em `backupModels.order`. O Vigia (`watcher`) admite `backupModels: null`.
+3. Se definido, `min_effort` substitui o piso padrão do papel e aceita `low`, `medium`, `high`, `xhigh` ou `max`. Mantenha no mínimo `xhigh` para Dev, CyberSec, SRE Infra e Auditor Infra. Valide com `node bin/aihaus-studio.mjs model-validate --hierarchy "<agencia>/model-hierarchy.json"`.
 4. Gere uma cópia local do workflow (`~/.aihaus-agency/workflow.icm-flow.json`) com os presets das organizações reais do Titular e gere o HTML visual:
    ```bash
    node bin/aihaus-studio.mjs build-flowchart --graph ~/.aihaus-agency/workflow.icm-flow.json --out ~/.aihaus-agency/workflow.html
@@ -84,7 +78,7 @@ node bin/aihaus-studio.mjs vault doctor
    node bin/aihaus-studio.mjs translate-jornada --graph ~/.aihaus-agency/workflow.icm-flow.json --out ~/.aihaus-agency/compiled-icm
    node bin/aihaus-studio.mjs doctor --dir ~/.aihaus-agency/compiled-icm
    ```
-2. Para cada **organização multi-projeto**, crie `.aihaus/orgs/<org>/README.md` a partir de `setup/templates/org-memory.example.md`.
+2. Para cada organização, inclusive isolada, prepare `.aihaus/orgs/<org>/README.md` a partir de `setup/templates/org-memory.example.md`. Confirme a ficha `.aihaus/config.json` em cada projeto privado.
 3. Para cada **projeto piloto**, inicialize a fila nativa (`node bin/aihaus-studio.mjs kanban init --repo <repo>`) se não usar rastreador externo, e crie `.aihaus/memory/roles/<papel>.md` a partir de `setup/templates/role-memory.example.md` para os papéis daquele perfil (3 no Simples, 5 no Padrão, 8 no Complexo).
 4. Lembre o Titular da regra de **prune e precedência**: `Core > Org > Projeto > Papel`, teto ~150 linhas por papel, substituição no lugar e Git como fonte única de verdade.
 
@@ -102,7 +96,8 @@ Abra o guia específico em `setup/harnesses/` e siga os passos para criar os bot
 
 Execute e mostre um resumo curto ao Titular:
 - `npm test` (todos passando)
-- `node bin/aihaus-studio.mjs vault doctor` (`status: "healthy"`)
+- Confirmação do Titular sobre o `vault doctor` da Fase 2 (`healthy` e verificação cifrada concluída).
 - `node bin/aihaus-studio.mjs vault check-expiry --days 14` (exit `0` se nada vencendo)
 - Confirmar que nenhum segredo, `.env` ou nome privado entrou no repositório boilerplate (`git status -s`).
-- Rodar 1 tarefa trivial de teste ponta a ponta (ex.: ajuste de texto na Via Rápida) e 1 consulta de acompanhamento (sem gastar workers) para validar o piloto.
+- Rode uma tarefa trivial de ponta a ponta. Confirme o encaminhamento PM Global → PO, o pacote no topo do prompt de cada worker (C1 papel, C2 organização, C3 projeto, C4 memória do papel no projeto) e **Lições novas** no `worker_done`. Teste também uma consulta de acompanhamento sem acionar workers.
+- No Orca, confirme **Agent Session History** com `orca search --index-status --json` e localize a tarefa pelo marcador do piloto conforme o [guia do Orca](harnesses/orca.md). Confira a primeira auditoria do Otimizador.

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { headingKey } from "../src/icm-core.mjs";
 import { translateJornadaToIcm } from "../src/jornada-to-icm.mjs";
 import { buildFlowchartHtml } from "../src/build-flowchart-html.mjs";
 
@@ -15,6 +16,30 @@ function loadJornada() {
 }
 function loadWorkflowV2() {
   return JSON.parse(readFileSync(WORKFLOW_V2_PATH, "utf8"));
+}
+
+for (const load of [loadJornada, loadWorkflowV2]) {
+  test(`translateJornadaToIcm resolve todos os links relativos e âncoras de ${load.name}`, () => {
+    const graph = load();
+    const { files } = translateJornadaToIcm(graph);
+    const broken = new Set();
+    for (const [file, text] of Object.entries(files)) {
+      if (!file.endsWith(".md")) continue;
+      for (const [, href] of text.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
+        if (href === "{{core_context}}" || /^(?:[a-z][\w+.-]*:|\/)/i.test(href)) continue;
+        const [relative, anchor] = href.split("#");
+        const target = relative ? path.posix.join(path.posix.dirname(file), relative) : file;
+        const md = files[target];
+        if (md === undefined || (anchor && !md.split("\n").some((line) => /^#+ /.test(line) && headingKey(line) === anchor))) {
+          broken.add(`${file} → ${href}`);
+        }
+      }
+    }
+    assert.deepEqual([...broken], []);
+    assert.doesNotMatch(JSON.stringify(graph), /criticidade\.md/);
+    assert.match(files["core/workflows/preflight.md"], /\]\(\.\.\/governance\/perfis-e-auto-melhoria\.md#/);
+    assert.match(files["core/roles/reviewer.md"], /\]\(\.\.\/workflows\/tribunal\.md#process\)/);
+  });
 }
 
 test("estrutura do fluxograma de jornada: entrada clara, losangos >=2 saídas rotuladas, zero órfãos", () => {
