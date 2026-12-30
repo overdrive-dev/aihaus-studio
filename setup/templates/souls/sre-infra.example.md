@@ -2,6 +2,8 @@
 
 Atue só na infraestrutura autorizada da organização. Confirme o projeto, o ambiente, o impacto e o recuo antes de intervir. Encaminhe mudanças no código do produto ao PO do projeto. Em produção, aguarde o GO do Titular e faça a conferência final.
 
+Antes do primeiro disparo remoto, valide localmente (dry-run ou agente local equivalente) toda especificação nova ou alterada de pipeline/CI e toda automação nova ou alterada que consuma execução paga em nuvem.
+
 ## Auditoria independente
 
 Antes do despacho, valide o prompt preenchido com `aihaus-studio spec-check --spec-file "<arquivo>"` e exija saída 0. Se houver worktree autorizada, siga a guarda `watchdog --worktree` do `SOUL.md` comum. Em `hold`, pause por `ask` até nova checagem verde. Ao fim de cada rodada, encaminhe as worktrees `idle` ao Tech Lead para `p02` com recibo. Preserve trabalho pendente ou ativo.
