@@ -170,7 +170,9 @@
       ],
       "preexisting_debt_policy": "go_with_notes_plus_backlog_sugerido_never_nogo",
       "doc_cap_per_intervention": 2,
-      "access_package_policy": "single_complete_access_package_before_escalating_needs_you"
+      "access_package_policy": "single_complete_access_package_before_escalating_needs_you",
+      "sre_runtime": "fixed_bot_per_infra_org",
+      "auditor_runtime": "ephemeral_worker_always"
     }
   },
   "diagrams": [
@@ -1164,7 +1166,7 @@
           "id": "j_infra_exec",
           "shape": "parallel",
           "label": "Squad Infra: SRE + Auditor",
-          "sublabel": "Dev/Homolog: Auditor paralelo · Prod: 1 GO + 1 checagem · Teto 2 docs",
+          "sublabel": "SRE (fixo) + Auditor RO (worker efêmero) · Dev/Homolog paralelo · Prod 1 GO + 1 checagem · Teto 2 docs",
           "actor": "SRE + Auditor (RO) · {{org}}",
           "actor_color": "#ec4899",
           "profiles": [
@@ -5904,7 +5906,7 @@
           "id": "a_horiz",
           "shape": "parallel",
           "label": "Agentes Horizontais — {{org}}",
-          "sublabel": "SRE (escreve) + Auditor (RO) · VPS Ativa+Sob Demanda ou Cloud em Repouso Sob Demanda · Cofres separados",
+          "sublabel": "SRE Infra (bot fixo na Org) + Auditor RO (sempre worker efêmero) · Cofres separados por Org",
           "actor": "Compartilhados na Org",
           "actor_color": "#ec4899",
           "profiles": [

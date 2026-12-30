@@ -1,7 +1,10 @@
 # Harness Guide: Orca
 
 ## Mapeamento das 5 primitivas
-1. **Bots dedicados:** crie 1 bot por papel-no-projeto (`PO — <projeto>`, `Dev — <projeto>`, etc.) e 1 bot por agente horizontal na Org (`SRE Infra — <org>`, `Auditor Infra — <org>`), mais `PM Global` e `Otimizador`.
+1. **Bots fixos × Workers efêmeros:**
+   - Crie **bots fixos** apenas para `PM Global`, `Otimizador`, `PO — <projeto>` (projetos ativos) e **`SRE Infra — <org>`** (organizações multi-projeto com infra).
+   - Dispare `Dev`, `Revisor`, `QA`, `CyberSec`, `Release` e **sempre `Auditor Infra (RO)`** como **workers efêmeros** em sessão limpa sob o `PO` (código) ou `PM Global` / `SRE` (auditoria independente), carregando a memória curada em `.aihaus/memory/roles/` e `.aihaus/orgs/`.
+   - **Trava de roteamento:** `PM Global` nunca abre worktree nem worker de código diretamente — delega sempre por handoff ao `PO — <projeto>`.
 2. **Isolamento por tarefa:** cada execução de desenvolvimento abre worktree própria (`orca worktree create`) e chat isolado.
 3. **Portão humano:** use cards **`Needs you`** nativos com 3 opções (recomendada marcada) para Peneira 2, conflitos de memória, cancelamento e aprovações diárias do Otimizador.
 4. **Rotinas com precheck zero-IA (Piloto Ativo):** *(no Orca, `--precheck` acorda o LLM somente em exit `0` e pula em exit não-zero)*

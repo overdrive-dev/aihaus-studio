@@ -1760,6 +1760,7 @@ function buildInfraSquadPolicy() {
     "## Separação, isolamento e dois modos",
     "",
     "- **Par inseparável:** **SRE Infra** executa e reverte mudanças; **Auditor Infra** audita em modo **somente leitura (RO)** com credencial separada (`vault://org/<org>/auditor-ro` ≠ `vault://org/<org>/sre-write`). Nenhum dos dois edita código de produto.",
+    "- **Topologia enxuta:** **`SRE Infra`** opera como **bot fixo** na Organização com infra; **`Auditor Infra (RO)`** nasce **sempre como worker efêmero somente leitura** por intervenção (independência máxima, zero bot ocioso).",
     "- **Isolamento rígido por Organização:** cada Org possui seus próprios refs no Vault; agentes de uma Org nunca acessam credenciais, servidores ou ambientes de outra.",
     "- **Dois modos de operação:**",
     "  1. **Ativo + Sob Demanda (ex.: VPS compartilhada):** rotinas de saúde/SSL/backup cifrado na Fase 2 + atendimento imediato a demandas de projetos.",
@@ -2103,6 +2104,8 @@ function translateJornadaToIcm(input) {
     infra_squad_contract: {
       roles: ["sre_infra", "auditor_infra"],
       separation: "sre_writes_auditor_read_only_no_product_code",
+      sre_runtime: "fixed_bot_per_infra_org",
+      auditor_runtime: "ephemeral_worker_always",
       modes: ["active_plus_on_demand", "on_demand_sleep"],
       dev_staging: "autonomous_parallel_stop_only_4_real_risks",
       production: "single_consolidated_go_plus_final_check",

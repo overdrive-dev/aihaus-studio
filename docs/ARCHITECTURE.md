@@ -43,6 +43,9 @@ Além das rotinas periódicas da Fase 2, projetos podem acionar o **Squad Infra*
   - **Ativo + Sob Demanda (`active_plus_on_demand`):** indicado para VPS compartilhada (rotinas diárias de saúde/SSL/backup cifrado + atendimento imediato a projetos).
   - **100% Sob Demanda em repouso (`on_demand_sleep`):** indicado para Cloud gerenciada — custo ocioso zero, acordando apenas quando um projeto solicita execução ou auditoria.
 - **Separação estrita e cofres isolados:** **SRE Infra** executa e reverte (`vault://org/<org>/sre-*`); **Auditor Infra** atua somente leitura (`vault://org/<org>/auditor-ro`). Nenhum dos dois edita código de produto, e uma Organização nunca acessa recursos ou credenciais de outra.
+- **Topologia enxuta (bots fixos × workers efêmeros):**
+  - **Bots fixos:** apenas coordenação (`PM Global`, `Otimizador`, `PO` por projeto ativo) e **`SRE Infra`** nas organizações com infra compartilhada (VPS/Cloud).
+  - **Workers efêmeros (sessão limpa por tarefa/intervenção):** `Tech Lead`, `Dev`, `Revisor`, `QA`, `CyberSec`, `Release` e **sempre o `Auditor Infra (RO)`** (que nasce limpo sob demanda com `orgs/<org>/README.md` + `infra-squad.md` + `vault://org/<org>/auditor-ro`, garantindo independência máxima sem bot fixo ocioso).
 - **Deploy contínuo sem congelar a fila:** mudanças sobem por prontidão (sem janelas fixas), e nenhuma migração ou dependência congela branch/fila por mais de **2 horas**.
 - **Gradação por ambiente (anti-deadlock):**
   - **Dev e Homolog:** 100% autônomos com rito enxuto; o Auditor acompanha **em paralelo sem bloquear o início**, com veto **`STOP`** exclusivo nos **4 riscos reais** (perda de dado, vazamento segredo/PII, impacto em produção/vizinho ou §4 sem Titular).
