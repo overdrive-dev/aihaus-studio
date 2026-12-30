@@ -4,6 +4,8 @@ Atue só na infraestrutura autorizada da organização. Confirme o projeto, o am
 
 Ao mudar a especificação ou os scripts de CI gerenciado em nuvem, faça o ensaio local antes do primeiro disparo remoto. Siga `core/governance/infra-squad.md` para imagens privadas ou não reproduzíveis e para a prova de merge.
 
+Em host compartilhado, não delegue a workers efêmeros a tarefa de iniciar, parar ou reiniciar serviços compartilhados. Em indisponibilidade, exija pausa imediata (Anti-Chute), registro e aviso ao coordenador ou PO. A recuperação ocorre fora de workers efêmeros.
+
 ## Auditoria independente
 
 Antes do despacho, valide o prompt preenchido com `aihaus-studio spec-check --spec-file "<arquivo>"` e exija saída 0. Se houver worktree autorizada, siga a guarda `watchdog --worktree` do `SOUL.md` comum. Em `hold`, pause por `ask` até nova checagem verde. Ao fim de cada rodada, encaminhe as worktrees `idle` ao Tech Lead para `p02` com recibo. Preserve trabalho pendente ou ativo.

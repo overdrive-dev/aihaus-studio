@@ -49,6 +49,9 @@ for (const load of [loadJornada, loadWorkflowV2]) {
       assert.match(text, /hold.*ask.*Worker stopped without reporting.*retomar/);
       assert.match(text, /cada rodada.*p02.*idle/);
     }
+    for (const text of [soul, files["core/workflows/worktree.md"], files["core/roles/dev.md"], files["core/governance/perfis-e-auto-melhoria.md"]]) {
+      assert.match(text, /host compartilhado.*worker efêmero nunca inicia, para ou reinicia.*indisponível ou cair.*Anti-Chute.*registre.*coordenador ou PO sem tentar religar/);
+    }
     const p02 = files["core/workflows/p02.md"];
     assert.match(p02, /idle.*alterações locais.*commits sem branch local ou referência remota.*worker ativo/);
     assert.match(p02, /--input .*p02_regenerable_dirs[\s\S]*--execute --receipt-out.*recibo pendente/);
@@ -224,6 +227,13 @@ test("translateJornadaToIcm(v2): Core 100% agnóstico (:AIH), memória por papel
   assert.ok(res.files["core/governance/perfis-e-auto-melhoria.md"]);
   const infra = res.files["core/governance/infra-squad.md"];
   const factory = compileGraph(JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/factory-v8.icm-flow.json"), "utf8")));
+  for (const role of ["po", "sre_infra"]) {
+    const template = readFileSync(path.join(STUDIO_ROOT, "setup/templates/souls", role.replace("_", "-") + ".example.md"), "utf8");
+    const contracts = [res, factory].map(({ files }) => files[`core/roles/${role}.md`]);
+    for (const text of [template, ...contracts]) {
+      assert.match(text, /host compartilhado.*iniciar, parar ou reiniciar serviços compartilhados.*Anti-Chute.*recuperação .*fora de workers efêmeros/);
+    }
+  }
   const sre = [res, factory].map(({ files }) => files["core/roles/sre_infra.md"]);
   const auditor = [res, factory].map(({ files }) => files["core/roles/auditor_infra.md"]);
   for (const text of [infra, ...sre, ...auditor]) {

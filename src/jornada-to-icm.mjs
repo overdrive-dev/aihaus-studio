@@ -97,6 +97,8 @@ function renderRoleOrWorkflowMd({ title, policies, processLines, outputs }) {
   return lines.join("\n") + "\n";
 }
 
+const SHARED_HOST = "Em host compartilhado, o worker efêmero nunca inicia, para ou reinicia um daemon ou serviço compartilhado. Se estiver indisponível ou cair, pause imediatamente (Anti-Chute), registre a indisponibilidade e escale ao coordenador ou PO sem tentar religar.";
+const HOST_DISPATCH = "Em host compartilhado, proíba o worker efêmero de iniciar, parar ou reiniciar serviços compartilhados. Em queda ou indisponibilidade, exija pausa imediata (Anti-Chute), registro e aviso ao coordenador ou PO. Coordene a recuperação fora de workers efêmeros.";
 const DISK_GUARD = [
   "Antes de abrir cada worktree, execute `aihaus-studio watchdog --worktree \"<pasta-pai-existente>\" --repo \"<repo>\" --config \"<ficha>\"` no host de destino. Serialize a conferência e a abertura por repositório. O teto `max_worktrees` é 4 auxiliares, incluindo ociosas, fora o checkout principal. Use uma worktree por frente, compartilhada em leitura pelos revisores no SHA congelado.",
   "Antes de instalar dependências, rodar build ou suíte pesada, repita na própria worktree sem `--repo`. Exija saída 0, `clean` e `free_bytes` numérico. O mínimo `min_free_gb` é 10 GB (1024³ bytes por GB). Disco insuficiente ou não mensurável gera `hold`.",
@@ -151,6 +153,9 @@ function buildProfilesAndSelfImprovementPolicy() {
     ROUND_CLEANUP,
     "",
     "## Anti-Chute e auto-correção",
+    "",
+    SHARED_HOST,
+    "Isso inclui a engine de containers, o banco local compartilhado, o túnel e o serviço de sistema. Um serviço iniciado na sessão pode morrer com ela e derrubar builds, testes e containers de outros projetos. A recuperação ocorre fora de workers efêmeros.",
     "",
     "Qualquer surpresa de regra de negócio ou impedimento inesperado durante o desenvolvimento pausa imediatamente o Bot sem adivinhar. O Tech Lead e o PO devem:",
     "",
@@ -364,8 +369,10 @@ export function translateJornadaToIcm(input) {
     const outSeen = new Set();
     const outputs = [];
     const processLines = [];
+    if (kind === "role" && key === "dev") processLines.push("- " + SHARED_HOST);
+    if (kind === "role" && (key === "po" || key === "sre_infra")) processLines.push("- " + HOST_DISPATCH);
     if (kind === "workflow" && key === "worktree") {
-      processLines.push(...DISK_GUARD.map((line) => "- " + line), "- " + ROUND_CLEANUP);
+      processLines.push(...DISK_GUARD.map((line) => "- " + line), "- " + SHARED_HOST, "- " + ROUND_CLEANUP);
     }
     if (kind === "workflow" && key === "p02") {
       processLines.push("- " + ROUND_CLEANUP,
@@ -431,6 +438,8 @@ export function translateJornadaToIcm(input) {
     "Respeite os limites do papel. Para cada despacho autorizado, valide o prompt final com `aihaus-studio spec-check --spec-file \"<arquivo>\"`. Exija saída 0, C1 a C4 e `Lições novas para memória do papel` no `worker_done`.",
     "",
     ...DISK_GUARD,
+    "",
+    SHARED_HOST,
     "",
     ROUND_CLEANUP,
     "Siga `core/workflows/p02.md` para simular, executar e conferir o recibo.",
