@@ -39,6 +39,10 @@ function parseArgs(argv) {
   for (let i = start; i < argv.length; i += 1) {
     const token = argv[i];
     if (!token.startsWith("--")) continue;
+    if (cmd === "diff-check" && token.startsWith("--config=")) {
+      flags.config = token.slice("--config=".length);
+      continue;
+    }
     const key = token.slice(2);
     const next = argv[i + 1];
     if (!next || next.startsWith("--")) {
@@ -73,7 +77,7 @@ function readGraph(graphPath) {
 
 function readSensitivePaths(file) {
   if (file === undefined) return [];
-  if (typeof file !== "string") throw new Error("Uso: --config <project-config.json>");
+  if (typeof file !== "string" || !file) throw new Error("Uso: --config <project-config.json>");
   let config;
   try {
     config = readGraph(file);

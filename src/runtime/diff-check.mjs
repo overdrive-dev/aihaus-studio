@@ -66,9 +66,10 @@ function isStructuralFile(filePath) {
 }
 
 function runGit(repoDir, args) {
-  const res = spawnSync("git", ["-C", repoDir, ...args], { encoding: "utf8" });
-  if (res.status !== 0) {
-    throw new Error(`git ${args.join(" ")} falhou em ${repoDir}: ${(res.stderr || res.stdout || "").trim()}`);
+  const res = spawnSync("git", ["-C", repoDir, ...args], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+  if (res.error || res.status !== 0) {
+    const detail = res.error?.message || res.stderr?.trim().slice(0, 512) || `status ${res.status}`;
+    throw new Error(`git ${args.join(" ")} falhou em ${repoDir}: ${detail}`);
   }
   return res.stdout;
 }
@@ -93,7 +94,7 @@ export function inspectGitDiff(repoDir, { baseRef = "HEAD~1", headRef = "HEAD", 
   }
 
   if (includeWorkingTree) {
-    const untracked = runGit(repo, ["ls-files", "--others", "--exclude-standard", "-z"]);
+    const untracked = runGit(repo, ["ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", ":/"]);
     for (const name of untracked.split("\0")) {
       if (!name) continue;
       const file = normPath(name);
