@@ -341,8 +341,8 @@
         "workflow": "preflight",
         "policies": [
           {
-            "file": "core/governance/criticidade.md",
-            "section": "Critérios e veredictos",
+            "file": "core/governance/perfis-e-auto-melhoria.md",
+            "section": "Critérios de revisão (Via Rápida, 1 Revisor e Tribunal 3/3)",
             "why": "Aplicar rigor proporcional ao risco real da mudança."
           }
         ],
@@ -367,8 +367,8 @@
         "workflow": "preflight",
         "policies": [
           {
-            "file": "core/governance/criticidade.md",
-            "section": "Critérios e veredictos",
+            "file": "core/governance/perfis-e-auto-melhoria.md",
+            "section": "Critérios de revisão (Via Rápida, 1 Revisor e Tribunal 3/3)",
             "why": "Fechar invariantes, cenários e armadilhas antes do Dev codificar."
           }
         ],
@@ -514,8 +514,8 @@
         "workflow": "tribunal",
         "policies": [
           {
-            "file": "core/governance/criticidade.md",
-            "section": "Critérios e veredictos",
+            "file": "core/workflows/tribunal.md",
+            "section": "Process",
             "why": "Classificar achados em P0-P3 com cenário realista e origem no diff."
           }
         ],
@@ -544,8 +544,8 @@
         "workflow": "tribunal",
         "policies": [
           {
-            "file": "core/governance/criticidade.md",
-            "section": "Critérios e veredictos",
+            "file": "core/workflows/tribunal.md",
+            "section": "Process",
             "why": "Somente P0/P1 real bloqueia; P2/P3 segue com ressalvas e backlog."
           }
         ],
@@ -574,8 +574,8 @@
         "workflow": "tribunal",
         "policies": [
           {
-            "file": "core/governance/criticidade.md",
-            "section": "Delta-Only e waiver",
+            "file": "core/workflows/tribunal.md",
+            "section": "Process",
             "why": "No Ciclo 3+, submeter bloqueio fora de P0/§4 ao PO em 1 turno."
           }
         ],

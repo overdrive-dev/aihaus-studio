@@ -800,11 +800,11 @@ test("icm-doctor: valida bundle compilado do workflow standalone e detecta segre
 });
 
 test("cli --precheck: exit 1 quando limpo (silêncio) e exit 0 quando há alerta/poda (acorda LLM)", () => {
-  const tmp = tempDir("aihaus-precheck-");
+  const tmp = tempDir("precheck com espacos ");
   const cliPath = path.join(STUDIO_ROOT, "bin/aihaus-studio.mjs");
   try {
     const cleanSnap = path.join(tmp, "clean.json");
-    const alertSnap = path.join(tmp, "alert.json");
+    const alertSnap = path.join(tmp, "watchdog-state.json");
     writeFileSync(cleanSnap, JSON.stringify({
       flow_watch: { targets: [] },
       hygiene_watch: { tasks: [], worktrees: [], chats: [] },
@@ -821,6 +821,15 @@ test("cli --precheck: exit 1 quando limpo (silêncio) e exit 0 quando há alerta
 
     const alertWd = spawnSync(process.execPath, [cliPath, "watchdog", "--input", alertSnap, "--dry-run", "--precheck"], { encoding: "utf8" });
     assert.equal(alertWd.status, 0, `watchdog com alerta deveria sair 0, saiu ${alertWd.status}: ${alertWd.stdout}`);
+
+    // Execute o argumento documentado como o agendador, inclusive no cmd.exe.
+    const guide = readFileSync(path.join(STUDIO_ROOT, "setup/harnesses/orca.md"), "utf8");
+    const precheck = 'node "<studio>/bin/aihaus-studio.mjs" watchdog --state-file "<projeto-privado>/watchdog-state.json" --precheck';
+    assert.ok(guide.includes(`--precheck '${precheck}'`));
+    const command = precheck.replace("<studio>", STUDIO_ROOT).replace("<projeto-privado>", tmp);
+    const scheduled = spawnSync(command, { shell: true, encoding: "utf8" });
+    assert.equal(scheduled.status, 0, scheduled.stderr);
+    assert.equal(JSON.parse(scheduled.stdout).alerts[0].rule_id, "ghost_doing");
 
     const cleanRepo = path.join(tmp, "clean-repo");
     mkdirSync(cleanRepo, { recursive: true });
