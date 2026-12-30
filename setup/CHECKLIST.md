@@ -7,20 +7,31 @@
 - [ ] `npm test` passando neste repositório
 
 ## Segurança & Vault Local
+- [ ] `~/.aihaus-agency/vault-refs.json` contém só referências e metadados. O Titular executou `setup/scripts/setup-vault.ps1` ou `setup/scripts/setup-vault.sh` em terminal privado.
 - [ ] Vault inicializado em `~/.aihaus-vault/` (fora do Git)
 - [ ] Passphrase forte guardada fora da máquina/repositório (gerenciador de senhas)
 - [ ] Nenhuma chave de API ou senha colada em chat de agente
-- [ ] `vault doctor` retornou `status: "healthy"`
+- [ ] O Titular conferiu `vault list` e `vault doctor` com `healthy` e `decrypted_checked: true`
 - [ ] `vault check-expiry --days 14` configurado para revisão periódica
 
 ## Configuração Privada da Agência
 - [ ] `~/.aihaus-agency/agency-profile.json` preenchido com suas organizações e projetos
-- [ ] `~/.aihaus-agency/model-hierarchy.json` preenchido com cadeia `1 → 2 → 3` e diversidade de provedor
+- [ ] No Orca, catálogo consultado com `orca agent models --json` antes de montar a hierarquia
+- [ ] `~/.aihaus-agency/model-hierarchy.json` validado com `model-validate`, cadeia `1 → N` (até 10 backups), diversidade de provedor e `min_effort` por papel, preservando o piso crítico
 - [ ] Workflow visual revisado (`~/.aihaus-agency/workflow.html`)
 - [ ] Contratos ICM compilados (`translate-jornada`)
+
+## Observabilidade de produto (opcional)
+- [ ] Sem adesão, confirme a ausência de bloco nos dois níveis ou use `enabled: false` no projeto para excluí-lo da configuração da organização.
+- [ ] Valide os provedores e `routing: "po"` com `observability-validate --config config.json` e confira os caminhos em `blocks`.
+- [ ] Se habilitada, escolha `automation_precheck` (padrão, precheck agendado sem IA no PO) ou, para alto volume, `org_watcher_bot` (um `Watcher — <Org>`).
+- [ ] Simule um evento e sua repetição. Confirme leitura apenas, criticidade e uma única proposta ao PO do projeto, sem segredos ou edição de código/infra. O SRE Infra cuida apenas de infraestrutura.
 
 ## Piloto Ativo (Dia 1)
 - [ ] 1 projeto piloto escolhido (recomendado: **Simples** ou **Padrão**)
 - [ ] Somente rotinas do **Piloto Ativo** ligadas (PM Global diário 18h, Vigia 10–30m, Otimizador diário + Prune 0-IA)
 - [ ] Rotinas da **Fase 2** mantidas desligadas até o piloto completar 1 semana estável
-- [ ] Teste ponta a ponta: 1 tarefa trivial (Via Rápida) + 1 consulta de acompanhamento sem acordar workers
+- [ ] No Orca, `watchdog-state.json` inicializado e alimentado com os dados do piloto
+- [ ] Teste ponta a ponta com uma tarefa trivial via PM Global → PO e uma consulta de acompanhamento sem acionar workers
+- [ ] Cada prompt de worker começou pelas quatro camadas (C1 papel, C2 organização, C3 projeto, C4 memória do papel no projeto) e o `worker_done` incluiu **Lições novas**
+- [ ] No Orca, Titular ativou **Agent Session History**, `orca search --index-status --json` confirmou a indexação e o Otimizador encontrou a sessão do piloto com `orca search`

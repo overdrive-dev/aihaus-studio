@@ -537,8 +537,8 @@
             "workflow": "preflight",
             "policies": [
               {
-                "file": "core/governance/criticidade.md",
-                "section": "Critérios e veredictos",
+                "file": "core/governance/perfis-e-auto-melhoria.md",
+                "section": "Critérios de revisão (Via Rápida, 1 Revisor e Tribunal 3/3)",
                 "why": "Evitar retrabalho fechando invariantes antes de programar."
               }
             ],
@@ -869,8 +869,8 @@
             "workflow": "tribunal",
             "policies": [
               {
-                "file": "core/governance/criticidade.md",
-                "section": "Critérios e veredictos",
+                "file": "core/workflows/tribunal.md",
+                "section": "Process",
                 "why": "Rigor completo em projetos Complexos e mudanças sensíveis."
               }
             ],
@@ -903,8 +903,8 @@
             "workflow": "tribunal",
             "policies": [
               {
-                "file": "core/governance/criticidade.md",
-                "section": "Critérios e veredictos",
+                "file": "core/workflows/tribunal.md",
+                "section": "Process",
                 "why": "Só erro grave real trava; melhoria pequena vai para lista futura."
               }
             ],
@@ -937,8 +937,8 @@
             "workflow": "self-improvement",
             "policies": [
               {
-                "file": "core/governance/criticidade.md",
-                "section": "Delta-Only e waiver",
+                "file": "core/workflows/tribunal.md",
+                "section": "Process",
                 "why": "Evitar ping-pong infinito de revisões."
               }
             ],
@@ -3523,7 +3523,7 @@
           "shape": "pill",
           "label": "F) Cota / Erro no Modelo Primário",
           "sublabel": "Avalia disponibilidade, custo extra e piso do papel",
-          "actor": "Modelos · Cadeia 1→2→3",
+          "actor": "Modelos · Cadeia 1→N",
           "actor_color": "#3b82f6",
           "badge": null,
           "x": 2210,
@@ -3550,7 +3550,7 @@
           "sublabel": "Prefere provedor diferente · nunca reduz piso crítico",
           "actor": "Política de Reserva",
           "actor_color": "#f59e0b",
-          "badge": "BACKUP 1→2→3",
+          "badge": "BACKUP 1→N",
           "x": 2210,
           "y": 180,
           "orca_action": "Percorre backupModels.order respeitando piso crítico",
@@ -3564,7 +3564,7 @@
                 "why": "Trocar provedor em cota esgotada sem reduzir piso crítico nem quebrar independência."
               }
             ],
-            "process_step": "Avalia backup 1 e backup 2 em ordem, pulando opções fora do piso ou com custo extra.",
+            "process_step": "Avalia até 10 backups em ordem, pulando opções fora do piso ou com custo extra.",
             "output_artifact": null
           }
         },

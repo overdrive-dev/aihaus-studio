@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Observabilidade opcional em configurações de projeto, organização e perfil da agência",
+  "$ref": "#/$defs/organization",
+  "properties": {
+    "organizations": { "type": "array", "items": { "$ref": "#/$defs/organization" } }
+  },
+  "$defs": {
+    "organization": {
+      "$ref": "#/$defs/project",
+      "properties": {
+        "projects": { "type": "array", "items": { "$ref": "#/$defs/project" } }
+      }
+    },
+    "project": {
+      "type": "object",
+      "properties": {
+        "observability": { "$ref": "#/$defs/observability" }
+      }
+    },
+    "observability": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "providers": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "\\S", "not": { "pattern": "://|@" } },
+          "default": []
+        },
+        "mode": { "enum": ["automation_precheck", "org_watcher_bot"], "default": "automation_precheck" },
+        "routing": { "const": "po", "default": "po" }
+      },
+      "if": { "required": ["enabled"], "properties": { "enabled": { "const": true } } },
+      "then": { "required": ["providers"], "properties": { "providers": { "minItems": 1 } } }
+    }
+  }
+}
