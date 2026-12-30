@@ -28,6 +28,20 @@ Como workers efêmeros (`Dev`, `Revisor`, `QA`, `CyberSec`, `Release`, `Auditor 
 
 No fechamento (`worker_done`), todo worker devolve uma seção curta **`Lições novas para memória do papel`** (ou `"Nenhuma"`), para que o `PO` / **Otimizador** promova aprendizados em C4/C2 sem que revisores somente leitura editem memórias diretamente.
 
+**Antes de cada disparo**, salve o prompt final e execute `aihaus-studio spec-check --spec-file prompt.md`. Só dispare com saída 0. Use uma linha por camada com o rótulo e um caminho concreto, por exemplo:
+
+```text
+Leia antes de iniciar:
+C1 — Core do Papel: core/roles/dev.md
+C2 — Organização: org/regras.md
+C3 — Projeto: config.json
+C4 — Memória do Papel: memoria/roles/dev.md
+
+No worker_done inclua a seção Lições novas para memória do papel (ou Nenhuma).
+```
+
+O comando aceita `/` e `\` e verifica a sintaxe sem abrir os arquivos apontados. Mantenha `worker_done` e `Lições novas` no mesmo bloco do fechamento. O JSON lista `found` e `missing`. Itens ausentes, prompt vazio ou erro de leitura bloqueiam o disparo com saída 2.
+
 ## Perfis de projeto
 
 | Perfil | Ambientes | Faixas de risco | Revisão | Bots dedicados | Entrega |

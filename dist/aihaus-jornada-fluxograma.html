@@ -1654,6 +1654,8 @@ function buildProfilesAndSelfImprovementPolicy() {
     "3. **Camada 3 — Ficha & Memória do Projeto (`.aihaus/`):** perfil, fila (`native` ou externa), ambientes, caminhos sensíveis, stack e regras de negócio exclusivas daquele projeto.",
     "4. **Camada 4 — Memória do Papel no Projeto (`.aihaus/memory/roles/<papel>.md`):** armadilhas, comandos de teste e lições aprendidas daquele cargo naquele código, espelhadas no Bot dedicado daquele papel.",
     "",
+    "Antes de disparar qualquer worker efêmero, execute `aihaus-studio spec-check --spec-file <arquivo>` no prompt final. Só prossiga com código de saída 0. Exija uma linha por camada com rótulo e caminho de leitura (C1 contrato do papel, C2 organização, C3 projeto e C4 memória do papel). No `worker_done`, exija a seção `Lições novas para memória do papel`, mesmo que a resposta seja `Nenhuma`.",
+    "",
     "**Roteamento de aprendizado em 3 alcances:** lição específica fica no Projeto/Papel (Camadas 3/4); regra ou cuidado compartilhado entre projetos irmãos vai para a Organização e seus agentes horizontais (Camada 2); melhoria universal vai para a auto-análise diária do Otimizador e só altera o Core (Camada 1) com aprovação do titular.",
     "",
     "Cada Bot dedicado atende apenas um papel em um projeto e abre **chat e pasta de trabalho isolados por tarefa** para não misturar contextos.",
@@ -1907,7 +1909,8 @@ function translateJornadaToIcm(input) {
     "Papel ativo: `{{role}}`.",
     "",
     "Abra [o índice do núcleo]({{core_context}}) e siga o link direto para o contrato L2 do papel ou etapa atual.",
-    "Carregue `.aihaus/config.json` (Camada 2) e `.aihaus/memory/roles/{{role}}.md` (Camada 3) do projeto atual.",
+    "Leia o contrato do papel (C1), as regras da organização (C2), `.aihaus/config.json` (C3) e `.aihaus/memory/roles/{{role}}.md` (C4).",
+    "Antes de cada disparo de worker efêmero, valide o prompt com `aihaus-studio spec-check --spec-file <arquivo>`. Bloqueie o disparo em caso de falha.",
     "Consulte políticas L3 sob demanda. Fatos e histórico vivem no estado externo L4 fora do repositório.",
     "Publicação, merge automático e deploy automático permanecem desativados sem autorização explícita.",
   ].join("\n") + "\n";

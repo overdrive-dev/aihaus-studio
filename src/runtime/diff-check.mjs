@@ -35,12 +35,18 @@ function globMatch(filePath, pattern) {
   const f = normPath(filePath).toLowerCase();
   const pat = normPath(pattern).toLowerCase();
   if (!pat) return false;
-  if (pat.endsWith("/")) {
-    return f.startsWith(pat) || f.includes(`/${pat}`);
+  if (pat.startsWith("substring:")) {
+    const fragment = pat.slice("substring:".length);
+    return fragment !== "" && f.includes(fragment);
   }
   if (pat.includes("*") || pat.includes("?")) {
-    const escaped = pat.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
-    return new RegExp(`^${escaped}$`).test(f);
+    const glob = pat.endsWith("/") ? pat + "*" : pat;
+    const escaped = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&")
+      .replace(/\*\*\/|\*+|\?/g, (token) => token === "**/" ? "(?:.*/)?" : token === "?" ? "." : ".*");
+    return new RegExp(`^${escaped}$`, "s").test(f);
+  }
+  if (pat.endsWith("/")) {
+    return f.startsWith(pat) || f.includes(`/${pat}`);
   }
   const base = path.posix.basename(f);
   return f === pat || base === pat || f.startsWith(`${pat}/`) || f.includes(`/${pat}/`);
@@ -60,9 +66,10 @@ function isStructuralFile(filePath) {
 }
 
 function runGit(repoDir, args) {
-  const res = spawnSync("git", ["-C", repoDir, ...args], { encoding: "utf8" });
-  if (res.status !== 0) {
-    throw new Error(`git ${args.join(" ")} falhou em ${repoDir}: ${(res.stderr || res.stdout || "").trim()}`);
+  const res = spawnSync("git", ["-C", repoDir, ...args], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+  if (res.error || res.status !== 0) {
+    const detail = res.error?.message || res.stderr?.trim().slice(0, 512) || `status ${res.status}`;
+    throw new Error(`git ${args.join(" ")} falhou em ${repoDir}: ${detail}`);
   }
   return res.stdout;
 }
@@ -71,27 +78,26 @@ export function inspectGitDiff(repoDir, { baseRef = "HEAD~1", headRef = "HEAD", 
   const repo = path.resolve(repoDir);
   const filesMap = new Map();
 
-  const numstat = includeWorkingTree
-    ? runGit(repo, ["diff", "--numstat", baseRef])
-    : runGit(repo, ["diff", "--numstat", baseRef, headRef]);
-
-  for (const line of numstat.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    const parts = line.split("\t");
-    if (parts.length < 3) continue;
-    const [insRaw, delRaw, ...rest] = parts;
-    const file = normPath(rest.join("\t"));
+  const refs = includeWorkingTree ? [baseRef] : [baseRef, headRef];
+  const records = runGit(repo, ["diff", "--numstat", "-z", "-M", ...refs, "--"]).split("\0");
+  for (let i = 0; i < records.length - 1; i++) {
+    const [insRaw, delRaw, ...rest] = records[i].split("\t");
+    // With -z a rename has an empty name followed by two NUL-delimited paths.
+    const name = rest.join("\t");
+    const previous = name ? null : normPath(records[++i]);
+    const file = normPath(name || records[++i]);
     const binary = insRaw === "-" || delRaw === "-";
     const insertions = binary ? 0 : Number(insRaw) || 0;
     const deletions = binary ? 0 : Number(delRaw) || 0;
     filesMap.set(file, { path: file, insertions, deletions, lines: insertions + deletions, binary });
+    if (previous) filesMap.get(file).previous_path = previous;
   }
 
   if (includeWorkingTree) {
-    const status = runGit(repo, ["status", "--porcelain"]);
-    for (const line of status.split(/\r?\n/)) {
-      if (!line.startsWith("?? ")) continue;
-      const file = normPath(line.slice(3).trim());
+    const untracked = runGit(repo, ["ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", ":/"]);
+    for (const name of untracked.split("\0")) {
+      if (!name) continue;
+      const file = normPath(name);
       if (!filesMap.has(file)) {
         filesMap.set(file, { path: file, insertions: 0, deletions: 0, lines: 0, binary: false, untracked: true });
       }
@@ -121,12 +127,9 @@ export function evaluateReviewLevel({
     : Number(totalLines);
 
   const triggers = [];
-  const sensitiveHits = normalizedFiles
-    .filter((f) => sensitivePaths.some((pat) => globMatch(f.path, pat)))
-    .map((f) => f.path);
-  const structuralHits = normalizedFiles
-    .filter((f) => isStructuralFile(f.path))
-    .map((f) => f.path);
+  const paths = normalizedFiles.flatMap((f) => f.previous_path ? [normPath(f.previous_path), f.path] : [f.path]);
+  const sensitiveHits = paths.filter((file) => sensitivePaths.some((pat) => globMatch(file, pat)));
+  const structuralHits = paths.filter(isStructuralFile);
 
   if (sensitiveHits.length) {
     triggers.push({ code: "sensitive_paths", files: sensitiveHits });
@@ -151,7 +154,8 @@ export function evaluateReviewLevel({
     level = "tribunal_3_3";
     reasons = triggers.map((t) => t.code);
   } else {
-    const allTrivial = normalizedFiles.length > 0 && normalizedFiles.every((f) => isTrivialFile(f.path, f.binary));
+    const allTrivial = normalizedFiles.length > 0 && normalizedFiles.every((f) =>
+      isTrivialFile(f.path, f.binary) && (!f.previous_path || isTrivialFile(f.previous_path)));
     if (allTrivial && lineTotal <= maxQuickLines && checksGreen === true) {
       level = "quick_path";
       reasons = ["trivial_files_only", "within_quick_line_limit", "checks_green"];
@@ -193,6 +197,7 @@ export function runDiffCheck({
   includeWorkingTree = false,
   snapshot = null,
   sensitivePaths = [],
+  configPaths = [],
   initialLevel = null,
   isComplexBundle = false,
   ownerRequestedTribunal = false,
@@ -201,6 +206,8 @@ export function runDiffCheck({
   maxSingleFiles = 10,
   maxSingleLines = 300,
 } = {}) {
+  const patterns = snapshot?.sensitive_paths ?? sensitivePaths;
+  if (!Array.isArray(patterns)) throw new Error("sensitive_paths deve ser uma lista.");
   const diff = snapshot
     ? {
         files: snapshot.files ?? [],
@@ -212,7 +219,7 @@ export function runDiffCheck({
     ...evaluateReviewLevel({
       files: diff.files,
       totalLines: diff.totalLines,
-      sensitivePaths: snapshot?.sensitive_paths ?? sensitivePaths,
+      sensitivePaths: [...patterns, ...configPaths],
       initialLevel: snapshot?.initial_level ?? initialLevel,
       isComplexBundle: snapshot?.is_complex_bundle ?? isComplexBundle,
       ownerRequestedTribunal: snapshot?.owner_requested_tribunal ?? ownerRequestedTribunal,
@@ -221,6 +228,6 @@ export function runDiffCheck({
       maxSingleFiles,
       maxSingleLines,
     }),
-    files: diff.files,
+    files: snapshot ? diff.files : diff.files.map(({ previous_path, ...file }) => file),
   };
 }
