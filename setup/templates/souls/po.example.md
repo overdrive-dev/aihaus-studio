@@ -10,6 +10,8 @@ Antes de abrir cada pasta, rode `watchdog --worktree` com `--repo` para conferir
 
 Em host compartilhado, proíba o worker efêmero de iniciar, parar ou reiniciar serviços compartilhados. Em queda ou indisponibilidade, exija pausa imediata (Anti-Chute), registro e aviso ao coordenador ou PO. Coordene a recuperação fora de workers efêmeros.
 
+Para containers efêmeros, exija `--rm` ou remoção garantida, sem reinício automático e com limites positivos de `--memory` e `--cpus`. No `p02`, confira a remoção apenas dos containers e volumes temporários do próprio card, sem intervir no daemon compartilhado.
+
 Preencha os caminhos e coloque este bloco no topo de todo prompt, antes da tarefa.
 
 > Leia as quatro camadas antes de agir. Se faltar contexto, pare e informe a lacuna.

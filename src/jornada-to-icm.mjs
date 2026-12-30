@@ -99,6 +99,8 @@ function renderRoleOrWorkflowMd({ title, policies, processLines, outputs }) {
 
 const SHARED_HOST = "Em host compartilhado, o worker efêmero nunca inicia, para ou reinicia um daemon ou serviço compartilhado. Se estiver indisponível ou cair, pause imediatamente (Anti-Chute), registre a indisponibilidade e escale ao coordenador ou PO sem tentar religar.";
 const HOST_DISPATCH = "Em host compartilhado, proíba o worker efêmero de iniciar, parar ou reiniciar serviços compartilhados. Em queda ou indisponibilidade, exija pausa imediata (Anti-Chute), registro e aviso ao coordenador ou PO. Coordene a recuperação fora de workers efêmeros.";
+const EPHEMERAL_CONTAINERS = "Para cada container efêmero de teste, build ou banco, use `--rm` ou garanta a remoção ao encerrar. Nunca use `--restart unless-stopped` nem `--restart always`. Defina limites positivos de `--memory` e `--cpus`, sem `mem=0` ou `cpus=0`. Por exemplo, use `--memory=3g --cpus=3` para runners e builds pesados ou `--memory=512m --cpus=1` para bancos efêmeros.";
+const CONTAINER_CLEANUP = "Na limpeza `p02`, remova também os containers e volumes temporários comprovadamente do próprio card. Preserve os de outros cards e os de origem incerta. Nunca inicie, pare ou reinicie o daemon compartilhado.";
 const DISK_GUARD = [
   "Antes de abrir cada worktree, execute `aihaus-studio watchdog --worktree \"<pasta-pai-existente>\" --repo \"<repo>\" --config \"<ficha>\"` no host de destino. Serialize a conferência e a abertura por repositório. O teto `max_worktrees` é 4 auxiliares, incluindo ociosas, fora o checkout principal. Use uma worktree por frente, compartilhada em leitura pelos revisores no SHA congelado.",
   "Antes de instalar dependências, rodar build ou suíte pesada, repita na própria worktree sem `--repo`. Exija saída 0, `clean` e `free_bytes` numérico. O mínimo `min_free_gb` é 10 GB (1024³ bytes por GB). Disco insuficiente ou não mensurável gera `hold`.",
@@ -151,6 +153,11 @@ function buildProfilesAndSelfImprovementPolicy() {
     ...DISK_GUARD,
     "A ficha de projeto aceita inteiros positivos para os dois limites. Ao atingir o teto, aguarde vaga ou faça a limpeza segura. As operações em worktrees existentes continuam sujeitas à guarda de disco.",
     ROUND_CLEANUP,
+    "",
+    "## Containers efêmeros",
+    "",
+    EPHEMERAL_CONTAINERS,
+    CONTAINER_CLEANUP,
     "",
     "## Anti-Chute e auto-correção",
     "",
@@ -372,13 +379,17 @@ export function translateJornadaToIcm(input) {
     if (kind === "role" && key === "dev") processLines.push("- " + SHARED_HOST);
     if (kind === "role" && (key === "po" || key === "sre_infra")) processLines.push("- " + HOST_DISPATCH);
     if (kind === "workflow" && key === "worktree") {
-      processLines.push(...DISK_GUARD.map((line) => "- " + line), "- " + SHARED_HOST, "- " + ROUND_CLEANUP);
+      processLines.push(...DISK_GUARD.map((line) => "- " + line),
+        "- Worker efêmero nunca inicia, para ou reinicia daemons ou serviços compartilhados do host. Em indisponibilidade, pause imediatamente (Anti-Chute), registre e escale ao coordenador/PO sem religar.",
+        "- [Containers efêmeros](../governance/perfis-e-auto-melhoria.md#containers-efêmeros) exigem `--rm` ou remoção garantida, `--memory` e `--cpus` positivos. Proibidos `--restart unless-stopped` e `--restart always`.",
+        "- " + ROUND_CLEANUP);
     }
     if (kind === "workflow" && key === "p02") {
       processLines.push("- " + ROUND_CLEANUP,
         "- Bloqueie novos despachos ao alvo e confirme o fim dos workers no harness. Atualize as referências remotas e `hygiene_watch.worktrees` em L4 (run_id, path absoluto, head_sha, idle verdadeiro, has_active_worker falso).",
         "- Simule `aihaus-studio p02 --repo \"<repo>\" --worktree \"<alvo>\" --run-id <id> --config \"<ficha>\" --input \"<estado.json>\"`. Confira os ignorados regeneráveis em `p02_regenerable_dirs`. Outros ignorados, merge ou rebase e commits exclusivos do reflog impedem a remoção.",
-        "- Reconfira o estado e, se autorizado, repita com `--execute --receipt-out \"<recibo-novo.json>\"` fora da worktree. Em falha parcial, repita com o mesmo recibo pendente. Exija `worktree_removed: true`. Nunca force. A limpeza parcial não encerra o card.");
+        "- Reconfira o estado e, se autorizado, repita com `--execute --receipt-out \"<recibo-novo.json>\"` fora da worktree. Em falha parcial, repita com o mesmo recibo pendente. Exija `worktree_removed: true`. Nunca force. A limpeza parcial não encerra o card.",
+        "- " + CONTAINER_CLEANUP);
     }
 
     for (const n of groupNodes) {
@@ -440,8 +451,10 @@ export function translateJornadaToIcm(input) {
     ...DISK_GUARD,
     "",
     SHARED_HOST,
+    EPHEMERAL_CONTAINERS,
     "",
     ROUND_CLEANUP,
+    CONTAINER_CLEANUP,
     "Siga `core/workflows/p02.md` para simular, executar e conferir o recibo.",
     "",
   ].join("\n");

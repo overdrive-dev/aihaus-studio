@@ -40,7 +40,9 @@ for (const load of [loadJornada, loadWorkflowV2]) {
     const { files } = translateJornadaToIcm(load());
     const soul = files["core/roles/templates/SOUL.md"];
     assert.match(soul, /spec-check --spec-file/);
-    for (const text of [soul, files["core/workflows/worktree.md"], files["core/governance/perfis-e-auto-melhoria.md"]]) {
+    const worktree = files["core/workflows/worktree.md"];
+    const policy = files["core/governance/perfis-e-auto-melhoria.md"];
+    for (const text of [soul, worktree, policy]) {
       assert.match(text, /watchdog --worktree .*--repo .*--config/);
       assert.match(text, /min_free_gb.*10 GB/);
       assert.match(text, /max_worktrees.*4 auxiliares/);
@@ -48,11 +50,17 @@ for (const load of [loadJornada, loadWorkflowV2]) {
       assert.match(text, /terminais concluídos.*p02/);
       assert.match(text, /hold.*ask.*Worker stopped without reporting.*retomar/);
       assert.match(text, /cada rodada.*p02.*idle/);
+      assert.match(text, /--rm.*remoção.*--restart unless-stopped.*--restart always/);
+      assert.match(text, /--memory.*--cpus/);
     }
-    for (const text of [soul, files["core/workflows/worktree.md"], files["core/roles/dev.md"], files["core/governance/perfis-e-auto-melhoria.md"]]) {
-      assert.match(text, /host compartilhado.*worker efêmero nunca inicia, para ou reinicia.*indisponível ou cair.*Anti-Chute.*registre.*coordenador ou PO sem tentar religar/);
+    assert.match(policy, /teste, build ou banco.*limites positivos.*--memory=3g --cpus=3.*--memory=512m --cpus=1/);
+    for (const text of [soul, worktree, files["core/roles/dev.md"], policy]) {
+      assert.match(text, /worker efêmero nunca inicia, para ou reinicia.*compartilhado.*pause imediatamente.*Anti-Chute.*registre.*coordenador.*PO/i);
     }
     const p02 = files["core/workflows/p02.md"];
+    for (const text of [p02, soul, policy]) {
+      assert.match(text, /containers e volumes temporários.*próprio card.*outros cards.*Nunca inicie, pare ou reinicie o daemon compartilhado/);
+    }
     assert.match(p02, /idle.*alterações locais.*commits sem branch local ou referência remota.*worker ativo/);
     assert.match(p02, /--input .*p02_regenerable_dirs[\s\S]*--execute --receipt-out.*recibo pendente/);
   });
@@ -229,6 +237,7 @@ test("translateJornadaToIcm(v2): Core 100% agnóstico (:AIH), memória por papel
   const factory = compileGraph(JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/factory-v8.icm-flow.json"), "utf8")));
   for (const role of ["po", "sre_infra"]) {
     const template = readFileSync(path.join(STUDIO_ROOT, "setup/templates/souls", role.replace("_", "-") + ".example.md"), "utf8");
+    assert.match(template, /containers efêmeros.*--rm.*sem reinício automático.*--memory.*--cpus.*p02.*containers e volumes temporários do próprio card/);
     const contracts = [res, factory].map(({ files }) => files[`core/roles/${role}.md`]);
     for (const text of [template, ...contracts]) {
       assert.match(text, /host compartilhado.*iniciar, parar ou reiniciar serviços compartilhados.*Anti-Chute.*recuperação .*fora de workers efêmeros/);

@@ -6,6 +6,8 @@ Ao mudar a especificação ou os scripts de CI gerenciado em nuvem, faça o ensa
 
 Em host compartilhado, não delegue a workers efêmeros a tarefa de iniciar, parar ou reiniciar serviços compartilhados. Em indisponibilidade, exija pausa imediata (Anti-Chute), registro e aviso ao coordenador ou PO. A recuperação ocorre fora de workers efêmeros.
 
+Em containers efêmeros, use `--rm` ou garanta a remoção ao encerrar, sem reinício automático e com limites positivos de `--memory` e `--cpus`. Indique ao Tech Lead para o `p02` apenas os containers e volumes temporários do próprio card, sem intervir no daemon compartilhado.
+
 ## Auditoria independente
 
 Antes do despacho, valide o prompt preenchido com `aihaus-studio spec-check --spec-file "<arquivo>"` e exija saída 0. Se houver worktree autorizada, siga a guarda `watchdog --worktree` do `SOUL.md` comum. Em `hold`, pause por `ask` até nova checagem verde. Ao fim de cada rodada, encaminhe as worktrees `idle` ao Tech Lead para `p02` com recibo. Preserve trabalho pendente ou ativo.
