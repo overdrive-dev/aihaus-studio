@@ -1,6 +1,8 @@
+#Requires -Version 7.3
 param([string]$RefsPath = (Join-Path $HOME '.aihaus-agency/vault-refs.json'))
 
 $ErrorActionPreference = 'Stop'
+$PSNativeCommandArgumentPassing = 'Standard'
 $cli = Join-Path $PSScriptRoot '../../bin/aihaus-studio.mjs'
 
 function Invoke-SetupVault {
@@ -18,11 +20,18 @@ function Read-VaultInput([string]$Prompt) {
     }
 }
 
+$originalEncoding = [Console]::OutputEncoding
 try {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
     $env:AIHAUS_VAULT_PASSPHRASE = $env:AIHAUS_SECRET_VALUE = $null
     $commands = @(& node (Join-Path $PSScriptRoot 'vault-refs.mjs') $RefsPath)
     if ($LASTEXITCODE -ne 0 -or !$commands.Count) { throw 'Falha ao carregar as referencias.' }
     $env:AIHAUS_VAULT_PASSPHRASE = Read-VaultInput 'Senha mestra do Vault'
+    if ($commands[0] -eq 'init' -and ![string]::Equals(
+        $env:AIHAUS_VAULT_PASSPHRASE, (Read-VaultInput 'Confirme a senha mestra'), [StringComparison]::Ordinal
+    )) {
+        throw 'As senhas não coincidem.'
+    }
     Invoke-SetupVault $commands[0]
     foreach ($line in ($commands | Select-Object -Skip 1)) {
         $metadata = $line.Split("`t")
@@ -35,4 +44,5 @@ try {
 } finally {
     $env:AIHAUS_SECRET_VALUE = $null
     $env:AIHAUS_VAULT_PASSPHRASE = $null
+    [Console]::OutputEncoding = $originalEncoding
 }

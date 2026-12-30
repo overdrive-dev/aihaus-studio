@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -24,12 +24,15 @@ function makeTempVault() {
 const bash = process.platform === "win32" ? path.join(process.env.ProgramFiles, "Git/bin/bash.exe") : "bash";
 // No CI, simule só o prompt seguro. O script e o CLI usam um cofre descartável real.
 const psCommand = `
+  [Console]::OutputEncoding = [Text.Encoding]::ASCII
+  $PSNativeCommandArgumentPassing = 'Legacy'
   function Read-Host([string]$Prompt, [switch]$AsSecureString) {
     if (!$AsSecureString) { throw 'Prompt inseguro' }
     ConvertTo-SecureString ([Console]::ReadLine()) -AsPlainText -Force
   }
   try { & ./setup/scripts/setup-vault.ps1 $env:TEST_REFS }
   finally {
+    if ([Console]::OutputEncoding.CodePage -eq 20127) { 'codificacao restaurada' }
     if (!(Test-Path Env:AIHAUS_SECRET_VALUE) -and !(Test-Path Env:AIHAUS_VAULT_PASSPHRASE)) { 'ambiente limpo' }
   }`;
 
@@ -40,7 +43,7 @@ for (const shell of [bash, "pwsh"]) {
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const refs = path.join(dir, "vault-refs.json");
     const ref = "vault://project/demo/token";
-    const entries = [{ ref, kind: "token", env_hint: "DEMO_TOKEN", expires_at: null, notes: "Uso local" },
+    const entries = [{ ref, kind: "token", env_hint: "DEMO_TOKEN", expires_at: null, notes: 'Uso primário " --ref vault://project/demo/outro "' },
       { ref: "vault://org/demo/key", expires_at: "2030-01-01" }];
     writeFileSync(refs, JSON.stringify({ schema_version: 1, refs: entries }));
     const args = shell === bash ? ["-x", "setup/scripts/setup-vault.sh", refs] : ["-NoProfile", "-Command", psCommand];
@@ -52,13 +55,24 @@ for (const shell of [bash, "pwsh"]) {
       });
       assert.ifError(result.error);
       const output = result.stdout + result.stderr;
-      assert.ok(!inputs.some((input) => output.includes(input)), "Valor exposto na saída");
-      if (shell === "pwsh") assert.ok(output.includes("ambiente limpo"));
+      assert.ok(!inputs.some((input) => input && output.includes(input)), "Valor exposto na saída");
+      if (shell === "pwsh") {
+        assert.ok(output.includes("ambiente limpo"));
+        assert.ok(output.includes("codificacao restaurada"));
+      }
       return result;
     };
-    const passphrase = randomUUID();
-    const value = "  " + randomUUID() + " $!\\ ";
-    const result = run(passphrase, value, randomUUID());
+    const passphrase = "/" + randomUUID();
+    const value = "/" + randomUUID() + " $!\\ ";
+    assert.notEqual(run(passphrase, randomUUID()).status, 0);
+    assert.ok(!existsSync(path.join(dir, "vault.meta.json")));
+    assert.ok(!existsSync(path.join(dir, "vault.enc.json")));
+    if (shell === bash) {
+      const empty = run("");
+      assert.notEqual(empty.status, 0);
+      assert.match(empty.stderr, /Entrada vazia/);
+    }
+    const result = run(passphrase, passphrase, value, randomUUID());
     assert.equal(result.status, 0);
     assert.match(result.stdout, /"count": 2/);
     assert.match(result.stdout, /"decrypted_checked": true/);
@@ -67,8 +81,28 @@ for (const shell of [bash, "pwsh"]) {
     assert.ok(getSecret({ vaultDir: dir, ref, passphrase }).value === value);
     assert.notEqual(run(randomUUID()).status, 0);
     assert.equal(run(passphrase).status, 0);
+    if (shell === bash) {
+      writeFileSync(refs, JSON.stringify({ schema_version: 1, refs: [{ ref: "vault://org/demo/extra" }] }));
+      const empty = run(passphrase, "");
+      assert.notEqual(empty.status, 0);
+      assert.match(empty.stderr, /Entrada vazia/);
+    }
   });
 }
+
+test("vault-refs rejeita campo value e notas com formato de chave antes de gerar comandos", (t) => {
+  const dir = makeTempVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const refs = path.join(dir, "vault-refs.json");
+  for (const invalid of [{ value: randomUUID() }, { notes: "sk-" + randomUUID() }]) {
+    writeFileSync(refs, JSON.stringify({ schema_version: 1, refs: [{ ref: "vault://org/demo/key", ...invalid }] }));
+    const res = spawnSync(process.execPath, [path.resolve(import.meta.dirname, "../setup/scripts/vault-refs.mjs"), refs], {
+      env: { ...process.env, AIHAUS_VAULT_DIR: dir }, encoding: "utf8",
+    });
+    assert.equal(res.status, 1);
+    assert.ok(!res.stdout && !res.stderr.includes(invalid.value ?? invalid.notes));
+  }
+});
 
 test("parseVaultRef valida formato vault://<scope>/<namespace>/<key> e bloqueia traversal", () => {
   const ok = parseVaultRef("vault://org/atlas/aws-prod");

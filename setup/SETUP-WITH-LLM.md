@@ -47,12 +47,12 @@ Prepare `~/.aihaus-agency/vault-refs.json` a partir do [exemplo](templates/vault
 
 Peça ao Titular para executar **um dos scripts interativos** na raiz do Studio, em terminal local privado e sem gravação da sessão.
 
-- PowerShell 7 — `pwsh -NoProfile -File ./setup/scripts/setup-vault.ps1`
+- PowerShell 7.3 ou superior — `pwsh -NoProfile -File ./setup/scripts/setup-vault.ps1`
 - Bash — `bash setup/scripts/setup-vault.sh`
 
 Para outro diretório privado, passe o caminho de `vault-refs.json` como primeiro argumento do script e defina `AIHAUS_VAULT_DIR` para o diretório do cofre. O padrão é `~/.aihaus-vault/`.
 
-Digite a senha mestra (mínimo de 8 caracteres) e cada valor somente quando solicitado, com entrada oculta. O script inicializa o cofre novo ou verifica o existente, cadastra apenas referências ausentes e limpa as variáveis temporárias ao sair. Em caso de erro, corrija a causa e execute novamente. O Titular confirma que `vault list` contém as referências esperadas e que o `vault doctor` final mostra `healthy` e `decrypted_checked: true`.
+Digite a senha mestra (mínimo de 8 caracteres) e cada valor somente quando solicitado, com entrada oculta. Para criar um cofre, confirme a senha uma segunda vez. Se as entradas divergirem, o script encerra sem criar o cofre. Para um cofre existente, digite a senha uma vez. O script cadastra apenas referências ausentes e limpa as variáveis temporárias ao sair. Em caso de erro, corrija a causa e execute novamente. O Titular confirma que `vault list` contém as referências esperadas e que o `vault doctor` final mostra `healthy` e `decrypted_checked: true`.
 
 Depois da confirmação, o agente pode consultar apenas os metadados em uma sessão sem a senha mestra.
 ```bash

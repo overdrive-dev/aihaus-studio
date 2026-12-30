@@ -31,7 +31,7 @@ Dev, Revisor, QA, CyberSec e Release são workers efêmeros. O SRE solicita um A
 
 Só o Titular pode ativar **Settings → Agent Session History**. Verifique `orca search --index-status --json` no host correto. Se `enabled` for falso, interrompa a auditoria de sessões e solicite a ativação. Aguarde o fim de `indexing` antes de avaliar a cobertura.
 
-Confirme com `orca search "<marcador-do-piloto>" --scope conversation --path "<caminho-absoluto-do-projeto>" --fresh --limit 5 --json`. A busca cobre as mensagens de usuário e agente e exclui a saída das ferramentas. O Otimizador cruza o histórico autorizado com L4 e envia apenas propostas neutras ao PO do setup.
+O filtro `--path` usa o caminho literal no host de execução. Repita-o para cada worktree autorizada, inclusive as que ficam fora da pasta do projeto. Confirme que o marcador aparece na sessão do worker com `orca search "<marcador-do-piloto>" --scope conversation --path "<caminho-absoluto-do-projeto>" --path "<caminho-absoluto-da-worktree>" --fresh --limit 5 --json`. A busca cobre as mensagens de usuário e agente e exclui a saída das ferramentas. O Otimizador cruza o histórico autorizado com L4 e envia apenas propostas neutras ao PO do setup.
 
 ## 4. Isolar integrações por bot e organização
 
@@ -49,8 +49,12 @@ node bin/aihaus-studio.mjs watchdog --state-file "<projeto-privado>/watchdog-sta
 
 Confira `persisted: true`. O arquivo começa apenas com históricos e horário de verificação. Alimente `flow_watch`, `hygiene_watch` e `capacity_watch` com o estado atual do projeto, preservando os históricos. Sem esses dados, o Vigia não detecta problemas da fila.
 
+Antes de agendar, crie um arquivo de teste separado, em um caminho com espaços, com o conteúdo `{"hygiene_watch":{"tasks":[{"id":"piloto","status":"doing","has_active_worker":false}]}}`. Execute uma vez `node "<studio>/bin/aihaus-studio.mjs" watchdog --state-file "<pasta de teste>/watchdog-state.json" --precheck` no shell de execução (no Windows, `cmd.exe`). Exija o alerta `ghost_doing` e saída `0`. Saída `1` pode indicar tanto um estado saudável quanto falha ao carregar o script. Confira a saída e os erros antes de usar o estado real.
+
+No Bash e no PowerShell 7.3+ com passagem padrão de argumentos nativos, use aspas simples no argumento inteiro de `--precheck` e duplas nos caminhos internos. Assim o Orca recebe as aspas duplas exigidas pelo `cmd.exe`.
+
 ```sh
-orca automations create --name "Vigia - <projeto>" --bot "PO - <projeto>" --trigger "*/15 * * * *" --precheck "node '<studio>/bin/aihaus-studio.mjs' watchdog --state-file '<projeto-privado>/watchdog-state.json' --precheck" --prompt "Trate os alertas do Vigia deste projeto"
+orca automations create --name "Vigia - <projeto>" --bot "PO - <projeto>" --trigger "*/15 * * * *" --precheck 'node "<studio>/bin/aihaus-studio.mjs" watchdog --state-file "<projeto-privado>/watchdog-state.json" --precheck' --prompt "Trate os alertas do Vigia deste projeto"
 orca automations create --name "Revisão diária" --bot "<otimizador>" --trigger daily --prompt "Audite as sessões autorizadas e L4, confira a poda e sincronize propostas neutras com o PO do setup"
 ```
 

@@ -18,10 +18,28 @@ function loadWorkflowV2() {
   return JSON.parse(readFileSync(WORKFLOW_V2_PATH, "utf8"));
 }
 
+const externalPolicies = new Set([
+  "core/governance/branches.md",
+  "core/governance/fluxo-enxuto.md",
+  "core/governance/ICM-GUIDE.md",
+  "core/governance/operacao-continua.md",
+  "core/governance/POLICY.md",
+]);
+
+function assertPolicyTargets(graph, files) {
+  const nodes = graph.nodes ?? graph.diagrams.flatMap((diagram) => diagram.nodes);
+  for (const node of nodes) {
+    for (const { file } of node.icm_binding?.policies ?? []) {
+      assert.ok(Object.hasOwn(files, file) || externalPolicies.has(file), `${node.id} → ${file}`);
+    }
+  }
+}
+
 for (const load of [loadJornada, loadWorkflowV2]) {
   test(`translateJornadaToIcm resolve todos os links relativos e âncoras de ${load.name}`, () => {
     const graph = load();
     const { files } = translateJornadaToIcm(graph);
+    assertPolicyTargets(graph, files);
     const broken = new Set();
     for (const [file, text] of Object.entries(files)) {
       if (!file.endsWith(".md")) continue;
@@ -36,11 +54,19 @@ for (const load of [loadJornada, loadWorkflowV2]) {
       }
     }
     assert.deepEqual([...broken], []);
-    assert.doesNotMatch(JSON.stringify(graph), /criticidade\.md/);
     assert.match(files["core/workflows/preflight.md"], /\]\(\.\.\/governance\/perfis-e-auto-melhoria\.md#/);
     assert.match(files["core/roles/reviewer.md"], /\]\(\.\.\/workflows\/tribunal\.md#process\)/);
   });
 }
+
+test("o teste de políticas rejeita um arquivo digitado errado mesmo quando vira texto externo", () => {
+  const graph = loadJornada();
+  const policy = graph.nodes.flatMap((n) => n.icm_binding?.policies ?? []).find((p) => p.file === "core/workflows/tribunal.md");
+  policy.file = "core/workflows/tribunall.md";
+  const { files } = translateJornadaToIcm(graph);
+  assert.ok(Object.values(files).some((text) => text.includes("tribunall (externo)")));
+  assert.throws(() => assertPolicyTargets(graph, files), /tribunall\.md/);
+});
 
 test("estrutura do fluxograma de jornada: entrada clara, losangos >=2 saídas rotuladas, zero órfãos", () => {
   const j = loadJornada();
