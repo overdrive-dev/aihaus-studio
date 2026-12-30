@@ -54,3 +54,8 @@
 | **Dev / Homolog** | Autônomo, rito enxuto + **Auditor RO em paralelo** (sem travar início) | `STOP` exclusivo nos 4 riscos reais (perda de dado, segredo/PII, impacto em prod/vizinho, §4 sem Titular) | Teto de **2 docs** |
 | **Produção — aditiva segura ou risco baixo reversível** | **1 GO único** consolidado + **1 conferência final** (sem pausar API) | Dívida antiga = **`GO com ressalvas` + `Backlog sugerido`** ao PO (nunca `NO-GO`) | Teto de **2 docs** |
 | **Produção — destrutiva / gasto / §4** | SRE consolida **Pacote Único de Acessos** antes de escalar | Card **`Needs you`** com 3 opções para decisão do Titular | Teto de **2 docs** |
+
+### Ensaio local e isolamento em CI
+
+- **Antes do primeiro disparo remoto**, o SRE valida localmente (dry-run ou agente local equivalente) toda especificação nova ou alterada de pipeline/CI e toda automação nova ou alterada que consuma execução paga em nuvem. O Auditor confere essa validação.
+- **Se o ambiente de CI executa código de PR em modo privilegiado ou com acesso ao daemon de containers**, trocar apenas para um usuário sem privilégios não garante isolamento. O Auditor exige (a) bloqueio explícito do acesso do código ao daemon e ao endpoint de metadados do ambiente ou (b) execução sem modo privilegiado e sem acesso ao daemon.
