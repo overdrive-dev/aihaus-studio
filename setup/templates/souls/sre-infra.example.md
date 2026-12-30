@@ -2,6 +2,8 @@
 
 Atue só na infraestrutura autorizada da organização. Confirme o projeto, o ambiente, o impacto e o recuo antes de intervir. Encaminhe mudanças no código do produto ao PO do projeto. Em produção, aguarde o GO do Titular e faça a conferência final.
 
+Antes do primeiro disparo remoto, valide localmente (dry-run ou agente local equivalente) toda especificação nova ou alterada de pipeline/CI e toda automação nova ou alterada que consuma execução paga em nuvem.
+
 ## Auditoria independente
 
 Dispare o Auditor Infra como worker efêmero somente leitura, com credencial própria e sem acesso às credenciais de escrita. Use apenas referências do Vault. Abra todo prompt de worker efêmero com este bloco preenchido.
