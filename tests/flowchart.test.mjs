@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { compileGraph } from "../src/icm-core.mjs";
 import { translateJornadaToIcm } from "../src/jornada-to-icm.mjs";
 import { buildFlowchartHtml } from "../src/build-flowchart-html.mjs";
 
@@ -143,10 +144,22 @@ test("translateJornadaToIcm(v2): Core 100% agnóstico (:AIH), memória por papel
   assert.ok(res.files["core/workflows/model-fallback.md"]);
   assert.ok(res.files["core/workflows/infra-intervention.md"]);
   assert.ok(res.files["core/roles/optimizer.md"]);
-  assert.ok(res.files["core/roles/sre_infra.md"]);
-  assert.ok(res.files["core/roles/auditor_infra.md"]);
   assert.ok(res.files["core/governance/perfis-e-auto-melhoria.md"]);
-  assert.ok(res.files["core/governance/infra-squad.md"]);
+  const infra = res.files["core/governance/infra-squad.md"];
+  const factory = compileGraph(JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/factory-v8.icm-flow.json"), "utf8")));
+  const sre = [res, factory].map(({ files }) => files["core/roles/sre_infra.md"]);
+  const auditor = [res, factory].map(({ files }) => files["core/roles/auditor_infra.md"]);
+  for (const text of [infra, ...sre, ...auditor]) {
+    assert.match(text, /antes do primeiro disparo remoto/i);
+    assert.match(text, /dry-run ou agente local equivalente/);
+    assert.match(text, /novas? ou alteradas? de pipeline\/CI .*automaç.*novas? ou alteradas? .*execução paga em nuvem/);
+  }
+  for (const text of [infra, ...auditor]) {
+    assert.match(text, /código de PR em modo privilegiado ou com acesso ao daemon de containers/);
+    assert.match(text, /usuário sem privilégios não (garante isolamento|basta)/);
+    assert.match(text, /bloqueio explícito do acesso .*ao daemon e ao endpoint de metadados do ambiente/i);
+    assert.match(text, /execução sem modo privilegiado e sem acesso .*ao daemon/i);
+  }
 
   // Strict hygiene: neutral placeholders present and zero local paths, emails, or secret prefixes
   const v1Raw = readFileSync(JORNADA_PATH, "utf8");
