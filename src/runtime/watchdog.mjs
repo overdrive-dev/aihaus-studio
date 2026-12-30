@@ -3,8 +3,45 @@
  * In dry-run mode, evaluates strictly read-only without persisting changes.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { listLinkedWorktrees } from "./gates.mjs";
+
+// A autorização é pontual. O cooldown de notificações nunca libera uma operação.
+export function checkWorktreeCapacity({ worktreePath, repo, config = {}, statfs = statfsSync }) {
+  if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error("--config: ficha inválida.");
+  const { min_free_gb: min = 10, max_worktrees: max = 4 } = config;
+  if (!Number.isSafeInteger(min) || min < 1) throw new Error("--config: min_free_gb deve ser inteiro positivo.");
+  if (!Number.isSafeInteger(max) || max < 1) throw new Error("--config: max_worktrees deve ser inteiro positivo.");
+  if (typeof worktreePath !== "string" || !worktreePath.trim() ||
+      (repo !== undefined && (typeof repo !== "string" || !repo.trim()))) {
+    throw new Error("Uso: watchdog --worktree <diretório existente> [--repo <repo>] [--config <ficha>]");
+  }
+
+  const result = {
+    path: path.resolve(worktreePath), min_free_gb: min, free_bytes: null,
+    max_worktrees: max, worktree_count: null, model_calls: 0, network_calls: 0,
+  };
+  const hold = (reason) => ({ ...result, ok: false, status: "hold", reason });
+  try {
+    const { bavail, bsize } = statfs(result.path, { bigint: true });
+    if (typeof bavail !== "bigint" || typeof bsize !== "bigint" || bavail < 0n || bsize <= 0n) return hold("disk_unavailable");
+    const bytes = bavail * bsize;
+    result.free_bytes = Number(bytes);
+    if (bytes < BigInt(min) * 1024n ** 3n) return hold("disk_low");
+  } catch {
+    return hold("disk_unavailable");
+  }
+  if (repo) {
+    try {
+      result.worktree_count = listLinkedWorktrees(repo).length;
+    } catch {
+      return hold("worktree_count_unavailable");
+    }
+    if (result.worktree_count >= max) return hold("worktree_limit");
+  }
+  return { ...result, ok: true, status: "clean" };
+}
 
 function sha256(obj) {
   return createHash("sha256").update(JSON.stringify(obj)).digest("hex");

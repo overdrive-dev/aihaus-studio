@@ -36,6 +36,22 @@ function assertPolicyTargets(graph, files) {
 }
 
 for (const load of [loadJornada, loadWorkflowV2]) {
+  test(`guarda e limpeza incremental no Core de ${load.name}`, () => {
+    const { files } = translateJornadaToIcm(load());
+    const soul = files["core/roles/templates/SOUL.md"];
+    assert.match(soul, /spec-check --spec-file/);
+    for (const text of [soul, files["core/workflows/worktree.md"], files["core/governance/perfis-e-auto-melhoria.md"]]) {
+      assert.match(text, /watchdog --worktree .*--repo .*--config/);
+      assert.match(text, /min_free_gb.*10 GB/);
+      assert.match(text, /max_worktrees.*4 auxiliares/);
+      assert.match(text, /hold.*ask.*Worker stopped without reporting.*retomar/);
+      assert.match(text, /cada rodada.*p02.*idle/);
+    }
+    const p02 = files["core/workflows/p02.md"];
+    assert.match(p02, /idle.*alterações locais.*commits não publicados.*worker ativo/);
+    assert.match(p02, /--input .*--execute --receipt-out/);
+  });
+
   test(`translateJornadaToIcm resolve todos os links relativos e âncoras de ${load.name}`, () => {
     const graph = load();
     const { files } = translateJornadaToIcm(graph);

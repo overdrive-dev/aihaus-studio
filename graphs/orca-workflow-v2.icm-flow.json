@@ -659,7 +659,7 @@
           "badge": null,
           "x": 760,
           "y": 1335,
-          "orca_action": "orca worktree create + chat isolado no Bot Dev — {{project}} (memória em .aihaus/memory/roles/dev.md)",
+          "orca_action": "watchdog --worktree com --repo antes de orca worktree create + chat isolado no Bot Dev — {{project}} (memória em .aihaus/memory/roles/dev.md)",
           "icm_binding": {
             "role": "dev",
             "workflow": "worktree",
@@ -995,7 +995,7 @@
           "badge": "TRAVA",
           "x": 760,
           "y": 2435,
-          "orca_action": "aihaus-studio p02 + orca worktree rm + baixa SM",
+          "orca_action": "aihaus-studio p02 por rodada + baixa SM após recibo final",
           "icm_binding": {
             "role": "scrum_master",
             "workflow": "p02",
@@ -1881,7 +1881,7 @@
           "badge": "LIMPEZA OBRIGATÓRIA",
           "x": 340,
           "y": 785,
-          "orca_action": "p02 + orca worktree rm + baixa como Cancelada",
+          "orca_action": "p02 + baixa como Cancelada após recibo",
           "icm_binding": {
             "role": "scrum_master",
             "workflow": "task-update",
@@ -2494,7 +2494,7 @@
           "badge": "LIMPEZA OBRIGATÓRIA",
           "x": 440,
           "y": 935,
-          "orca_action": "p02 + orca worktree rm + recibo L4",
+          "orca_action": "p02 + recibo L4",
           "icm_binding": {
             "role": "scrum_master",
             "workflow": "p02",

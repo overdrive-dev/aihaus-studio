@@ -110,6 +110,8 @@ No harness, use o [template do Watcher](templates/souls/watcher.example.md) para
 
 ## Fase 5 — Configurar o harness escolhido
 
+Inclua as regras comuns de `core/roles/templates/SOUL.md` do pacote compilado nas instruções dos bots, respeitando os limites de cada papel. Confira a [guarda de disco e limpeza incremental](../docs/ROUTINES-AND-GOVERNANCE.md#guarda-de-disco-e-limpeza-incremental). Na ficha de projeto, configure `min_free_gb` e `max_worktrees` se os padrões de 10 GB e 4 auxiliares não atenderem ao host.
+
 Abra o guia específico em `setup/harnesses/` e siga os passos para criar os bots/perfis dedicados, isolamento por worktree, portão humano e rotinas **somente do Piloto Ativo**:
 
 - Orca → `setup/harnesses/orca.md`

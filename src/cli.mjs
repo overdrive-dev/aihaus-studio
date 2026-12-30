@@ -23,7 +23,7 @@ import { checkSpec } from "./spec-check.mjs";
 import { resolveModel, validateModelHierarchy } from "./runtime/model-resolver.mjs";
 import { validateObservabilityConfig } from "./runtime/observability.mjs";
 import { scanMemory } from "./runtime/memory-prune.mjs";
-import { runWatchdog } from "./runtime/watchdog.mjs";
+import { checkWorktreeCapacity, runWatchdog } from "./runtime/watchdog.mjs";
 import { cleanupWorktreeP02, planBundle, testQueue, verifyBundle, verifyGate } from "./runtime/gates.mjs";
 import { createTask, initKanban, listTasks, moveTask, nextEligibleTask } from "./runtime/kanban.mjs";
 import { runIcmDoctor } from "./runtime/icm-doctor.mjs";
@@ -40,8 +40,10 @@ function parseArgs(argv) {
   for (let i = start; i < argv.length; i += 1) {
     const token = argv[i];
     if (!token.startsWith("--")) continue;
-    if (cmd === "diff-check" && token.startsWith("--config=")) {
-      flags.config = token.slice("--config=".length);
+    if ((cmd === "diff-check" && token.startsWith("--config=")) ||
+        (cmd === "watchdog" && /^--(?:config|worktree|repo)=/.test(token))) {
+      const index = token.indexOf("=");
+      flags[token.slice(2, index)] = token.slice(index + 1);
       continue;
     }
     const key = token.slice(2);
@@ -76,16 +78,18 @@ function readGraph(graphPath) {
   return JSON.parse(readFileSync(path.resolve(graphPath), "utf8"));
 }
 
-function readSensitivePaths(file) {
-  if (file === undefined) return [];
+function readProjectConfig(file) {
   if (typeof file !== "string" || !file) throw new Error("Uso: --config <project-config.json>");
-  let config;
   try {
-    config = readGraph(file);
+    return readGraph(file);
   } catch (err) {
     throw new Error(`--config: ${err instanceof SyntaxError ? "JSON inválido" : err.message}`);
   }
-  const paths = config?.sensitive_paths;
+}
+
+function readSensitivePaths(file) {
+  if (file === undefined) return [];
+  const paths = readProjectConfig(file)?.sensitive_paths;
   if (!Array.isArray(paths) || paths.some((p) => typeof p !== "string" || !p.trim() || /^substring:$/i.test(p.trim()))) {
     throw new Error("--config: sensitive_paths deve ser uma lista de padrões de texto não vazios.");
   }
@@ -512,6 +516,17 @@ export function main(argv) {
     }
 
     if (cmd === "watchdog") {
+      if (flags.worktree !== undefined || flags.repo !== undefined || flags.config !== undefined) {
+        if (flags.precheck || flags.input || flags["state-file"]) {
+          throw new Error("Use a guarda de worktree separadamente do Vigia periódico.");
+        }
+        const res = checkWorktreeCapacity({
+          worktreePath: flags.worktree, repo: flags.repo,
+          config: flags.config === undefined ? {} : readProjectConfig(flags.config),
+        });
+        print(res);
+        return res.ok ? 0 : 3;
+      }
       const snapshot = flags.input ? readGraph(flags.input) : null;
       const res = runWatchdog({
         stateFile: flags["state-file"] || null,
@@ -570,13 +585,15 @@ export function main(argv) {
     }
 
     if (cmd === "p02") {
-      if (!flags.repo || !flags.worktree || !flags["run-id"]) {
-        throw new Error("Uso: p02 --repo <dir> --worktree <dir> --run-id <id> [--receipt-out <file.json>] [--execute]");
+      if (!flags.repo || !flags.worktree || typeof flags["run-id"] !== "string" ||
+          (flags.execute && (flags.execute !== true || flags["dry-run"]))) {
+        throw new Error("Uso: p02 --repo <dir> --worktree <dir> --run-id <id> [--input <estado.json>] [--receipt-out <file.json> --execute]");
       }
       const res = cleanupWorktreeP02({
         repo: flags.repo,
         worktreePath: flags.worktree,
         runId: flags["run-id"],
+        snapshot: flags.input ? readGraph(flags.input) : null,
         receiptOut: flags["receipt-out"] || null,
         dryRun: !flags.execute,
         now: flags.now || new Date().toISOString(),
@@ -651,11 +668,12 @@ export function main(argv) {
         "model-resolve --hierarchy <file.json> --role <role> --input <state.json>",
         "memory-prune --repo <dir> [--org-dir <dir>] [--core-dir <dir>] [--precheck]",
         "watchdog (--state-file <file.json> | --input <snapshot.json>) [--dry-run] [--cooldown-minutes 60] [--precheck]",
+        "watchdog --worktree <diretório existente> [--repo <repo>] [--config <project-config.json>]",
         "verify-gate --input <gate.json> [--repo <dir>]",
         "plan-bundle --input <bundle.json>",
         "verify-bundle --repo <dir> --base <ref> --input <manifest.json> [--candidate HEAD]",
         "test-queue --state-file <queue.json> --operation <op> [--input <job.json>]",
-        "p02 --repo <dir> --worktree <dir> --run-id <id> [--receipt-out <file.json>] [--execute]",
+        "p02 --repo <dir> --worktree <dir> --run-id <id> [--input <estado.json>] [--receipt-out <file.json> --execute]",
         "kanban <init|create|move|list|next> --repo <dir>",
         "doctor --dir <compiled-icm-dir> [--strict]",
       ],

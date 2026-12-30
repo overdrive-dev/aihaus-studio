@@ -16,6 +16,38 @@
 - **Scrum Master / Vigia:** reposição de fila/pré-buffer (10 min) e eventos do rastreador (15 min).
 - **Release Manager / Tech Lead:** esteira de lotes (5–15 min, Complexo), fila local de testes (5 min) e limpeza segura de caches do host (6h, 0 tokens).
 
+## Guarda de disco e limpeza incremental
+
+Na ficha de projeto, `min_free_gb` e `max_worktrees` são inteiros positivos opcionais. Os padrões são 10 GB livres (10 × 1024³ bytes) e 4 worktrees auxiliares por repositório, suficientes para um Dev e o Tribunal 3/3. O teto inclui auxiliares ociosas e exclui o checkout principal. Ele é independente das vagas de cards no kanban.
+
+No host de execução, serialize a checagem e a criação de cada worktree, inclusive nos despachos automáticos. Meça a pasta pai já existente no volume de destino. Para instalar dependências, rodar build ou suíte pesada, confira a própria worktree antes de cada operação, omitindo `--repo` para testar só o disco.
+
+```sh
+aihaus-studio watchdog --worktree "<pasta-pai>" --repo "<repo>" --config "<ficha.json>"
+aihaus-studio watchdog --worktree "<worktree>" --config "<ficha.json>"
+```
+
+Sem `--config` valem os padrões. A guarda é local, somente leitura, sem IA e sem cooldown. Não combine com `--precheck` do Vigia periódico. O harness deve exigir saída 0 e `status: clean` antes de prosseguir. O limite de disco exato passa. Configuração inválida bloqueia com saída 2. Saída 3 traz `status: hold` e `reason`.
+
+| Motivo | Ação |
+| --- | --- |
+| `disk_low` | Suspenda novas worktrees e operações pesadas no volume. Libere espaço com segurança e meça novamente. |
+| `disk_unavailable` | Não foi possível medir. Confira caminho, montagem e acesso. |
+| `worktree_limit` | Aguarde vaga ou aplique `p02`. Evite novos despachos que criem worktrees. |
+| `worktree_count_unavailable` | Confira o repositório e o inventário Git antes de abrir outra worktree. |
+
+Em caso de bloqueio, preserve a branch e registre motivo, SHA e próximo passo em L4. Retire a tarefa parada de Fazendo. No Orca, o worker envia `orca orchestration ask` ao coordenador e encerra o turno aguardando resposta. Evite matar o processo ou fechar o chat, o que gera `Worker stopped without reporting`. O PO repete a guarda e só responde para retomar quando a operação estiver liberada. O worker reconfere a guarda e o SHA antes de continuar e envia `worker_done` ao terminar.
+
+### Limpeza por rodada com p02
+
+Assim que a rodada terminar, o Tech Lead identifica worktrees descartáveis de revisores ou de rodadas já encerradas. Bloqueie novos despachos ao alvo durante a operação. Confirme o término dos workers no harness, atualize as referências remotas e registre o estado atual em `hygiene_watch.worktrees` no arquivo privado do Vigia. Cada alvo precisa de um único registro com `run_id`, `path` absoluto canônico, `head_sha`, `idle: true` e `has_active_worker: false`. O CLI depende do inventário do harness e das referências Git locais. Na dúvida, preserve a pasta.
+
+```sh
+aihaus-studio p02 --repo "<repo>" --worktree "<alvo>" --run-id "<id>" --input "<estado.json>" --dry-run
+```
+
+Confira autorização, caminho e SHA do run. Atualize o estado imediatamente antes da execução e substitua `--dry-run` por `--execute --receipt-out "<novo-recibo.json>"`. O destino do recibo deve ser novo, em L4 fora da worktree. O comando preserva a branch, recusa alterações locais (inclusive não rastreados e ignorados), HEAD sem publicação comprovada em referência remota e execução sem confirmação de inatividade. Nunca force a remoção. Guarde cada recibo e confira `worktree_removed: true`. Só dê baixa no card após a limpeza final.
+
 ## Os 3 níveis de revisão
 
 | Nível | Critério objetivo | Conferência |

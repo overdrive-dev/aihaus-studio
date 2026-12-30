@@ -79,11 +79,13 @@ node bin/aihaus-studio.mjs observability-validate --config config.json # Watcher
 node bin/aihaus-studio.mjs model-resolve --hierarchy ~/.aihaus-agency/model-hierarchy.json --role dev --input state.json
 node bin/aihaus-studio.mjs memory-prune --repo <repo> [--org-dir <org>] [--core-dir <core>]
 node bin/aihaus-studio.mjs watchdog --state-file state.json --dry-run [--precheck] # --precheck: exit 0 = acordar LLM, 1 = silêncio
+node bin/aihaus-studio.mjs watchdog --worktree "<pasta-pai>" --repo "<repo>" --config config.json # antes de criar
+node bin/aihaus-studio.mjs watchdog --worktree "<wt>" --config config.json # antes de instalar, compilar ou testar em carga
 node bin/aihaus-studio.mjs verify-gate --input gate.json --repo <wt>
 node bin/aihaus-studio.mjs plan-bundle --input bundle.json
 node bin/aihaus-studio.mjs verify-bundle --repo <repo> --base origin/main --input manifest.json
 node bin/aihaus-studio.mjs test-queue --state-file queue.json --operation status --lane default
-node bin/aihaus-studio.mjs p02 --repo <repo> --worktree <wt> --run-id <id> --dry-run
+node bin/aihaus-studio.mjs p02 --repo <repo> --worktree <wt> --run-id <id> --input estado.json --dry-run
 node bin/aihaus-studio.mjs kanban <init|create|move|list|next> --repo <repo>
 node bin/aihaus-studio.mjs doctor --dir ~/.aihaus-agency/compiled-icm
 
@@ -92,6 +94,8 @@ npm test
 ```
 
 > Os testes opcionais de paridade com o antigo `aihaus-factory` em `tests/studio.test.mjs` são ignorados automaticamente em clones standalone.
+
+Veja como [configurar os limites, pausar e limpar por rodada](docs/ROUTINES-AND-GOVERNANCE.md#guarda-de-disco-e-limpeza-incremental). Só prossiga com a operação pesada se a guarda retornar `clean` e saída 0.
 
 ---
 

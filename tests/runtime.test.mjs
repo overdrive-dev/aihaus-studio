@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import childProcess, { spawnSync } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -10,7 +10,7 @@ import { checkSpec } from "../src/spec-check.mjs";
 import { resolveModel, validateModelHierarchy } from "../src/runtime/model-resolver.mjs";
 import { validateObservabilityConfig } from "../src/runtime/observability.mjs";
 import { scanMemory } from "../src/runtime/memory-prune.mjs";
-import { runWatchdog } from "../src/runtime/watchdog.mjs";
+import { checkWorktreeCapacity, runWatchdog } from "../src/runtime/watchdog.mjs";
 import { cleanupWorktreeP02, planBundle, testQueue, verifyBundle, verifyGate } from "../src/runtime/gates.mjs";
 import { createTask, initKanban, listTasks, moveTask, nextEligibleTask } from "../src/runtime/kanban.mjs";
 import { runIcmDoctor } from "../src/runtime/icm-doctor.mjs";
@@ -597,6 +597,60 @@ test("memory-prune: detecta teto >150 ln, stale Git commit, expirada, duplicata 
   }
 });
 
+test("watchdog: mede o destino, aceita o limiar exato e retém sem medição válida", () => {
+  const worktreePath = path.resolve("destino simulado");
+  const check = (blocks, config) => checkWorktreeCapacity({
+    worktreePath, config,
+    statfs(dir, opts) {
+      assert.equal(dir, worktreePath);
+      assert.equal(opts.bigint, true);
+      return { bavail: blocks, bfree: 100000000n, bsize: 4096n };
+    },
+  });
+  const limit = 10n * 1024n ** 3n / 4096n;
+  assert.equal(check(limit + 1n).ok, true);
+  assert.equal(check(limit).status, "clean");
+  assert.equal(check(limit - 1n).reason, "disk_low");
+  assert.equal(check(limit, { min_free_gb: 11 }).status, "hold");
+  assert.equal(check(0n).reason, "disk_low");
+  assert.equal(check(undefined).reason, "disk_unavailable");
+  for (const key of ["min_free_gb", "max_worktrees"]) {
+    for (const value of [null, 0, -1, 1.5, "10", true]) {
+      assert.throws(() => check(limit, { [key]: value }), new RegExp(key));
+    }
+  }
+});
+
+test("watchdog: teto por repositório conta auxiliares ociosas e só afeta novas aberturas", (t) => {
+  const dir = realpathSync(tempDir("capacidade "));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  const repo = path.join(dir, "repo");
+  mkdirSync(repo);
+  const git = initGitRepo(repo);
+  const args = { worktreePath: dir, repo, statfs: () => ({ bavail: 12n, bsize: 1024n ** 3n }) };
+  assert.equal(checkWorktreeCapacity(args).worktree_count, 0);
+  assert.equal(checkWorktreeCapacity(args).max_worktrees, 4);
+  git("worktree", "add", "--detach", path.join(dir, "revisor"), "HEAD");
+  assert.equal(checkWorktreeCapacity(args).ok, true);
+  const config = { max_worktrees: 1 };
+  assert.equal(checkWorktreeCapacity({ ...args, config }).reason, "worktree_limit");
+  assert.equal(checkWorktreeCapacity({ ...args, config, repo: undefined }).ok, true);
+  assert.equal(checkWorktreeCapacity({ ...args, repo: dir }).reason, "worktree_count_unavailable");
+
+  const file = path.join(dir, "config.json");
+  const cli = ["watchdog", "--worktree", dir, "--config", file];
+  writeFileSync(file, JSON.stringify({ min_free_gb: Number.MAX_SAFE_INTEGER }));
+  assert.equal(runCli(3, ...cli).reason, "disk_low");
+  assert.equal(runCli(3, "watchdog", `--worktree=${dir}`, `--config=${file}`).reason, "disk_low");
+  assert.match(runCli(2, "watchdog", "--worktree=").error, /--worktree/);
+  assert.match(runCli(2, ...cli, "--repo=").error, /--repo/);
+  assert.equal(runCli(3, ...cli, "--worktree", path.join(dir, "ausente")).reason, "disk_unavailable");
+  assert.match(runCli(2, ...cli, "--precheck").error, /separadamente/);
+  writeFileSync(file, JSON.stringify({ max_worktrees: "4" }));
+  assert.match(runCli(2, ...cli).error, /max_worktrees/);
+  assert.match(runCli(2, "watchdog", "--config=").error, /--config/);
+});
+
 test("watchdog: fluxo, higiene, capacidade/pipeline e cooldown em dry-run", () => {
   const dir = tempDir("aihaus-wd-");
   const stateFile = path.join(dir, "state.json");
@@ -733,13 +787,41 @@ test("gates: verifyGate, planBundle, verifyBundle, testQueue e p02 em Git real",
     assert.equal(claimed.job.priority, "prod");
 
     // p02 removes disposable worktree preserving branch + writes receipt
-    const wtDir = path.join(wtParent, "wt-run1");
+    const wtDir = path.join(realpathSync(wtParent), "wt-run1");
     git("worktree", "add", "-b", "aihaus/run1", wtDir, "main");
     const receiptPath = path.join(wtParent, "receipt.json");
-    const p02Res = cleanupWorktreeP02({ repo, worktreePath: wtDir, runId: "run1", receiptOut: receiptPath, dryRun: false });
+    const record = { run_id: "run1", path: wtDir, head_sha: git("rev-parse", "HEAD"), idle: true, has_active_worker: false };
+    const snapshot = { hygiene_watch: { worktrees: [record] } };
+    const args = { repo, worktreePath: wtDir, runId: "run1", receiptOut: receiptPath, dryRun: false, snapshot };
+    assert.throws(() => cleanupWorktreeP02(args), /não publicados/);
+    git("update-ref", "refs/remotes/origin/main", record.head_sha);
+    for (const change of [{ idle: false }, { has_active_worker: true }, { head_sha: baseSha }, { run_id: "outro" }]) {
+      assert.throws(() => cleanupWorktreeP02({ ...args, snapshot: { hygiene_watch: { worktrees: [{ ...record, ...change }] } } }), /idle/);
+    }
+    assert.throws(() => cleanupWorktreeP02({ ...args, snapshot: null }), /idle/);
+    assert.throws(() => cleanupWorktreeP02({ ...args, receiptOut: null }), /receipt-out/);
+    assert.throws(() => cleanupWorktreeP02({ ...args, receiptOut: path.join(wtDir, "recibo.json") }), /fora da worktree/);
+    const pending = path.join(wtDir, "pendente.txt");
+    writeFileSync(pending, "preservar");
+    assert.throws(() => cleanupWorktreeP02(args), /alterações locais/);
+    assert.equal(readFileSync(pending, "utf8"), "preservar");
+    assert.equal(existsSync(receiptPath), false);
+    rmSync(pending);
+    writeFileSync(path.join(wtDir, "README.md"), "alterado");
+    git("-C", wtDir, "add", "README.md");
+    assert.throws(() => cleanupWorktreeP02(args), /alterações locais/);
+    git("-C", wtDir, "restore", "--staged", "--worktree", "README.md");
+    const input = path.join(wtParent, "estado.json");
+    writeFileSync(input, JSON.stringify(snapshot));
+    const cmd = ["p02", "--repo", repo, "--worktree", wtDir, "--run-id", "run1", "--input", input];
+    assert.equal(runCli(0, ...cmd).worktree_removed, false);
+    assert.match(runCli(2, ...cmd, "--receipt-out", receiptPath, "--execute", "false").error, /Uso/);
+    assert.equal(existsSync(wtDir), true);
+    const p02Res = runCli(0, ...cmd, "--receipt-out", receiptPath, "--execute");
     assert.equal(p02Res.worktree_removed, true);
     assert.equal(existsSync(wtDir), false);
     assert.equal(existsSync(receiptPath), true);
+    assert.equal(JSON.parse(readFileSync(receiptPath)).head_sha, record.head_sha);
     assert.ok(git("branch", "--list", "aihaus/run1").includes("aihaus/run1"));
   } finally {
     rmSync(wtParent, { recursive: true, force: true, maxRetries: 3 });

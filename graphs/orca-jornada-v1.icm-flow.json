@@ -472,7 +472,7 @@
       "branch_tags": ["all", "new_task"],
       "x": 760,
       "y": 1365,
-      "orca_action": "orca worktree create + worker-start (codex/claude) + test-queue CLI",
+      "orca_action": "watchdog --worktree com --repo antes de orca worktree create + worker-start (codex/claude) + test-queue CLI",
       "open_question": null,
       "icm_binding": {
         "role": "dev",
@@ -628,7 +628,7 @@
       "branch_tags": ["all", "new_task"],
       "x": 760,
       "y": 1880,
-      "orca_action": "aihaus-factory p02 + orca worktree rm + baixa SM",
+      "orca_action": "aihaus-studio p02 por rodada + baixa SM após recibo final",
       "open_question": null,
       "icm_binding": {
         "role": "scrum_master",

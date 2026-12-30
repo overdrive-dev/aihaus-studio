@@ -97,6 +97,13 @@ function renderRoleOrWorkflowMd({ title, policies, processLines, outputs }) {
   return lines.join("\n") + "\n";
 }
 
+const DISK_GUARD = [
+  "Antes de abrir cada worktree, execute `aihaus-studio watchdog --worktree \"<pasta-pai-existente>\" --repo \"<repo>\" --config \"<ficha>\"` no host de destino. Serialize a conferência e a abertura por repositório. O teto `max_worktrees` é 4 auxiliares, incluindo ociosas, fora o checkout principal.",
+  "Antes de instalar dependências, rodar build ou suíte pesada, repita na própria worktree sem `--repo`. Exija saída 0 e `clean`. O mínimo `min_free_gb` é 10 GB (1024³ bytes por GB). Disco insuficiente ou não mensurável gera `hold`.",
+  "Em `hold` ou erro, suspenda a operação e avise o PO. O worker registra SHA e próximo passo, envia `ask` e encerra o turno aguardando resposta. Preserve a branch e retire a tarefa de Fazendo. Nunca mate a sessão (evite `Worker stopped without reporting`). Só responda para retomar após nova checagem verde.",
+];
+const ROUND_CLEANUP = "Ao fim de cada rodada, o Tech Lead aplica `p02` às worktrees descartáveis `idle` de revisores ou rodadas encerradas, sem esperar a baixa do card. Preserve branch e recibo L4 por remoção. Nunca remova com alterações locais, commits não publicados, worker ativo ou estado incerto.";
+
 function buildProfilesAndSelfImprovementPolicy() {
   return [
     "# Perfis de projeto, memória por papel e melhoria recursiva",
@@ -135,6 +142,12 @@ function buildProfilesAndSelfImprovementPolicy() {
     "- **Pré-buffer e zero fantasma:** mantenha 2–3 cards refinados prontos em projetos Padrão/Complexo; só fica em *Fazendo* se houver execução ativa agora.",
     "- **Worktree híbrida:** abra Chat/Task na entrada; crie a pasta Git isolada somente após Refinamento e 2 Peneiras.",
     "- **Limpeza obrigatória:** nenhum card vai para *Concluído* sem apagar a pasta descartável e gravar o comprovante.",
+    "",
+    "## Guarda de disco e limpeza incremental",
+    "",
+    ...DISK_GUARD,
+    "A ficha de projeto aceita inteiros positivos para os dois limites. Ao atingir o teto, aguarde vaga ou faça a limpeza segura. As operações em worktrees existentes continuam sujeitas à guarda de disco.",
+    ROUND_CLEANUP,
     "",
     "## Anti-Chute e auto-correção",
     "",
@@ -341,6 +354,14 @@ export function translateJornadaToIcm(input) {
     const outSeen = new Set();
     const outputs = [];
     const processLines = [];
+    if (kind === "workflow" && key === "worktree") {
+      processLines.push(...DISK_GUARD.map((line) => "- " + line), "- " + ROUND_CLEANUP);
+    }
+    if (kind === "workflow" && key === "p02") {
+      processLines.push("- " + ROUND_CLEANUP,
+        "- Bloqueie novos despachos ao alvo e confirme o fim dos workers no harness. Atualize as referências remotas e `hygiene_watch.worktrees` em L4 (run_id, path absoluto, head_sha, idle verdadeiro, has_active_worker falso).",
+        "- Simule `aihaus-studio p02 --repo \"<repo>\" --worktree \"<alvo>\" --run-id <id> --input \"<estado.json>\"`. Reconfira o estado e, se autorizado, repita com `--execute --receipt-out \"<recibo-novo.json>\"` fora da worktree. Nunca force. A limpeza parcial não encerra o card.");
+    }
 
     for (const n of groupNodes) {
       for (const p of n.icm_binding?.policies ?? []) {
@@ -388,10 +409,22 @@ export function translateJornadaToIcm(input) {
     "Abra [o índice do núcleo]({{core_context}}) e siga o link direto para o contrato L2 do papel ou etapa atual.",
     "Leia o contrato do papel (C1), as regras da organização em `.aihaus/orgs/<org>/README.md` (C2), `.aihaus/config.json` (C3) e `.aihaus/memory/roles/{{role}}.md` (C4).",
     "Antes de cada disparo de worker efêmero, valide o prompt com `aihaus-studio spec-check --spec-file <arquivo>`. Bloqueie o disparo em caso de falha.",
+    "Antes de criar worktree, instalar dependências, compilar ou testar em carga, siga a guarda de disco em `core/workflows/worktree.md`. Aplique `core/workflows/p02.md` ao fim de cada rodada.",
     "Consulte políticas L3 sob demanda. Fatos e histórico vivem no estado externo L4 fora do repositório.",
     "Publicação, merge automático e deploy automático permanecem desativados sem autorização explícita.",
   ].join("\n") + "\n";
   files["core/roles/templates/AGENTS.md"] = l0Md;
+  files["core/roles/templates/SOUL.md"] = [
+    "## Regras comuns de despacho e capacidade",
+    "",
+    "Respeite os limites do papel. Para cada despacho autorizado, valide o prompt final com `aihaus-studio spec-check --spec-file \"<arquivo>\"`. Exija saída 0, C1 a C4 e `Lições novas para memória do papel` no `worker_done`.",
+    "",
+    ...DISK_GUARD,
+    "",
+    ROUND_CLEANUP,
+    "Siga `core/workflows/p02.md` para simular, executar e conferir o recibo.",
+    "",
+  ].join("\n");
 
   const ctxLines = [
     "# Índice do núcleo (rascunho agnóstico derivado do fluxograma)",
