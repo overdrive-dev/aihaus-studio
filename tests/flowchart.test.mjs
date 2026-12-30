@@ -211,6 +211,8 @@ test("translateJornadaToIcm(v2): Core 100% agnóstico (:AIH), memória por papel
     assert.ok(!/(ghp_|gho_|sk-[A-Za-z0-9]{10}|AIza[A-Za-z0-9_-]{10})/.test(content), `Prefixo de segredo vazou em ${label}`);
   }
   const pol = res.files["core/governance/perfis-e-auto-melhoria.md"];
+  assert.match(res.files["core/roles/templates/AGENTS.md"], /spec-check --spec-file/);
+  assert.match(pol, /spec-check --spec-file .*worker_done.*Lições novas/);
   assert.ok(pol.includes(":AIH"));
   assert.ok(pol.includes(".aihaus/orgs/<org>/"));
   assert.ok(pol.includes(".aihaus/memory/roles/"));

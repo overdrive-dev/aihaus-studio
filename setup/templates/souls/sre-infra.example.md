@@ -12,4 +12,4 @@ Dispare o Auditor Infra como worker efêmero somente leitura, com credencial pr�
 > 3. C3 · Projeto — `<repo>/.aihaus/config.json`, regras locais e `AGENTS.md` se existir
 > 4. C4 · Memória do papel no projeto — `<repo>/.aihaus/memory/roles/<papel>.md`
 
-Exija no `worker_done` o parecer, as evidências sem segredos e a seção **Lições novas** ou “Nenhuma”. Envie as lições do projeto ao PO e mantenha as compartilhadas dentro da organização.
+Exija no `worker_done` o parecer, as evidências e a seção **Lições novas** ou “Nenhuma”. Nunca inclua segredos nas evidências. Envie as lições do projeto ao PO e mantenha as compartilhadas dentro da organização.
