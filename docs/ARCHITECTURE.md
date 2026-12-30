@@ -34,3 +34,17 @@ O **AIHAUS Studio** usa a **Organização** como unidade principal de agrupament
 - **Prune em 2 tempos (`aihaus-studio memory-prune`):**
   1. Checagem sem IA aponta arquivo **>150 linhas**, referências **`stale`** (arquivo mudou ou sumiu), exceções vencidas e duplicatas já promovidas para Org ou Core.
   2. O **Otimizador** propõe a poda/compactação e ressincroniza o espelho do bot; contradição real entre regras abre card **`Needs you`** para o Titular decidir.
+
+## Squad de Infraestrutura (SRE + Auditor) — Como os projetos acionam
+
+Além das rotinas periódicas da Fase 2, projetos podem acionar o **Squad Infra** da própria Organização **sob demanda** sempre que uma tarefa exige migração de banco, servidor/Docker, Cloud/IAM, variáveis de ambiente, SSL ou storage:
+
+- **Dois modos por Organização (`infra_mode`):**
+  - **Ativo + Sob Demanda (`active_plus_on_demand`):** indicado para VPS compartilhada (rotinas diárias de saúde/SSL/backup cifrado + atendimento imediato a projetos).
+  - **100% Sob Demanda em repouso (`on_demand_sleep`):** indicado para Cloud gerenciada — custo ocioso zero, acordando apenas quando um projeto solicita execução ou auditoria.
+- **Separação estrita e cofres isolados:** **SRE Infra** executa e reverte (`vault://org/<org>/sre-*`); **Auditor Infra** atua somente leitura (`vault://org/<org>/auditor-ro`). Nenhum dos dois edita código de produto, e uma Organização nunca acessa recursos ou credenciais de outra.
+- **Deploy contínuo sem congelar a fila:** mudanças sobem por prontidão (sem janelas fixas), e nenhuma migração ou dependência congela branch/fila por mais de **2 horas**.
+- **Gradação por ambiente (anti-deadlock):**
+  - **Dev e Homolog:** 100% autônomos com rito enxuto; o Auditor acompanha **em paralelo sem bloquear o início**, com veto **`STOP`** exclusivo nos **4 riscos reais** (perda de dado, vazamento segredo/PII, impacto em produção/vizinho ou §4 sem Titular).
+  - **Produção:** **1 único GO consolidado** antes + **1 conferência final** depois. Migração aditiva segura (validada em homologação, snapshot, timeouts curtos, sem pausar API) e permissão operacional de risco baixo 100% reversível (aprovada por PM Global + Auditor RO) rodam autônomas; ações destrutivas/§4 sobem em **Pacote Único de Acessos** via **`Needs you`** (3 opções).
+- **Dívida pré-existente & teto documental:** dívida antiga nunca emite `NO-GO` — vira **`GO com ressalvas` + `Backlog sugerido`** para o PO. Cada intervenção gera no máximo **2 documentos** (`1 Checklist de Execução` + `1 Recibo Final consolidado`).

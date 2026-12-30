@@ -30,6 +30,7 @@ const WORKFLOW_LABELS = {
   "role-memory": "Memória por Papel no Projeto e Sobreposição",
   "agent-routines": "Rotinas Agendadas dos Agentes",
   "model-fallback": "Hierarquia, Cota e Backup de Modelos",
+  "infra-intervention": "Infra Sob Demanda (SRE + Auditor)",
 };
 
 const ILLUSTRATIVE_NODE_IDS = new Set(["a_ex_atlas", "a_ex_studio", "a_ex_commerce", "a_ex_personal"]);
@@ -219,6 +220,49 @@ function buildProfilesAndSelfImprovementPolicy() {
   ].join("\n");
 }
 
+function buildInfraSquadPolicy() {
+  return [
+    "# Squad de Infraestrutura (SRE + Auditor) — Sob Demanda & Contínuo",
+    "",
+    "Política normativa 100% agnóstica para acionamento e governança de infraestrutura por projetos dentro de cada Organização.",
+    "",
+    "## Separação, isolamento e dois modos",
+    "",
+    "- **Par inseparável:** **SRE Infra** executa e reverte mudanças; **Auditor Infra** audita em modo **somente leitura (RO)** com credencial separada (`vault://org/<org>/auditor-ro` ≠ `vault://org/<org>/sre-write`). Nenhum dos dois edita código de produto.",
+    "- **Isolamento rígido por Organização:** cada Org possui seus próprios refs no Vault; agentes de uma Org nunca acessam credenciais, servidores ou ambientes de outra.",
+    "- **Dois modos de operação:**",
+    "  1. **Ativo + Sob Demanda (ex.: VPS compartilhada):** rotinas de saúde/SSL/backup cifrado na Fase 2 + atendimento imediato a demandas de projetos.",
+    "  2. **100% Sob Demanda em repouso (ex.: Cloud gerenciada):** permanece em repouso com custo ocioso zero e acorda apenas quando um projeto solicita intervenção ou auditoria.",
+    "- **Deploy contínuo sem janelas fixas:** mudanças sobem por ordem de prontidão após passar nos gates; nenhuma migração ou dependência congela a fila ou branch por mais de **2 horas**.",
+    "",
+    "## Acionamento sob demanda e gradação por ambiente",
+    "",
+    "Projetos acionam o **Squad Infra** via **PM Global** sempre que a tarefa envolve migração de banco, servidor/container, Cloud/IAM, variáveis de ambiente, SSL ou storage (antecipando acessos §4 na Análise Prévia).",
+    "",
+    "- **Dev e Homolog (100% autônomos + Auditor em paralelo):** rito enxuto (snapshot padrão, pausa breve, aplicar, `/health` e correção para frente se falhar). O Auditor acompanha **em paralelo sem travar o início** e emite veto **`STOP`** exclusivamente nos **4 riscos objetivos**:",
+    "  1. Perda ou corrupção real de dados.",
+    "  2. Vazamento real de segredo ou PII.",
+    "  3. Impacto comprovado em produção ou serviço vizinho.",
+    "  4. Ação reservada ao Titular (§4) sem aprovação prévia.",
+    "- **Produção (1 GO único + 1 conferência final):** substitui múltiplos GOs por **1 único GO consolidado** antes da execução + **1 conferência final** após subir (snapshot, recuo pronto e `/health`).",
+    "",
+    "## Autonomia segura em produção vs Peneira 2",
+    "",
+    "- **Rodam de forma autônoma (sem escalar ao Titular):**",
+    "  - **Migração aditiva segura** validada em homologação (tabela nova, coluna `NULL` opcional, índice concorrente, RLS ainda sem uso), com snapshot automático, `lock_timeout` e `statement_timeout` curtos, sem pausar a API.",
+    "  - **Permissão operacional de risco baixo e 100% reversível** dentro de missão já aprovada (somente leitura, redução de privilégio ou ajuste sem ampliar alvo/prazo), aprovada por **PM Global + Auditor RO** com backup do estado anterior.",
+    "- **Sobem para `Needs you` (Peneira 2, 3 opções) em Pacote Único de Acessos:** `DROP`, alteração destrutiva de coluna/tipo em uso, backfill pesado, parada real da API, gasto novo ou credencial externa nova. Antes de escalar, o SRE lista e simula **todas** as permissões (leitura, escrita, recuo e retirada) em um único pacote para evitar bloqueios `403` no meio da tarefa.",
+    "",
+    "## Dívida pré-existente, Delta-Only e teto de 2 docs",
+    "",
+    "- **Dívida pré-existente nunca emite `NO-GO`:** achados já existentes e não agravados pela mudança geram **`GO com ressalvas`** + linha `Backlog sugerido: [título curto | origem | recurso | risco]` enviada ao PO em paralelo.",
+    "- **Delta-Only na 2ª rodada em diante:** o Auditor revalida apenas o fechamento do bloqueio crítico anterior ou risco crítico novo — sem abrir novas exigências não críticas.",
+    "- **Limite de escopo:** pareceres e itens de backlog restringem-se a riscos técnicos/infra; nunca alteram regra de negócio unilateralmente.",
+    "- **Teto duro de 2 documentos por intervenção:** no máximo **`1 Checklist de Execução`** (1 página) + **`1 Recibo Final consolidado`** (sem adendos nem manifestos paralelos em cadeia).",
+    "",
+  ].join("\n");
+}
+
 function normalizeToDiagrams(input) {
   if (input?.kind === "multi_flowchart" && Array.isArray(input.diagrams)) {
     return input.diagrams;
@@ -379,7 +423,9 @@ export function translateJornadaToIcm(input) {
   if (isMulti) {
     const policyMd = buildProfilesAndSelfImprovementPolicy();
     files["core/governance/perfis-e-auto-melhoria.md"] = policyMd;
-    ctxLines.push("", "[Perfis e Auto-melhoria](governance/perfis-e-auto-melhoria.md)");
+    const infraMd = buildInfraSquadPolicy();
+    files["core/governance/infra-squad.md"] = infraMd;
+    ctxLines.push("", "[Perfis e Auto-melhoria](governance/perfis-e-auto-melhoria.md) · [Squad Infra](governance/infra-squad.md)");
   }
   files["core/CONTEXT.md"] = ctxLines.join("\n") + "\n";
 
@@ -522,6 +568,17 @@ export function translateJornadaToIcm(input) {
       critical_floor_inviolable: true,
       return_when_normalized: "primary_normalized",
       extra_cost_allowed: false,
+    },
+    infra_squad_contract: {
+      roles: ["sre_infra", "auditor_infra"],
+      separation: "sre_writes_auditor_read_only_no_product_code",
+      modes: ["active_plus_on_demand", "on_demand_sleep"],
+      dev_staging: "autonomous_parallel_stop_only_4_real_risks",
+      production: "single_consolidated_go_plus_final_check",
+      stop_4_real_risks: ["data_loss_or_corruption", "secret_or_pii_leak", "prod_or_neighbor_impact", "unapproved_owner_gate_s4"],
+      preexisting_debt: "go_with_notes_plus_backlog_sugerido",
+      doc_cap_per_intervention: 2,
+      branch_freeze_max_hours: 2,
     },
     ...(input?.decisions_summary ? { decisions_summary: input.decisions_summary } : {}),
     ...(isMulti

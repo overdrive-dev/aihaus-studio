@@ -10,6 +10,7 @@
       "id": "atlas",
       "name": "Atlas",
       "org_mode": "org_multi",
+      "infra_mode": "on_demand_sleep",
       "owner_prefix": "OWN:",
       "horizontal_agents": ["sre_infra", "auditor_infra"],
       "projects": [
@@ -28,6 +29,7 @@
       "id": "studio",
       "name": "Studio",
       "org_mode": "org_multi",
+      "infra_mode": "active_plus_on_demand",
       "owner_prefix": ":AIH",
       "horizontal_agents": ["sre_infra", "auditor_infra"],
       "projects": [
@@ -46,6 +48,7 @@
       "id": "commerce",
       "name": "Commerce",
       "org_mode": "isolado",
+      "infra_mode": "none",
       "owner_prefix": ":AIH",
       "horizontal_agents": [],
       "projects": [
@@ -64,6 +67,7 @@
       "id": "pessoal",
       "name": "Pessoal",
       "org_mode": "isolado",
+      "infra_mode": "none",
       "owner_prefix": ":AIH",
       "horizontal_agents": [],
       "projects": [

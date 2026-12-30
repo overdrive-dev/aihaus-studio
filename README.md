@@ -4,7 +4,7 @@ Boilerplate **standalone, offline e agnóstico de harness** para montar, visuali
 
 - **Zero dependências NPM** (Node.js 22+).
 - **Fluxograma visual editável** em HTML único offline (`dist/aihaus-workflow-v2.html`), traduzível automaticamente para instruções estruturadas no estilo ICM (`core/` + `adapters/`).
-- **Arquitetura em 4 camadas** (`Core → Organização → Projeto → Papel-no-Projeto`), com suporte a organizações multi-projeto com agentes horizontais (ex.: SRE + Auditor Infra) e organizações isoladas.
+- **Arquitetura em 4 camadas** (`Core → Organização → Projeto → Papel-no-Projeto`), com suporte a organizações multi-projeto com agentes horizontais (**Squad Infra: SRE escreve + Auditor RO isolado**, em modo **Ativo + Sob Demanda** ou **Cloud em Repouso**, com gradação Dev/Homolog × Prod e teto de 2 docs) e organizações isoladas.
 - **Vault local cifrado de senhas e chaves de API** (`scrypt` + `AES-256-GCM`), totalmente local na máquina e isolado dos agentes.
 - **Runtime completo zero-IA integrado (`src/runtime/`)**: `diff-check`, `model-validate`/`model-resolve`, `memory-prune`, `watchdog`, `verify-gate`, `plan-bundle`/`verify-bundle`, `test-queue`, `p02`, `kanban` e `doctor` — **não depende mais de nenhum outro repositório**.
 - **Setup guiado por LLM (`setup/SETUP-WITH-LLM.md`)** para que o seu próprio agente entreviste você, inicialize o Vault local e adapte o blueprint para o harness que você usa.
@@ -34,15 +34,15 @@ Cole este prompt no seu agente preferido:
 
 ---
 
-## O que vem pronto nas 7 abas do workflow (`v3.0.0`)
+## O que vem pronto nas 7 abas do workflow (`v3.1.0`)
 
 | Aba | O que cobre |
 | --- | --- |
-| `1. Jornada & Entrada` | Do pedido do Titular até a entrega limpa, incluindo Acompanhamento sem gastar workers, Atualização, 2 Peneiras, Diff Check e Via Rápida |
+| `1. Jornada & Entrada` | Do pedido do Titular até a entrega limpa, incluindo Acompanhamento sem gastar workers, Atualização, 2 Peneiras, Diff Check, Via Rápida e acionamento **Squad Infra sob demanda (SRE + Auditor RO)** |
 | `2. Atualização de Tarefa` | Ajuste pequeno vs mudança grande em andamento, homologação, concluído (nova tarefa vinculada), pausa e cancelamento |
 | `3. Fluxo de Status` | 6 etapas base + extras de perfil (`Pré-buffer`, `Homologação / Lote`) + desvios laterais e `Via Rápida` |
-| `4. Regras, Perfis & Ciclos` | 6 colunas: **A)** Fila · **B)** Perfis · **C)** Ciclos 1/2/3+ · **D)** Tribunal × Via Rápida · **E)** Prune & Conflito de Memória · **F)** Cota & Backup de Modelos |
-| `5. Rotinas por Agente` | Tarefas agendadas por escopo (**Global** → **Org Horizontal** → **Projeto**), distinguindo Piloto Ativo vs Fase 2 |
+| `4. Regras, Perfis & Ciclos` | 7 colunas: **A)** Fila · **B)** Perfis · **C)** Ciclos 1/2/3+ · **D)** Tribunal × Via Rápida · **E)** Prune & Conflito de Memória · **F)** Cota & Backup de Modelos · **G)** Squad Infra (Dev/Homolog paralelo × Prod 1 GO + Pacote Único) |
+| `5. Rotinas por Agente` | Tarefas agendadas por escopo (**Global** → **Org Horizontal** → **Projeto**) + intervenção **Squad Infra sob demanda**, distinguindo Piloto Ativo vs Fase 2 |
 | `6. Motor: Vigia & Otimizador` | Funcionamento detalhado do Vigia silencioso (zero IA em rodada limpa) e do Otimizador diário (aprovação humana obrigatória) |
 | `7. Core × Org × Projeto & Memória` | As 4 camadas + Vault local cifrado + 4 exemplos de organização + aprendizado em 3 alcances + Prune/Precedência |
 

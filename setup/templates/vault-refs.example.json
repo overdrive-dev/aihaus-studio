@@ -24,6 +24,13 @@
       "notes": "Acesso operacional do SRE Infra (org Atlas)"
     },
     {
+      "ref": "vault://org/atlas/auditor-ro",
+      "kind": "token",
+      "env_hint": "CLOUD_AUDITOR_RO_TOKEN",
+      "expires_at": "2027-03-01",
+      "notes": "Acesso somente leitura isolado do Auditor Infra (nunca compartilha chave do SRE)"
+    },
+    {
       "ref": "vault://project/portal/smtp",
       "kind": "password",
       "env_hint": "SMTP_PASSWORD",

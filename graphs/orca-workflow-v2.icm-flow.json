@@ -2,9 +2,9 @@
   "schema_version": 2,
   "kind": "multi_flowchart",
   "meta": {
-    "name": "AIHAUS Studio — Software House Standalone (v3.0)",
-    "version": "3.0.0",
-    "description": "Repositório único standalone (v3.0): 7 fluxogramas editáveis, ICM, Vault local cifrado e runtime zero-IA integrado (diff-check, model-resolver, memory-prune, watchdog, verify-gate, bundles, test-queue, p02, kanban, doctor).",
+    "name": "AIHAUS Studio — Software House Standalone (v3.1)",
+    "version": "3.1.0",
+    "description": "Repositório único standalone (v3.1): 7 fluxogramas editáveis, ICM, Squad Infra sob demanda (SRE + Auditor RO), Vault local cifrado e runtime zero-IA integrado (diff-check, model-resolver, memory-prune, watchdog, verify-gate, bundles, test-queue, p02, kanban, doctor).",
     "layout": "vertical"
   },
   "decisions_summary": {
@@ -152,6 +152,25 @@
       "critical_floor_inviolable": true,
       "extra_cost_allowed": false,
       "return_when_normalized": "primary_normalized"
+    },
+    "infra_squad_policy": {
+      "pair_separation": "sre_writes_auditor_read_only_never_edit_product_code",
+      "org_isolation": "strict_per_org_vault_refs_sre_vs_auditor_ro",
+      "operation_modes": [
+        "active_scheduled_plus_on_demand_vps",
+        "on_demand_sleep_zero_idle_cost_cloud"
+      ],
+      "deploy_cadence": "continuous_by_readiness_no_fixed_windows",
+      "branch_freeze_max_hours": 2,
+      "dev_staging_mode": "autonomous_lean_rite_auditor_parallel_stop_only_4_real_risks",
+      "prod_mode": "single_consolidated_go_plus_final_check",
+      "prod_autonomous_exceptions": [
+        "safe_additive_migration_with_snapshot_and_short_timeouts",
+        "low_risk_100pct_reversible_permission_approved_by_pm_global"
+      ],
+      "preexisting_debt_policy": "go_with_notes_plus_backlog_sugerido_never_nogo",
+      "doc_cap_per_intervention": 2,
+      "access_package_policy": "single_complete_access_package_before_escalating_needs_you"
     }
   },
   "diagrams": [
@@ -436,7 +455,7 @@
           "id": "j_analise",
           "shape": "action",
           "label": "Análise Prévia (só leitura)",
-          "sublabel": "Lê código, regras do projeto e escolhe trilha do perfil",
+          "sublabel": "Lê código, regras, banco/migrações e infra antes de codar (Pacote Único se §4)",
           "actor": "Tech Lead — {{project}} · Bot",
           "actor_color": "#10b981",
           "profiles": [
@@ -458,7 +477,7 @@
                 "why": "Aplicar rigor proporcional ao perfil (Simples, Padrão ou Complexo)."
               }
             ],
-            "process_step": "Lê código e regras do projeto sem editar nada e identifica o perfil do projeto.",
+            "process_step": "Lê código, regras de negócio, migrações de banco e dependências de infraestrutura antes de abrir worktree; se exigir acesso ou ação §4, antecipa o Pacote Único de Acessos antes do código.",
             "output_artifact": {
               "artifact": "Checklist de análise prévia",
               "location": "Estado externo L4",
@@ -939,7 +958,7 @@
           ],
           "badge": null,
           "x": 760,
-          "y": 2130,
+          "y": 2295,
           "orca_action": "verify-bundle (Complexo) + merge/deploy autorizado",
           "icm_binding": {
             "role": "release_manager",
@@ -973,7 +992,7 @@
           ],
           "badge": "TRAVA",
           "x": 760,
-          "y": 2270,
+          "y": 2435,
           "orca_action": "aihaus-studio p02 + orca worktree rm + baixa SM",
           "icm_binding": {
             "role": "scrum_master",
@@ -1007,7 +1026,7 @@
           ],
           "badge": null,
           "x": 760,
-          "y": 2410,
+          "y": 2575,
           "orca_action": "PO consolida e responde via PM Global",
           "icm_binding": {
             "role": "po",
@@ -1109,6 +1128,70 @@
             ],
             "process_step": "Mantém a fila andando, destrava frentes paradas e aciona PO/SM quando surge evento ou vaga livre.",
             "output_artifact": null
+          }
+        },
+        {
+          "id": "j_dec_infra",
+          "shape": "decision",
+          "label": "Exige infra, banco ou servidor?",
+          "sublabel": "Migração DB, Docker/VPS, Cloud/IAM, env, SSL ou storage",
+          "actor": "Tech Lead / Release",
+          "actor_color": "#f59e0b",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ],
+          "badge": null,
+          "x": 760,
+          "y": 2120,
+          "orca_action": "Verifica se a tarefa envolve migração, servidor, permissões ou deploy de infra",
+          "icm_binding": {
+            "role": "release_manager",
+            "workflow": "infra-intervention",
+            "policies": [
+              {
+                "file": "core/governance/infra-squad.md",
+                "section": "Acionamento sob demanda e gradação por ambiente",
+                "why": "Acionar SRE + Auditor somente quando a tarefa toca infraestrutura."
+              }
+            ],
+            "process_step": "Verifica se a entrega exige intervenção de infra, banco, servidor ou permissões antes de subir ao ar.",
+            "output_artifact": null
+          }
+        },
+        {
+          "id": "j_infra_exec",
+          "shape": "parallel",
+          "label": "Squad Infra: SRE + Auditor",
+          "sublabel": "Dev/Homolog: Auditor paralelo · Prod: 1 GO + 1 checagem · Teto 2 docs",
+          "actor": "SRE + Auditor (RO) · {{org}}",
+          "actor_color": "#ec4899",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ],
+          "badge": "SOB DEMANDA",
+          "x": 1120,
+          "y": 2120,
+          "orca_action": "Aciona SRE Infra (escreve) + Auditor Infra (RO) da Org via PM Global",
+          "icm_binding": {
+            "role": "sre_infra",
+            "workflow": "infra-intervention",
+            "policies": [
+              {
+                "file": "core/governance/infra-squad.md",
+                "section": "Acionamento sob demanda e gradação por ambiente",
+                "why": "Separar execução SRE e auditoria RO com rito enxuto em dev/staging e 1 GO único em prod."
+              }
+            ],
+            "process_step": "SRE executa mudança/migração sem editar código de produto; Auditor valida em paralelo (dev/homolog) ou via 1 GO único + conferência final (prod), no teto de 2 docs.",
+            "output_artifact": {
+              "artifact": "Checklist + Recibo Final de Infra (≤2 docs)",
+              "location": "Estado externo L4",
+              "format": "Markdown + evidências"
+            }
           }
         }
       ],
@@ -1470,7 +1553,7 @@
         {
           "id": "je28",
           "from": "j_retrabalho",
-          "to": "j_subir",
+          "to": "j_dec_infra",
           "label": "PO decidiu agendar",
           "tone": "warn",
           "profiles": [
@@ -1482,7 +1565,7 @@
         {
           "id": "je29",
           "from": "j_dec_rev",
-          "to": "j_subir",
+          "to": "j_dec_infra",
           "label": "Aprovou / Ressalva",
           "tone": "yes",
           "profiles": [
@@ -1569,6 +1652,54 @@
           "to": "j_po_fila",
           "label": "Repõe vaga / eventos",
           "tone": "track",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ]
+        },
+        {
+          "id": "je_inf01",
+          "from": "j_dec_infra",
+          "to": "j_subir",
+          "label": "Não (só código)",
+          "tone": "yes",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ]
+        },
+        {
+          "id": "je_inf02",
+          "from": "j_dec_infra",
+          "to": "j_infra_exec",
+          "label": "Sim (aciona Infra)",
+          "tone": "warn",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ]
+        },
+        {
+          "id": "je_inf03",
+          "from": "j_infra_exec",
+          "to": "j_subir",
+          "label": "GO / Recibo OK (ressalva → backlog)",
+          "tone": "yes",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ]
+        },
+        {
+          "id": "je_inf04",
+          "from": "j_infra_exec",
+          "to": "j_needs_you",
+          "label": "STOP / §4 (Pacote Único)",
+          "tone": "danger",
           "profiles": [
             "simples",
             "padrao",
@@ -3509,6 +3640,164 @@
             "process_step": "Retorna automaticamente à posição 1 assim que o primário voltar a ficar disponível.",
             "output_artifact": null
           }
+        },
+        {
+          "id": "r_inf_in",
+          "shape": "pill",
+          "label": "G) Tarefa pede Infra (SRE + Auditor)",
+          "sublabel": "SRE escreve · Auditor somente leitura · Nunca editam código",
+          "actor": "Squad Infra · {{org}}",
+          "actor_color": "#ec4899",
+          "badge": null,
+          "x": 2640,
+          "y": 40,
+          "orca_action": "Aciona Squad Infra da Organização via PM Global (sob demanda)",
+          "icm_binding": {
+            "role": "sre_infra",
+            "workflow": "infra-intervention",
+            "policies": [
+              {
+                "file": "core/governance/infra-squad.md",
+                "section": "Separação, isolamento e dois modos",
+                "why": "Garantir SRE escreve, Auditor RO isolado e zero edição de código de produto."
+              }
+            ],
+            "process_step": "Recebe acionamento de projeto da mesma Organização respeitando deploy contínuo por prontidão e limite de 2h sem congelar fila.",
+            "output_artifact": null
+          }
+        },
+        {
+          "id": "r_inf_env",
+          "shape": "decision",
+          "label": "Dev / Homolog ou Produção?",
+          "sublabel": "Gradação por ambiente sem burocracia desnecessária",
+          "actor": "Auditor Infra (RO)",
+          "actor_color": "#f59e0b",
+          "badge": "ENV GATE",
+          "x": 2640,
+          "y": 180,
+          "orca_action": "Aplica gradação dev/homolog vs produção",
+          "icm_binding": {
+            "role": "auditor_infra",
+            "workflow": "infra-intervention",
+            "policies": [
+              {
+                "file": "core/governance/infra-squad.md",
+                "section": "Acionamento sob demanda e gradação por ambiente",
+                "why": "Evitar deadlock em dev/staging mantendo rigor de produção."
+              }
+            ],
+            "process_step": "Define se aplica modo paralelo autônomo (dev/homolog) ou 1 GO único consolidado (produção).",
+            "output_artifact": null
+          }
+        },
+        {
+          "id": "r_inf_dev",
+          "shape": "rule",
+          "label": "Autônomo + Auditor Paralelo",
+          "sublabel": "Rito enxuto sem travar início; STOP só nos 4 riscos reais; sem congelar >2h",
+          "actor": "Dev / Homolog",
+          "actor_color": "#22c55e",
+          "badge": "PARALELO",
+          "x": 2640,
+          "y": 370,
+          "orca_action": "SRE executa enquanto Auditor RO acompanha em paralelo",
+          "icm_binding": {
+            "role": "auditor_infra",
+            "workflow": "infra-intervention",
+            "policies": [
+              {
+                "file": "core/governance/infra-squad.md",
+                "section": "Acionamento sob demanda e gradação por ambiente",
+                "why": "Acompanhar em paralelo sem bloquear o início, vetando apenas nos 4 riscos objetivos."
+              }
+            ],
+            "process_step": "Acompanha execução em paralelo em dev/homolog; emite STOP exclusivo para perda de dados, vazamento segredo/PII, impacto em prod/vizinho ou §4 sem Titular.",
+            "output_artifact": null
+          }
+        },
+        {
+          "id": "r_inf_prod",
+          "shape": "decision",
+          "label": "Aditiva segura / risco baixo ou §4?",
+          "sublabel": "Migração aditiva c/ timeouts ou permissão 100% reversível vs destrutiva/gasto",
+          "actor": "Alçada Produção",
+          "actor_color": "#f59e0b",
+          "badge": "PRODUÇÃO",
+          "x": 2640,
+          "y": 525,
+          "orca_action": "Avalia autonomia segura em produção vs Peneira 2",
+          "icm_binding": {
+            "role": "auditor_infra",
+            "workflow": "infra-intervention",
+            "policies": [
+              {
+                "file": "core/governance/infra-squad.md",
+                "section": "Autonomia segura em produção vs Peneira 2",
+                "why": "Separar mudanças aditivas/reversíveis autônomas de ações destrutivas ou §4."
+              }
+            ],
+            "process_step": "Classifica se a mudança de produção é aditiva segura ou permissão reversível de risco baixo (autônoma) ou exige Peneira 2 do Titular.",
+            "output_artifact": null
+          }
+        },
+        {
+          "id": "r_inf_go",
+          "shape": "rule",
+          "label": "1 GO Único + Conferência Final",
+          "sublabel": "Snapshot + recuo pronto; dívida antiga = GO c/ ressalvas → Backlog; teto 2 docs",
+          "actor": "Produção · Autônoma",
+          "actor_color": "#10b981",
+          "badge": "TETO 2 DOCS",
+          "x": 2640,
+          "y": 710,
+          "orca_action": "1 GO consolidado antes + 1 conferência final após (teto 2 docs)",
+          "icm_binding": {
+            "role": "auditor_infra",
+            "workflow": "infra-intervention",
+            "policies": [
+              {
+                "file": "core/governance/infra-squad.md",
+                "section": "Dívida pré-existente, Delta-Only e teto de 2 docs",
+                "why": "Impedir NO-GO por dívida antiga e limitar documentação a 1 Checklist + 1 Recibo Final."
+              }
+            ],
+            "process_step": "Emite 1 GO consolidado (ou GO com ressalvas + Backlog sugerido ao PO) antes de subir e 1 conferência final após subir, sempre no teto de 2 documentos.",
+            "output_artifact": {
+              "artifact": "GO Consolidado + Conferência Final",
+              "location": "Estado externo L4",
+              "format": "Recibo único"
+            }
+          }
+        },
+        {
+          "id": "r_inf_ny",
+          "shape": "rule",
+          "label": "Pacote Único → Needs you",
+          "sublabel": "SRE lista todas permissões até o fim + 3 opções p/ Titular (sem fatiar)",
+          "actor": "Titular · Peneira 2",
+          "actor_color": "#ec4899",
+          "badge": "NEEDS YOU",
+          "x": 2640,
+          "y": 860,
+          "orca_action": "Card Needs you com Pacote Único de Acessos + 3 opções",
+          "icm_binding": {
+            "role": "sre_infra",
+            "workflow": "infra-intervention",
+            "policies": [
+              {
+                "file": "core/governance/infra-squad.md",
+                "section": "Autonomia segura em produção vs Peneira 2",
+                "why": "Evitar 403 no meio da execução consolidando todas as permissões antes de escalar."
+              }
+            ],
+            "process_step": "Simula e lista todas as permissões de leitura, escrita, recuo e retirada em um Pacote Único antes de abrir card Needs you com 3 opções.",
+            "output_artifact": {
+              "artifact": "Pacote Único de Acessos",
+              "location": "Card Needs you / L4",
+              "format": "3 opções + escopo completo"
+            }
+          }
         }
       ],
       "edges": [
@@ -3714,6 +4003,41 @@
           "to": "r_mod_ret",
           "label": "Primário normalizou",
           "tone": "yes"
+        },
+        {
+          "id": "re_inf01",
+          "from": "r_inf_in",
+          "to": "r_inf_env",
+          "label": "Classifica ambiente",
+          "tone": "default"
+        },
+        {
+          "id": "re_inf02",
+          "from": "r_inf_env",
+          "to": "r_inf_dev",
+          "label": "Dev / Homolog",
+          "tone": "yes"
+        },
+        {
+          "id": "re_inf03",
+          "from": "r_inf_env",
+          "to": "r_inf_prod",
+          "label": "Produção",
+          "tone": "warn"
+        },
+        {
+          "id": "re_inf04",
+          "from": "r_inf_prod",
+          "to": "r_inf_go",
+          "label": "Aditiva / risco baixo",
+          "tone": "yes"
+        },
+        {
+          "id": "re_inf05",
+          "from": "r_inf_prod",
+          "to": "r_inf_ny",
+          "label": "Destrutiva / §4 / gasto",
+          "tone": "danger"
         }
       ]
     },
@@ -3954,7 +4278,7 @@
           "id": "ra_infra",
           "shape": "pill",
           "label": "Horizontais — {{org}}",
-          "sublabel": "Compartilhados entre projetos da Org (SRE + Auditor)",
+          "sublabel": "2 modos na Org: VPS Ativa+Sob Demanda OU Cloud 100% Repouso (só acorda por tarefa)",
           "actor": "ORG HORIZONTAL",
           "actor_color": "#ec4899",
           "profiles": [
@@ -4035,8 +4359,8 @@
             "workflow": "agent-routines",
             "policies": [
               {
-                "file": "core/governance/fluxo-enxuto.md",
-                "section": "Regimes de auditoria",
+                "file": "core/governance/infra-squad.md",
+                "section": "Separação, isolamento e dois modos",
                 "why": "Manter separação estrita entre quem opera infra da organização e quem audita."
               }
             ],
@@ -4120,7 +4444,7 @@
           ],
           "badge": null,
           "x": 40,
-          "y": 1122,
+          "y": 1247,
           "orca_action": "",
           "icm_binding": {
             "role": "po",
@@ -4144,7 +4468,7 @@
           ],
           "badge": "FASE 2",
           "x": 400,
-          "y": 1060,
+          "y": 1185,
           "orca_action": "Precheck zero-IA na fila {{tracker}} + resumo matinal do PO (Fase 2)",
           "icm_binding": {
             "role": "po",
@@ -4173,7 +4497,7 @@
           ],
           "badge": "FASE 2",
           "x": 400,
-          "y": 1185,
+          "y": 1310,
           "orca_action": "Precheck zero-IA 22h de entregas prontas não promovidas (Fase 2)",
           "icm_binding": {
             "role": "po",
@@ -4203,7 +4527,7 @@
           ],
           "badge": null,
           "x": 840,
-          "y": 1122,
+          "y": 1247,
           "orca_action": "",
           "icm_binding": {
             "role": "po",
@@ -4227,7 +4551,7 @@
           ],
           "badge": null,
           "x": 40,
-          "y": 1480,
+          "y": 1605,
           "orca_action": "",
           "icm_binding": {
             "role": "scrum_master",
@@ -4251,7 +4575,7 @@
           ],
           "badge": "PILOTO ATIVO",
           "x": 400,
-          "y": 1355,
+          "y": 1480,
           "orca_action": "orca automations create --trigger */15 --precheck watchdog (Piloto Ativo)",
           "icm_binding": {
             "role": "watcher",
@@ -4280,7 +4604,7 @@
           ],
           "badge": "FASE 2",
           "x": 400,
-          "y": 1480,
+          "y": 1605,
           "orca_action": "watchdog --hygiene capacity_watch a cada 10 min (Fase 2)",
           "icm_binding": {
             "role": "scrum_master",
@@ -4309,7 +4633,7 @@
           ],
           "badge": "FASE 2",
           "x": 400,
-          "y": 1605,
+          "y": 1730,
           "orca_action": "Automation de eventos da fila {{tracker}} (Fase 2)",
           "icm_binding": {
             "role": "scrum_master",
@@ -4339,7 +4663,7 @@
           ],
           "badge": null,
           "x": 840,
-          "y": 1480,
+          "y": 1605,
           "orca_action": "",
           "icm_binding": {
             "role": "watcher",
@@ -4363,7 +4687,7 @@
           ],
           "badge": null,
           "x": 40,
-          "y": 1900,
+          "y": 2025,
           "orca_action": "",
           "icm_binding": {
             "role": "tech_lead",
@@ -4385,7 +4709,7 @@
           ],
           "badge": "FASE 2 · COMPLEXO",
           "x": 400,
-          "y": 1775,
+          "y": 1900,
           "orca_action": "plan-bundle + verify-bundle a cada 5–15 min em Complexo (Fase 2)",
           "icm_binding": {
             "role": "release_manager",
@@ -4414,7 +4738,7 @@
           ],
           "badge": "FASE 2",
           "x": 400,
-          "y": 1900,
+          "y": 2025,
           "orca_action": "Precheck 5 min na fila local de testes (Fase 2)",
           "icm_binding": {
             "role": "tech_lead",
@@ -4444,7 +4768,7 @@
           ],
           "badge": "FASE 2 · 0 TOKENS",
           "x": 400,
-          "y": 2025,
+          "y": 2150,
           "orca_action": "Script determinístico a cada 6h (0 tokens · Fase 2)",
           "icm_binding": {
             "role": "tech_lead",
@@ -4474,7 +4798,7 @@
           ],
           "badge": null,
           "x": 840,
-          "y": 1900,
+          "y": 2025,
           "orca_action": "",
           "icm_binding": {
             "role": "tech_lead",
@@ -4546,6 +4870,44 @@
             ],
             "process_step": "Substitui regras sobrescritas no lugar, remove duplicadas já promovidas e escala conflitos reais ao titular.",
             "output_artifact": null
+          }
+        },
+        {
+          "id": "ra_inf_ondemand",
+          "shape": "action",
+          "label": "SRE + Auditor: Intervenção Sob Demanda",
+          "sublabel": "Acordam p/ tarefas de projeto (migração, deploy, IAM, VPS); repouso fora da tarefa",
+          "actor": "Squad Infra · Sob Demanda",
+          "actor_color": "#ec4899",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ],
+          "org_modes": [
+            "org_multi",
+            "isolado"
+          ],
+          "badge": "PILOTO ATIVO · SOB DEMANDA",
+          "x": 400,
+          "y": 1010,
+          "orca_action": "Acionamento sob demanda por projeto (Dev/Homolog paralelo; Prod 1 GO + checagem)",
+          "icm_binding": {
+            "role": "sre_infra",
+            "workflow": "infra-intervention",
+            "policies": [
+              {
+                "file": "core/governance/infra-squad.md",
+                "section": "Acionamento sob demanda e gradação por ambiente",
+                "why": "Permitir que projetos acionem SRE + Auditor sem custo ocioso entre tarefas."
+              }
+            ],
+            "process_step": "Acorda sob demanda para migrações, VPS/Docker, Cloud/IAM ou deploy de projetos da Org e volta ao repouso ao encerrar.",
+            "output_artifact": {
+              "artifact": "Recibo Final consolidado",
+              "location": "Estado externo L4",
+              "format": "≤2 docs"
+            }
           }
         }
       ],
@@ -4930,6 +5292,38 @@
             "simples",
             "padrao",
             "complexo"
+          ]
+        },
+        {
+          "id": "rae_inf01",
+          "from": "ra_infra",
+          "to": "ra_inf_ondemand",
+          "label": "Pedido de projeto",
+          "tone": "yes",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ],
+          "org_modes": [
+            "org_multi",
+            "isolado"
+          ]
+        },
+        {
+          "id": "rae_inf02",
+          "from": "ra_inf_ondemand",
+          "to": "ra_dest_inf",
+          "label": "Checklist + Recibo",
+          "tone": "yes",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ],
+          "org_modes": [
+            "org_multi",
+            "isolado"
           ]
         }
       ]
@@ -5510,7 +5904,7 @@
           "id": "a_horiz",
           "shape": "parallel",
           "label": "Agentes Horizontais — {{org}}",
-          "sublabel": "{{horizontal_agents}} · cuidam de infra, backups e isolamento entre projetos",
+          "sublabel": "SRE (escreve) + Auditor (RO) · VPS Ativa+Sob Demanda ou Cloud em Repouso Sob Demanda · Cofres separados",
           "actor": "Compartilhados na Org",
           "actor_color": "#ec4899",
           "profiles": [
@@ -5636,7 +6030,7 @@
           "id": "a_ex_atlas",
           "shape": "action",
           "label": "Org Atlas (Core · Safe · Group)",
-          "sublabel": "Prefixo OWN: · Tracker Externo · Horizontais Cloud (SRE + Auditor) + 8 bots/proj complexo",
+          "sublabel": "Prefixo OWN: · Tracker Externo · Cloud em Repouso Sob Demanda (SRE + Auditor RO) + 8 bots/proj",
           "actor": "Exemplo 1 · Org Multi",
           "actor_color": "#3b82f6",
           "profiles": [
@@ -5661,7 +6055,7 @@
           "id": "a_ex_studio",
           "shape": "action",
           "label": "Org Studio (Portal · Docs · Apps)",
-          "sublabel": "Prefixo :AIH · .aihaus/ · Horizontais VPS (SRE + Auditor) + 5 bots/proj",
+          "sublabel": "Prefixo :AIH · .aihaus/ · VPS Ativa + Sob Demanda (SRE + Auditor RO) + 5 bots/proj",
           "actor": "Exemplo 2 · Org Multi",
           "actor_color": "#a855f7",
           "profiles": [
@@ -6327,6 +6721,17 @@
           "tone": "warn",
           "profiles": [
             "simples",
+            "padrao",
+            "complexo"
+          ]
+        },
+        {
+          "id": "ae_inf01",
+          "from": "a_vault",
+          "to": "a_horiz",
+          "label": "Chaves SRE ≠ Auditor RO",
+          "tone": "warn",
+          "profiles": [
             "padrao",
             "complexo"
           ]

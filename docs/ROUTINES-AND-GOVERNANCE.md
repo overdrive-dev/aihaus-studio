@@ -7,6 +7,7 @@
 - **Otimizador — Auto-Análise Diária (1x/dia):** analisa surpresas Anti-Chute, voltas de revisão e gargalos; separa lição em **Projeto × Org × Core**; nunca altera o Core sozinho.
 - **Otimizador — Prune & Regras Sobrescritas (`aihaus-studio memory-prune`):** verifica teto >150 linhas, claims `stale`, exceções vencidas, duplicatas já promovidas e conflitos de precedência.
 - **Vigia Silencioso (`aihaus-studio watchdog --dry-run`, 10–30 min, 0-IA):** fica mudo em rodada limpa; resolve higiene segura em silêncio e escala só o crítico.
+- **Squad Infra Sob Demanda (`SRE + Auditor RO`):** pode ser acionado já no Piloto para tarefas de projeto em Orgs com infra compartilhada (migração DB, VPS/Docker, Cloud/IAM, env, SSL ou storage); permanece em repouso fora das tarefas. *(As rotinas periódicas de madrugada/semanais continuam na Fase 2.)*
 
 ### Fase 2 (ligar após validar o 1º piloto)
 - **PM Global — Governança & Prazos (1h / 4x dia):** roda `vault check-expiry --days 14` (0-IA) e alerta pushes indevidos.
@@ -30,3 +31,11 @@
 - **Homologação vs Concluído:** em Homologação corrige na mesma frente; Concluído nunca reabre — cria nova tarefa vinculada.
 - **Pausar:** para o agente, sai imediatamente de Fazendo (*Zero tarefa fantasma*) e mantém a branch.
 - **Cancelar:** para o agente, pergunta em `Needs you` se guarda ou descarta o rascunho e executa limpeza obrigatória antes de encerrar.
+
+## Intervenções de Infraestrutura (Dev/Homolog × Produção)
+
+| Ambiente / Caso | Fluxo | Veto / Escalonamento | Documentação |
+| --- | --- | --- | --- |
+| **Dev / Homolog** | Autônomo, rito enxuto + **Auditor RO em paralelo** (sem travar início) | `STOP` exclusivo nos 4 riscos reais (perda de dado, segredo/PII, impacto em prod/vizinho, §4 sem Titular) | Teto de **2 docs** |
+| **Produção — aditiva segura ou risco baixo reversível** | **1 GO único** consolidado + **1 conferência final** (sem pausar API) | Dívida antiga = **`GO com ressalvas` + `Backlog sugerido`** ao PO (nunca `NO-GO`) | Teto de **2 docs** |
+| **Produção — destrutiva / gasto / §4** | SRE consolida **Pacote Único de Acessos** antes de escalar | Card **`Needs you`** com 3 opções para decisão do Titular | Teto de **2 docs** |

@@ -92,18 +92,21 @@ test("workflow v2: 7 abas válidas, 4 orgs neutras + core, zero arestas órfãs,
   assert.ok(v2.diagrams[0].nodes.some((n) => n.id === "j_via_rapida"));
   assert.ok(v2.diagrams[0].nodes.some((n) => n.id === "j_rot_agenda"));
   assert.ok(v2.diagrams[0].nodes.some((n) => n.id === "j_rot_ops"));
+  assert.ok(v2.diagrams[0].nodes.some((n) => n.id === "j_dec_infra"));
+  assert.ok(v2.diagrams[0].nodes.some((n) => n.id === "j_infra_exec"));
   assert.ok(v2.diagrams[2].nodes.some((n) => n.id === "s_cancelado"));
   assert.ok(v2.diagrams[2].edges.some((e) => e.from === "s_fazendo" && e.to === "s_subindo"));
   for (const id of [
     "r_t_crit", "r_t_triv", "r_t_quick", "r_t_33",
     "r_m_in", "r_m_conf", "r_m_ny", "r_m_stale", "r_m_prune", "r_m_ok",
     "r_mod_in", "r_mod_bak", "r_mod_block", "r_mod_swap", "r_mod_ret",
+    "r_inf_in", "r_inf_env", "r_inf_dev", "r_inf_prod", "r_inf_go", "r_inf_ny",
   ]) {
     assert.ok(v2.diagrams[3].nodes.some((n) => n.id === id), `Nó ausente em regras: ${id}`);
   }
   const ra = v2.diagrams[4];
   assert.equal(ra.supports_profile_filter, true);
-  for (const id of ["ra_pm", "ra_otim", "ra_otim_prune", "ra_otim_sync", "ra_infra", "ra_po", "ra_sm", "ra_rm_tl", "ra_pm_daily", "ra_otim_read", "ra_inf_bak", "ra_inf_aud", "ra_sm_vigia", "ra_rm_bundle"]) {
+  for (const id of ["ra_pm", "ra_otim", "ra_otim_prune", "ra_otim_sync", "ra_infra", "ra_po", "ra_sm", "ra_rm_tl", "ra_pm_daily", "ra_otim_read", "ra_inf_bak", "ra_inf_aud", "ra_inf_ondemand", "ra_sm_vigia", "ra_rm_bundle"]) {
     assert.ok(ra.nodes.some((n) => n.id === id), `Nó ausente em rotinas_agentes: ${id}`);
   }
   const arq = v2.diagrams[6];
@@ -138,8 +141,12 @@ test("translateJornadaToIcm(v2): Core 100% agnóstico (:AIH), memória por papel
   assert.ok(res.files["core/workflows/role-memory.md"]);
   assert.ok(res.files["core/workflows/agent-routines.md"]);
   assert.ok(res.files["core/workflows/model-fallback.md"]);
+  assert.ok(res.files["core/workflows/infra-intervention.md"]);
   assert.ok(res.files["core/roles/optimizer.md"]);
+  assert.ok(res.files["core/roles/sre_infra.md"]);
+  assert.ok(res.files["core/roles/auditor_infra.md"]);
   assert.ok(res.files["core/governance/perfis-e-auto-melhoria.md"]);
+  assert.ok(res.files["core/governance/infra-squad.md"]);
 
   // Strict hygiene: neutral placeholders present and zero local paths, emails, or secret prefixes
   const v1Raw = readFileSync(JORNADA_PATH, "utf8");
@@ -170,6 +177,7 @@ test("translateJornadaToIcm(v2): Core 100% agnóstico (:AIH), memória por papel
   assert.ok(bp.supported_harnesses.includes("hermes") && bp.supported_harnesses.includes("paseo") && bp.supported_harnesses.includes("opencode"));
   assert.equal(bp.vault_contract.format, "aihaus-secrets-vault-v1");
   assert.equal(bp.model_backup_policy.critical_floor_inviolable, true);
+  assert.equal(bp.infra_squad_contract.doc_cap_per_intervention, 2);
   assert.equal(bp.diagrams_summary.length, 7);
   assert.equal(Object.keys(bp.routines_by_agent).length, 6);
   assert.ok(bp.routines_by_agent.optimizer.routines.some((r) => r.id === "ra_otim_prune"));
