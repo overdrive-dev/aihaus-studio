@@ -17,6 +17,17 @@ O **AIHAUS Studio** usa a **Organização** como unidade principal de agrupament
 
 > **Segredos** nunca entram em nenhuma das 4 camadas Git — eles ficam isolados no [Vault local cifrado](VAULT.md).
 
+### Pacote obrigatório de contexto (4 camadas) em workers efêmeros
+
+Como workers efêmeros (`Dev`, `Revisor`, `QA`, `CyberSec`, `Release`, `Auditor Infra RO`) nascem com sessão limpa por tarefa, o `PO` ou `SRE` responsável deve exigir no topo do prompt de **todo** worker a leitura explícita de:
+
+1. **C1 — Core do Papel:** `core/roles/<papel>.md` (+ política de governança aplicável, ex.: `core/governance/criticidade.md` ou `core/governance/infra-squad.md`);
+2. **C2 — Organização:** `.aihaus/orgs/<org>/README.md`;
+3. **C3 — Projeto:** configuração do projeto (`config.json` / `.aihaus/` da worktree);
+4. **C4 — Memória do Papel no Projeto:** `.aihaus/memory/roles/<papel>.md`.
+
+No fechamento (`worker_done`), todo worker devolve uma seção curta **`Lições novas para memória do papel`** (ou `"Nenhuma"`), para que o `PO` / **Otimizador** promova aprendizados em C4/C2 sem que revisores somente leitura editem memórias diretamente.
+
 ## Perfis de projeto
 
 | Perfil | Ambientes | Faixas de risco | Revisão | Bots dedicados | Entrega |
