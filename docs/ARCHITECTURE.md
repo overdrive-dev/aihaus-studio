@@ -21,7 +21,7 @@ O **AIHAUS Studio** usa a **Organização** como unidade principal de agrupament
 
 Como workers efêmeros (`Dev`, `Revisor`, `QA`, `CyberSec`, `Release`, `Auditor Infra RO`) nascem com sessão limpa por tarefa, o `PO` ou `SRE` responsável deve exigir no topo do prompt de **todo** worker a leitura explícita de:
 
-1. **C1 — Core do Papel:** `core/roles/<papel>.md` (+ política de governança aplicável, ex.: `core/governance/criticidade.md` ou `core/governance/infra-squad.md`);
+1. **C1 — Core do Papel:** `core/roles/<papel>.md` (+ política de governança aplicável, ex.: `core/governance/perfis-e-auto-melhoria.md` ou `core/governance/infra-squad.md`);
 2. **C2 — Organização:** `.aihaus/orgs/<org>/README.md`;
 3. **C3 — Projeto:** configuração do projeto (`config.json` / `.aihaus/` da worktree);
 4. **C4 — Memória do Papel no Projeto:** `.aihaus/memory/roles/<papel>.md`.
