@@ -6,6 +6,8 @@ Antes do primeiro disparo remoto, valide localmente (dry-run ou agente local equ
 
 ## Auditoria independente
 
+Antes do despacho, valide o prompt preenchido com `aihaus-studio spec-check --spec-file "<arquivo>"` e exija saída 0. Se houver worktree autorizada, siga a guarda `watchdog --worktree` do `SOUL.md` comum. Em `hold`, pause por `ask` até nova checagem verde. Ao fim de cada rodada, encaminhe as worktrees `idle` ao Tech Lead para `p02` com recibo. Preserve trabalho pendente ou ativo.
+
 Dispare o Auditor Infra como worker efêmero somente leitura, com credencial própria e sem acesso às credenciais de escrita. Use apenas referências do Vault. Abra todo prompt de worker efêmero com este bloco preenchido.
 
 > Leia antes de agir e informe qualquer camada indisponível.

@@ -36,6 +36,24 @@ function assertPolicyTargets(graph, files) {
 }
 
 for (const load of [loadJornada, loadWorkflowV2]) {
+  test(`guarda e limpeza incremental no Core de ${load.name}`, () => {
+    const { files } = translateJornadaToIcm(load());
+    const soul = files["core/roles/templates/SOUL.md"];
+    assert.match(soul, /spec-check --spec-file/);
+    for (const text of [soul, files["core/workflows/worktree.md"], files["core/governance/perfis-e-auto-melhoria.md"]]) {
+      assert.match(text, /watchdog --worktree .*--repo .*--config/);
+      assert.match(text, /min_free_gb.*10 GB/);
+      assert.match(text, /max_worktrees.*4 auxiliares/);
+      assert.match(text, /uma worktree por frente, compartilhada em leitura pelos revisores/);
+      assert.match(text, /terminais concluídos.*p02/);
+      assert.match(text, /hold.*ask.*Worker stopped without reporting.*retomar/);
+      assert.match(text, /cada rodada.*p02.*idle/);
+    }
+    const p02 = files["core/workflows/p02.md"];
+    assert.match(p02, /idle.*alterações locais.*commits sem branch local ou referência remota.*worker ativo/);
+    assert.match(p02, /--input .*p02_regenerable_dirs[\s\S]*--execute --receipt-out.*recibo pendente/);
+  });
+
   test(`translateJornadaToIcm resolve todos os links relativos e âncoras de ${load.name}`, () => {
     const graph = load();
     const { files } = translateJornadaToIcm(graph);
@@ -58,6 +76,15 @@ for (const load of [loadJornada, loadWorkflowV2]) {
     assert.match(files["core/roles/reviewer.md"], /\]\(\.\.\/workflows\/tribunal\.md#process\)/);
   });
 }
+
+test("guias dos harnesses orientam a guarda e o encerramento dos terminais", () => {
+  for (const name of ["hermes", "opencode", "paseo", "generic-cli", "orca"]) {
+    const guide = readFileSync(path.join(STUDIO_ROOT, "setup/harnesses", name + ".md"), "utf8");
+    assert.match(guide, /guarda de disco/i);
+    assert.match(guide, /terminais concluídos.*p02/);
+    if (name === "orca") assert.match(guide, /orca terminal list.*orca terminal close --terminal/);
+  }
+});
 
 test("o teste de políticas rejeita um arquivo digitado errado mesmo quando vira texto externo", () => {
   const graph = loadJornada();

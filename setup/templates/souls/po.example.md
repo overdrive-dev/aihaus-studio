@@ -4,6 +4,10 @@ Receba a demanda do PM Global, confirme escopo, critérios de aceite, fila e ris
 
 ## Despacho de cada worker efêmero
 
+Valide o prompt final com `aihaus-studio spec-check --spec-file "<arquivo>"`. Só dispare com saída 0. Aplique a guarda de disco do `SOUL.md` comum e inclua essa regra no prompt.
+
+Antes de abrir cada pasta, rode `watchdog --worktree` com `--repo` para conferir o teto e o disco. Antes de instalar dependências, rodar build ou suíte pesada, exija a medição na própria worktree. Em `hold`, aguarde `ask` do worker e só libere após nova medição verde. Coordene com o Tech Lead a limpeza `p02` das worktrees `idle` a cada rodada, com recibo e sem remover trabalho pendente ou ativo.
+
 Preencha os caminhos e coloque este bloco no topo de todo prompt, antes da tarefa.
 
 > Leia as quatro camadas antes de agir. Se faltar contexto, pare e informe a lacuna.

@@ -16,6 +16,44 @@
 - **Scrum Master / Vigia:** reposição de fila/pré-buffer (10 min) e eventos do rastreador (15 min).
 - **Release Manager / Tech Lead:** esteira de lotes (5–15 min, Complexo), fila local de testes (5 min) e limpeza segura de caches do host (6h, 0 tokens).
 
+## Guarda de disco e limpeza incremental
+
+Na ficha de projeto, `min_free_gb` e `max_worktrees` são inteiros positivos opcionais. Os padrões são 10 GB livres (10 × 1024³ bytes) e 4 worktrees auxiliares por repositório. Use uma worktree por frente, compartilhada em leitura pelos revisores no SHA congelado. O teto inclui auxiliares ociosas e exclui o checkout principal e os registros `prunable`. Ele é independente das vagas de cards no kanban.
+
+No host de execução, serialize a checagem e a criação de cada worktree, inclusive nos despachos automáticos. Meça a pasta pai já existente no volume de destino. Para instalar dependências, rodar build ou suíte pesada, confira a própria worktree antes de cada operação, omitindo `--repo` para testar só o disco.
+
+```sh
+aihaus-studio watchdog --worktree "<pasta-pai>" --repo "<repo>" --config "<ficha.json>"
+aihaus-studio watchdog --worktree "<worktree>" --config "<ficha.json>"
+```
+
+Sem `--config` valem os padrões. A guarda é local, somente leitura, sem IA e sem cooldown. Não combine com `--precheck` do Vigia periódico. Exija saída 0, `status: clean` e `free_bytes` numérico antes de prosseguir. O limite de disco exato passa. Configuração inválida ou opção desconhecida bloqueia com saída 2. Saída 3 traz `status: hold`, `reason` e orientação em `action`.
+
+| Motivo | Ação |
+| --- | --- |
+| `disk_low` | Suspenda novas worktrees e operações pesadas no volume. Libere espaço com segurança e meça novamente. |
+| `disk_unavailable` | Não foi possível medir. Confira caminho, montagem e acesso. |
+| `worktree_limit` | Aguarde vaga ou aplique `p02`. Evite novos despachos que criem worktrees. |
+| `worktree_count_unavailable` | Confira o repositório e o inventário Git antes de abrir outra worktree. |
+
+Em caso de bloqueio, preserve a branch e registre motivo, SHA e próximo passo em L4. Retire a tarefa parada de Fazendo. No Orca, o worker envia `orca orchestration ask` ao coordenador e encerra o turno aguardando resposta. Evite matar o processo ou fechar o chat, o que gera `Worker stopped without reporting`. O PO repete a guarda e só responde para retomar quando a operação estiver liberada. O worker reconfere a guarda e o SHA antes de continuar e envia `worker_done` ao terminar.
+
+### Limpeza por rodada com p02
+
+Assim que a rodada terminar, o Tech Lead identifica worktrees descartáveis de revisores ou de rodadas já encerradas. Bloqueie novos despachos ao alvo durante a operação. Confirme o término dos workers no harness, atualize as referências remotas e registre o estado atual em `hygiene_watch.worktrees` no arquivo privado do Vigia. Cada alvo precisa de um único registro com `run_id`, `path` absoluto canônico, `head_sha`, `idle: true` e `has_active_worker: false`. O CLI depende do inventário do harness e das referências Git locais. Na dúvida, preserve a pasta.
+
+```sh
+aihaus-studio p02 --repo "<repo>" --worktree "<alvo>" --run-id "<id>" --config "<ficha.json>" --input "<estado.json>" --dry-run
+```
+
+Encerre os terminais concluídos do alvo antes do `p02` e execute de outra pasta. No Orca, [confira o identificador e feche cada shell liberado](../setup/harnesses/orca.md#2-propor-hidratar-e-configurar-os-bots). Nunca interrompa workers ativos.
+
+O campo opcional `p02_regenerable_dirs` da ficha substitui a lista padrão `["node_modules", "__pycache__", ".next", "vendor", "dist"]`. Use nomes de pastas, sem caminhos ou padrões. Uma lista vazia protege todos os ignorados. Apenas pastas inteiras ignoradas pelo Git com esses nomes são descartáveis, inclusive seu conteúdo. Não guarde dados locais dentro delas. Confira `regenerable_dirs` na simulação e no recibo. Outros ignorados, como `.env` e bancos locais, bloqueiam e aparecem na mensagem.
+
+O comando preserva a branch e exige que cada commit de HEAD e do reflog da worktree esteja alcançável por branch local ou referência remota. Funciona sem remoto, inclusive para revisor em HEAD solto no candidato de uma branch local. Alterações locais, arquivos não rastreados, merge ou rebase em andamento e arquivos presentes com `skip-worktree` ou `assume-unchanged` também bloqueiam.
+
+Confira autorização, caminho e SHA do run. Atualize o estado imediatamente antes da execução e substitua `--dry-run` por `--execute --receipt-out "<novo-recibo.json>"`. A simulação não grava recibo. Escolha um caminho novo em L4 fora da worktree. Se houver remoção parcial, elimine a causa e repita o mesmo comando com o recibo pendente. Sem registro Git, a retomada só remove a mesma pasta vazia. Nunca force a remoção. Guarde cada recibo e confira `worktree_removed: true`, que exige a ausência da pasta e do registro. Só dê baixa no card após a limpeza final.
+
 ## Os 3 níveis de revisão
 
 | Nível | Critério objetivo | Conferência |

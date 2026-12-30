@@ -2,11 +2,11 @@
 
 ## Mapeamento das 5 primitivas
 1. **Contratos por papel:** mantenha `AGENTS.md` (ou `CLAUDE.md` apontando para `@./AGENTS.md`) carregando o L0 compilado em `~/.aihaus-agency/compiled-icm/`, a memória da Org (`.aihaus/orgs/<org>/`) e a memória do papel (`.aihaus/memory/roles/<papel>.md`).
-2. **Worktree isolada:** antes do Dev editar código, rode:
+2. **Worktree isolada:** após a [guarda de disco e de worktrees](../../docs/ROUTINES-AND-GOVERNANCE.md#guarda-de-disco-e-limpeza-incremental), rode
    ```bash
    git worktree add ../wt-<run-id> -b aihaus/<run-id> origin/main
    ```
-   Ao concluir ou cancelar, remova com `git worktree remove` e salve o comprovante.
+   Use uma worktree por frente, compartilhada em leitura pelos revisores. Ao fim de cada rodada, encerre os terminais concluídos do alvo antes de seguir `core/workflows/p02.md` para limpar as auxiliares ociosas com recibo.
 3. **Portão humano:** antes de gastar dinheiro, mexer em credencial, regra de negócio ou resolver conflito de memória, pare e apresente 3 opções claras ao Titular.
 4. **Rotinas (Piloto Ativo):** configure `cron` ou Task Scheduler:
    - Vigia (10–30 min): script zero-IA primeiro; só acorda a CLI se houver anomalia.

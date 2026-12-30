@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import childProcess, { spawnSync } from "node:child_process";
+import childProcess, { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -10,7 +11,7 @@ import { checkSpec } from "../src/spec-check.mjs";
 import { resolveModel, validateModelHierarchy } from "../src/runtime/model-resolver.mjs";
 import { validateObservabilityConfig } from "../src/runtime/observability.mjs";
 import { scanMemory } from "../src/runtime/memory-prune.mjs";
-import { runWatchdog } from "../src/runtime/watchdog.mjs";
+import { checkWorktreeCapacity, runWatchdog } from "../src/runtime/watchdog.mjs";
 import { cleanupWorktreeP02, planBundle, testQueue, verifyBundle, verifyGate } from "../src/runtime/gates.mjs";
 import { createTask, initKanban, listTasks, moveTask, nextEligibleTask } from "../src/runtime/kanban.mjs";
 import { runIcmDoctor } from "../src/runtime/icm-doctor.mjs";
@@ -597,6 +598,66 @@ test("memory-prune: detecta teto >150 ln, stale Git commit, expirada, duplicata 
   }
 });
 
+test("watchdog: mede o destino, aceita o limiar exato e retém sem medição válida", () => {
+  const worktreePath = path.resolve("destino simulado");
+  const check = (blocks, config) => checkWorktreeCapacity({
+    worktreePath, config,
+    statfs(dir, opts) {
+      assert.equal(dir, worktreePath);
+      assert.equal(opts.bigint, true);
+      return { bavail: blocks, bfree: 100000000n, bsize: 4096n };
+    },
+  });
+  const limit = 10n * 1024n ** 3n / 4096n;
+  assert.equal(check(limit + 1n).ok, true);
+  assert.equal(check(limit).status, "clean");
+  assert.equal(check(limit - 1n).reason, "disk_low");
+  assert.match(check(limit - 1n).action, /ask.*silêncio.*retome.*checagem/);
+  assert.equal(check(limit, { min_free_gb: 11 }).status, "hold");
+  assert.equal(check(0n).reason, "disk_low");
+  assert.equal(check(undefined).reason, "disk_unavailable");
+  for (const key of ["min_free_gb", "max_worktrees"]) {
+    for (const value of [null, 0, -1, 1.5, "10", true]) {
+      assert.throws(() => check(limit, { [key]: value }), new RegExp(key));
+    }
+  }
+});
+
+test("watchdog: teto por repositório conta auxiliares ociosas e só afeta novas aberturas", (t) => {
+  const dir = realpathSync(tempDir("capacidade "));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  const repo = path.join(dir, "repo");
+  mkdirSync(repo);
+  const git = initGitRepo(repo);
+  const args = { worktreePath: dir, repo, statfs: () => ({ bavail: 12n, bsize: 1024n ** 3n }) };
+  assert.equal(checkWorktreeCapacity(args).worktree_count, 0);
+  assert.equal(checkWorktreeCapacity(args).max_worktrees, 4);
+  git("worktree", "add", "--detach", path.join(dir, "revisor"), "HEAD");
+  assert.equal(checkWorktreeCapacity(args).ok, true);
+  const config = { max_worktrees: 1 };
+  assert.equal(checkWorktreeCapacity({ ...args, config }).reason, "worktree_limit");
+  assert.equal(checkWorktreeCapacity({ ...args, config, repo: undefined }).ok, true);
+  assert.equal(checkWorktreeCapacity({ ...args, repo: dir }).reason, "worktree_count_unavailable");
+
+  const file = path.join(dir, "config.json");
+  const cli = ["watchdog", "--worktree", dir, "--config", file];
+  writeFileSync(file, JSON.stringify({ min_free_gb: Number.MAX_SAFE_INTEGER }));
+  assert.equal(runCli(3, ...cli).reason, "disk_low");
+  assert.equal(runCli(3, "watchdog", `--worktree=${dir}`, `--config=${file}`).reason, "disk_low");
+  assert.match(runCli(2, "watchdog", "--worktree=").error, /--worktree/);
+  assert.match(runCli(2, ...cli, "--repo=").error, /--repo/);
+  assert.equal(runCli(3, ...cli, "--worktree", path.join(dir, "ausente")).reason, "disk_unavailable");
+  assert.match(runCli(2, ...cli, "--precheck").error, /separadamente/);
+  writeFileSync(file, JSON.stringify({ max_worktrees: "4" }));
+  assert.match(runCli(2, ...cli).error, /max_worktrees/);
+  assert.match(runCli(2, "watchdog", "--config=").error, /--config/);
+  assert.match(runCli(2, "watchdog", "--worktre", ".").error, /desconhecida/);
+  assert.match(runCli(2, "watchdog", "--worktree", ".", "--reop", repo).error, /desconhecida/);
+  assert.equal(runCli(0, "watchdog", "--hygiene", "--dry-run").status, "clean");
+  rmSync(path.join(dir, "revisor"), { recursive: true });
+  assert.equal(checkWorktreeCapacity(args).worktree_count, 0);
+});
+
 test("watchdog: fluxo, higiene, capacidade/pipeline e cooldown em dry-run", () => {
   const dir = tempDir("aihaus-wd-");
   const stateFile = path.join(dir, "state.json");
@@ -733,19 +794,226 @@ test("gates: verifyGate, planBundle, verifyBundle, testQueue e p02 em Git real",
     assert.equal(claimed.job.priority, "prod");
 
     // p02 removes disposable worktree preserving branch + writes receipt
-    const wtDir = path.join(wtParent, "wt-run1");
+    const wtDir = path.join(realpathSync(wtParent), "wt-run1");
     git("worktree", "add", "-b", "aihaus/run1", wtDir, "main");
     const receiptPath = path.join(wtParent, "receipt.json");
-    const p02Res = cleanupWorktreeP02({ repo, worktreePath: wtDir, runId: "run1", receiptOut: receiptPath, dryRun: false });
+    const record = { run_id: "run1", path: wtDir, head_sha: git("rev-parse", "HEAD"), idle: true, has_active_worker: false };
+    const snapshot = { hygiene_watch: { worktrees: [record] } };
+    const args = { repo, worktreePath: wtDir, runId: "run1", receiptOut: receiptPath, dryRun: false, snapshot };
+    assert.throws(() => cleanupWorktreeP02({ ...args, worktreePath: repo }), /principal/);
+    assert.throws(() => cleanupWorktreeP02({ ...args, dryRun: true, snapshot: { hygiene_watch: { worktrees: [record, record] } } }), /idle/);
+    for (const change of [{ idle: false }, { has_active_worker: true }, { head_sha: baseSha }, { run_id: "outro" }]) {
+      assert.throws(() => cleanupWorktreeP02({ ...args, snapshot: { hygiene_watch: { worktrees: [{ ...record, ...change }] } } }), /idle/);
+    }
+    assert.throws(() => cleanupWorktreeP02({ ...args, snapshot: null }), /idle/);
+    assert.throws(() => cleanupWorktreeP02({ ...args, receiptOut: null }), /receipt-out/);
+    assert.throws(() => cleanupWorktreeP02({ ...args, receiptOut: path.join(wtDir, "recibo.json") }), /fora da worktree/);
+    const pending = path.join(wtDir, "pendente.txt");
+    writeFileSync(pending, "preservar");
+    assert.throws(() => cleanupWorktreeP02(args), /alterações locais/);
+    assert.equal(readFileSync(pending, "utf8"), "preservar");
+    assert.equal(existsSync(receiptPath), false);
+    rmSync(pending);
+    writeFileSync(path.join(wtDir, "README.md"), "alterado");
+    git("-C", wtDir, "add", "README.md");
+    assert.throws(() => cleanupWorktreeP02(args), /alterações locais/);
+    git("-C", wtDir, "restore", "--staged", "--worktree", "README.md");
+    const input = path.join(wtParent, "estado.json");
+    writeFileSync(input, JSON.stringify(snapshot));
+    const cmd = ["p02", "--repo", repo, "--worktree", wtDir, "--run-id", "run1", "--input", input];
+    assert.equal(runCli(0, ...cmd, "--dry-run", "--receipt-out", receiptPath).worktree_removed, false);
+    assert.equal(existsSync(receiptPath), false);
+    assert.match(runCli(2, ...cmd, "--execute", "--dry-run", "--receipt-out", receiptPath).error, /Uso/);
+    writeFileSync(receiptPath, "preservar");
+    assert.match(runCli(2, ...cmd, "--execute", "--receipt-out", receiptPath).error, /Recibo já existente/);
+    assert.equal(readFileSync(receiptPath, "utf8"), "preservar");
+    rmSync(receiptPath);
+    assert.match(runCli(2, ...cmd, "--receipt-out", receiptPath, "--execute", "false").error, /Uso/);
+    assert.equal(existsSync(wtDir), true);
+    const p02Res = runCli(0, ...cmd, "--receipt-out", receiptPath, "--execute");
     assert.equal(p02Res.worktree_removed, true);
     assert.equal(existsSync(wtDir), false);
     assert.equal(existsSync(receiptPath), true);
+    assert.equal(JSON.parse(readFileSync(receiptPath)).head_sha, record.head_sha);
     assert.ok(git("branch", "--list", "aihaus/run1").includes("aihaus/run1"));
   } finally {
     rmSync(wtParent, { recursive: true, force: true, maxRetries: 3 });
     rmSync(repo, { recursive: true, force: true, maxRetries: 3 });
   }
 });
+
+function p02Fixture(t) {
+  const root = realpathSync.native(tempDir("p02-"));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+  const repo = path.join(root, "repo");
+  const wt = path.join(root, "Revisor");
+  mkdirSync(repo);
+  const git = initGitRepo(repo);
+  writeFileSync(path.join(repo, ".gitignore"), "node_modules/\ndist/\n.cache/\n.env\n*.db\n");
+  mkdirSync(path.join(repo, "extra"));
+  writeFileSync(path.join(repo, "extra", "sparse"), "original");
+  git("add", ".");
+  git("commit", "-m", "base");
+  git("worktree", "add", "--detach", wt, "HEAD");
+  const record = { run_id: "r", path: wt, head_sha: git("rev-parse", "HEAD"), idle: true, has_active_worker: false };
+  const receiptOut = path.join(root, "recibo.json");
+  const args = { repo, worktreePath: wt, runId: "r", receiptOut, dryRun: false, snapshot: { hygiene_watch: { worktrees: [record] } } };
+  const clean = (params) => cleanupWorktreeP02({ ...args, ...params });
+  return { repo, root, git, wt, record, receiptOut, clean };
+}
+
+test("p02: teto cheio, ignorados protegidos, regeneráveis com link e vaga liberada", (t) => {
+  const { repo, root, git, wt, receiptOut, clean } = p02Fixture(t);
+  for (let i = 1; i <= 3; i++) git("worktree", "add", "--detach", path.join(root, `wt-${i}`), "HEAD");
+  const check = () => checkWorktreeCapacity({ repo, worktreePath: root, statfs: () => ({ bavail: 11n, bsize: 1024n ** 3n }) });
+  assert.equal(check().reason, "worktree_limit");
+  const external = path.join(root, "externo");
+  mkdirSync(external);
+  writeFileSync(path.join(external, "arquivo"), "preservar");
+  for (const name of ["node_modules", "dist", ".cache"]) {
+    mkdirSync(path.join(wt, name));
+    writeFileSync(path.join(wt, name, "gerado"), "teste");
+  }
+  symlinkSync(external, path.join(wt, "node_modules", "link"), process.platform === "win32" ? "junction" : "dir");
+  for (const name of [".env", "local.db"]) writeFileSync(path.join(wt, name), "local");
+  assert.throws(() => clean(), /\.cache\/.*\.env.*local\.db/);
+  for (const name of [".env", "local.db"]) rmSync(path.join(wt, name));
+  assert.throws(() => clean(), /\.cache/);
+  assert.throws(() => clean({ config: { p02_regenerable_dirs: ["../"] } }), /p02_regenerable_dirs/);
+  assert.throws(() => clean({ config: { p02_regenerable_dirs: [] } }), /node_modules/);
+  const config = { p02_regenerable_dirs: ["node_modules", "dist", ".cache"] };
+  const file = path.join(root, "config.json");
+  writeFileSync(file, JSON.stringify(config));
+  const dry = runCli(0, "p02", "--repo", repo, "--worktree", wt, "--run-id", "r", "--config", file, "--dry-run");
+  assert.deepEqual(dry.regenerable_dirs, [".cache/", "dist/", "node_modules/"]);
+  rmSync(path.join(wt, ".cache"), { recursive: true });
+  assert.equal(clean().worktree_removed, true);
+  assert.deepEqual(JSON.parse(readFileSync(receiptOut)).regenerable_dirs, ["dist/", "node_modules/"]);
+  assert.equal(readFileSync(path.join(external, "arquivo"), "utf8"), "preservar");
+  assert.equal(check().status, "clean");
+  assert.equal(check().worktree_count, 3);
+});
+
+test("p02: HEAD solto, reflog exclusivo e preservação por referência remota", (t) => {
+  const { wt, git, clean, record } = p02Fixture(t);
+  const base = record.head_sha;
+  git("-C", wt, "commit", "--allow-empty", "-m", "isolado");
+  const solo = git("-C", wt, "rev-parse", "HEAD");
+  record.head_sha = solo;
+  assert.throws(() => clean(), /sem branch local/);
+  git("-C", wt, "checkout", "--detach", base);
+  record.head_sha = base;
+  assert.throws(() => clean(), /reflog/);
+  git("update-ref", "refs/remotes/origin/revisao", solo);
+  assert.equal(clean().worktree_removed, true);
+});
+
+test("p02: flags do índice, merge e rebase bloqueiam, sparse ausente passa", (t) => {
+  const { wt, git, clean } = p02Fixture(t);
+  const dir = git("-C", wt, "rev-parse", "--absolute-git-dir");
+  for (const marker of ["MERGE_HEAD", "rebase-apply", "rebase-merge"]) {
+    const file = path.join(dir, marker);
+    if (marker === "MERGE_HEAD") writeFileSync(file, git("rev-parse", "HEAD"));
+    else mkdirSync(file);
+    assert.throws(() => clean(), /merge ou rebase/);
+    rmSync(file, { recursive: true });
+  }
+  for (const flag of ["skip-worktree", "assume-unchanged"]) {
+    git("-C", wt, "update-index", "--" + flag, "README.md");
+    writeFileSync(path.join(wt, "README.md"), "preservar");
+    assert.throws(() => clean(), /README\.md/);
+    git("-C", wt, "update-index", "--no-" + flag, "README.md");
+    git("-C", wt, "restore", "README.md");
+  }
+  git("-C", wt, "sparse-checkout", "set", "--cone", "outro");
+  assert.equal(existsSync(path.join(wt, "extra", "sparse")), false);
+  assert.equal(clean().worktree_removed, true);
+});
+
+test("p02: Windows detecta processo aberto e unifica caixa do estado, alvo e recibo", { skip: process.platform !== "win32" }, async (t) => {
+  const { wt, record, clean, receiptOut } = p02Fixture(t);
+  const worktreePath = wt.toLowerCase();
+  const active = { ...record, path: worktreePath, has_active_worker: true };
+  assert.throws(() => clean({ snapshot: { hygiene_watch: { worktrees: [record, active] } } }), /idle/);
+  assert.throws(() => clean({ receiptOut: path.join(worktreePath, "interno.json") }), /fora da worktree/);
+  const before = readFileSync(path.join(wt, "README.md"));
+  const child = spawn(process.execPath, ["-e", "console.log(process.cwd()); setTimeout(() => {}, 30000)"], { cwd: wt, windowsHide: true });
+  try {
+    await once(child.stdout, "data");
+    assert.throws(() => clean({ worktreePath }), /em uso/);
+    assert.deepEqual(readFileSync(path.join(wt, "README.md")), before);
+    assert.equal(existsSync(receiptOut), false);
+  } finally {
+    child.kill();
+    await once(child, "exit");
+  }
+  assert.equal(clean({ worktreePath }).worktree_path, realpathSync.native(path.dirname(wt)) + path.sep + "Revisor");
+});
+
+test("p02: ignora ambiente Git externo, repete a conferência e remove sem force", (t) => {
+  const { repo, wt, clean, root, git } = p02Fixture(t);
+  const spawnGit = childProcess.spawnSync;
+  const input = path.join(root, "estado.json");
+  const record = { run_id: "r", path: wt, head_sha: git("rev-parse", "HEAD"), idle: true, has_active_worker: false };
+  const save = () => writeFileSync(input, JSON.stringify({ hygiene_watch: { worktrees: [record] } }));
+  save();
+  let checks = 0;
+  let removes = 0;
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  t.mock.method(childProcess, "spawnSync", (cmd, args, opts) => {
+    assert.equal(opts.env?.GIT_DIR, undefined);
+    assert.equal(opts.env?.GIT_WORK_TREE, undefined);
+    if (args.includes("status") && ++checks === 2) {
+      record.has_active_worker = true;
+      save();
+    }
+    if (args.includes("remove")) {
+      assert.deepEqual(args, ["-C", repo, "worktree", "remove", wt]);
+      removes++;
+    }
+    return spawnGit(cmd, args, opts);
+  });
+  syncBuiltinESMExports();
+  const old = process.env;
+  process.env = { ...old, GIT_DIR: path.join(repo, ".git"), GIT_WORK_TREE: repo };
+  try {
+    assert.throws(() => clean({ snapshotFile: input }), /idle/);
+    assert.equal(removes, 0);
+    assert.equal(clean().worktree_removed, true);
+    assert.equal(removes, 1);
+  } finally { process.env = old; }
+});
+
+for (const prunable of [true, false]) {
+  test(`p02: retoma remoção parcial com o mesmo recibo (prunable=${prunable})`, (t) => {
+    const { wt, clean, receiptOut } = p02Fixture(t);
+    const original = childProcess.spawnSync;
+    let attempt = 0;
+    t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+    t.mock.method(childProcess, "spawnSync", (cmd, args, opts) => {
+      if (args.includes("remove")) {
+        if (++attempt === 1) return { status: 0 };
+        if (attempt > 2) return original(cmd, args, opts);
+        // O Git retirou os arquivos, mas o terminal reteve a pasta.
+        for (const file of [".git", ".gitignore", "README.md", "extra"]) rmSync(path.join(wt, file), { recursive: true });
+        if (prunable) return { status: 0 };
+        return original("git", ["-C", args[1], "worktree", "prune", "--expire", "now"], opts);
+      }
+      return original(cmd, args, opts);
+    });
+    syncBuiltinESMExports();
+    assert.throws(() => clean(), /incompleta/);
+    assert.equal(JSON.parse(readFileSync(receiptOut)).worktree_removed, false);
+    assert.throws(() => clean(), /incompleta/);
+    assert.equal(JSON.parse(readFileSync(receiptOut)).worktree_removed, false);
+    writeFileSync(path.join(wt, "novo"), "manter");
+    assert.throws(() => clean(), /ENOTEMPTY|EPERM/);
+    rmSync(path.join(wt, "novo"));
+    assert.equal(clean().worktree_removed, true);
+    assert.equal(existsSync(wt), false);
+    assert.equal(JSON.parse(readFileSync(receiptOut)).worktree_removed, true);
+  });
+}
 
 test("kanban: exclusões, ordem Prioridade -> prefixo -> FIFO, recibo P0.2 e done imutável", () => {
   const repo = tempDir("aihaus-kb-");

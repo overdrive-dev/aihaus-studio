@@ -16,16 +16,18 @@ Crie bots fixos para [PM Global](../templates/souls/pm-global.example.md), [Otim
    ```sh
    orca bot create --offer --name "PO - <projeto>" --purpose "Coordenar a fila e a entrega do projeto"
    ```
-2. Aguarde o Titular aceitar o cartão. O Orca inicia o `SOUL.md` com a finalidade informada. Na pasta privada do bot, preserve essa finalidade, incorpore o template do papel e preencha os caminhos das quatro camadas. Confira os limites de atuação antes de delegar.
+2. Aguarde o Titular aceitar o cartão. O Orca inicia o `SOUL.md` com a finalidade informada. Na pasta privada do bot, preserve essa finalidade, incorpore `core/roles/templates/SOUL.md` do pacote compilado e o template do papel. Preencha os caminhos das quatro camadas. Confira os limites de atuação antes de delegar.
 3. Aplique a escolha validada e configure as perguntas em **Needs you**. Para o PO, direcione o código aos workers.
    ```sh
    orca bot set --bot "<bot>" --agent "<agente>" --model "<modelo>" --effort "<esforco>"
    orca bot set --bot "PO - <projeto>" --code-work workers --questions needs-you
    ```
 
-O PM Global nunca abre worktree nem worker de código diretamente. Sempre passa pelo PO do projeto. Após refinamento e duas peneiras, o PO isola cada tarefa em chat e worktree própria com `orca worktree create --name "<tarefa>" --repo "<repo>" --base-branch "origin/<base>"`. Use **Needs you** para decisões do Titular, incluindo a segunda peneira, cancelamentos, conflitos de memória e mudanças no Core.
+O PM Global nunca abre worktree nem worker de código diretamente. Sempre passa pelo PO do projeto. Após refinamento e duas peneiras, o PO aplica a [guarda de disco e de worktrees](../../docs/ROUTINES-AND-GOVERNANCE.md#guarda-de-disco-e-limpeza-incremental) antes de `orca worktree create --name "<tarefa>" --repo "<repo>" --base-branch "origin/<base>"` ou de um despacho que crie uma worktree. Use **Needs you** para decisões do Titular, incluindo a segunda peneira, cancelamentos, conflitos de memória e mudanças no Core.
 
 Dev, Revisor, QA, CyberSec e Release são workers efêmeros. O SRE solicita um Auditor Infra efêmero e independente, sempre somente leitura. Todo prompt começa com C1 (papel), C2 (organização), C3 (projeto) e C4 (memória do papel no projeto). O `worker_done` inclui **Lições novas**, mesmo que a resposta seja “Nenhuma”.
+
+Use uma worktree por frente, compartilhada em leitura pelos revisores. Ao fim da rodada, aguarde o `worker_done` de todos e confirme que não há trabalho ativo. Encerre apenas os terminais concluídos do alvo antes do `p02`. De outra pasta, use `orca terminal list --json` para conferir a worktree e o identificador de cada terminal e `orca terminal close --terminal "<handle>" --json` para cada shell já liberado. Reconfira a lista e siga `core/workflows/p02.md`. Nunca force o fechamento de um agente.
 
 ## 3. Ativar o histórico para a auditoria
 
