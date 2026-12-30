@@ -20,6 +20,7 @@ import {
 } from "./vault.mjs";
 import { runDiffCheck } from "./runtime/diff-check.mjs";
 import { resolveModel, validateModelHierarchy } from "./runtime/model-resolver.mjs";
+import { validateObservabilityConfig } from "./runtime/observability.mjs";
 import { scanMemory } from "./runtime/memory-prune.mjs";
 import { runWatchdog } from "./runtime/watchdog.mjs";
 import { cleanupWorktreeP02, planBundle, testQueue, verifyBundle, verifyGate } from "./runtime/gates.mjs";
@@ -427,6 +428,20 @@ export function main(argv) {
       return 0;
     }
 
+    if (cmd === "observability-validate") {
+      if (typeof flags.config !== "string") throw new Error("Uso: observability-validate --config <config.json>");
+      let config;
+      try {
+        config = readGraph(flags.config);
+      } catch (err) {
+        if (err instanceof SyntaxError) throw new Error("JSON inválido no arquivo de configuração.");
+        throw err;
+      }
+      const { ok, issues, model_calls } = validateObservabilityConfig(config);
+      print({ ok, issues, model_calls });
+      return ok ? 0 : 2;
+    }
+
     if (cmd === "model-validate") {
       if (!flags.hierarchy) throw new Error("Uso: model-validate --hierarchy <model-hierarchy.json>");
       const res = validateModelHierarchy(readGraph(flags.hierarchy));
@@ -601,6 +616,7 @@ export function main(argv) {
         "serve-flowchart --graph <jornada.json> [--port 4174]",
         "vault <init|set|get|list|delete|check-expiry|rotate-passphrase|doctor> [--vault <dir>] [--precheck]",
         "diff-check (--repo <dir> | --input <snapshot.json>) [--sensitive a,b] [--initial-level quick_path|single_reviewer|tribunal_3_3]",
+        "observability-validate --config <config.json>",
         "model-validate --hierarchy <file.json>",
         "model-resolve --hierarchy <file.json> --role <role> --input <state.json>",
         "memory-prune --repo <dir> [--org-dir <dir>] [--core-dir <dir>] [--precheck]",

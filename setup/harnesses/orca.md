@@ -14,6 +14,15 @@
    - *(Fase 2)* `aihaus-studio vault check-expiry --days 14 --precheck` (exit `0` acorda alerta quando há segredo vencendo; exit `1` fica em silêncio).
 5. **Backup de modelos:** configure `backupModels.order` conforme `~/.aihaus-agency/model-hierarchy.json`, mantendo piso crítico inviolável.
 
+## Watcher de produto (opcional, desligado por padrão)
+
+Com [observabilidade](../SETUP-WITH-LLM.md#observabilidade-de-produto-opcional) habilitada, aplique o [template de triagem](../templates/souls/watcher.example.md). O Vigia do fluxo (`watchdog`) continua independente.
+
+- **`automation_precheck` (padrão)** — no `PO — <projeto>`, configure um webhook ou uma automação com `--precheck` local sem IA. Acorde o modelo apenas com novidade acionável (saída 0). Sem novidade, retorne 1. Dispensa bot adicional.
+- **`org_watcher_bot`** — somente para alto volume, abra a exceção à lista de bots fixos e crie um `Watcher — <Org>`. Desative a automação equivalente para evitar triagem dupla e mantenha cada projeto isolado.
+
+Restrinja o acesso à leitura. Classifique o impacto, consulte o backlog e entregue a proposta sanitizada apenas ao PO do projeto (`routing: "po"`). Nunca edite código ou infraestrutura. O SRE Infra cuida da infraestrutura e não recebe a triagem de produto.
+
 ## Vault local no Orca
 - Os bots podem rodar apenas `node bin/aihaus-studio.mjs vault list` e `vault check-expiry`.
 - Nunca passe `AIHAUS_VAULT_PASSPHRASE` nas instruções dos bots.

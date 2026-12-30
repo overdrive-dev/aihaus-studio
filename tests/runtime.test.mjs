@@ -6,6 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { runDiffCheck } from "../src/runtime/diff-check.mjs";
 import { resolveModel, validateModelHierarchy } from "../src/runtime/model-resolver.mjs";
+import { validateObservabilityConfig } from "../src/runtime/observability.mjs";
 import { scanMemory } from "../src/runtime/memory-prune.mjs";
 import { runWatchdog } from "../src/runtime/watchdog.mjs";
 import { cleanupWorktreeP02, planBundle, testQueue, verifyBundle, verifyGate } from "../src/runtime/gates.mjs";
@@ -33,6 +34,71 @@ function initGitRepo(dir) {
   git("commit", "-m", "init");
   return git;
 }
+
+test("observability: bloco ausente ou vazio preserva a configuração e não ativa o Watcher", () => {
+  const defaults = { enabled: false, providers: [], mode: "automation_precheck", routing: "po" };
+  const legacy = { profile: "simples" };
+  for (const config of [legacy, { observability: {} }]) {
+    const result = validateObservabilityConfig(config);
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.observability, defaults);
+    assert.equal(result.model_calls, 0);
+  }
+  assert.deepEqual(legacy, { profile: "simples" });
+});
+
+test("observability: modos, provedores abertos e entrega exclusiva ao PO", () => {
+  const providers = ["sentry", "posthog", "outro provedor"];
+  const minimal = { enabled: true, providers };
+  assert.deepEqual(validateObservabilityConfig({ observability: minimal }).observability,
+    { ...minimal, mode: "automation_precheck", routing: "po" });
+  for (const mode of ["automation_precheck", "org_watcher_bot"]) {
+    const observability = { ...minimal, mode, routing: "po" };
+    assert.deepEqual(validateObservabilityConfig({ observability }).observability, observability);
+  }
+});
+
+test("observability: erros apontam o campo inválido mesmo com o módulo desligado", () => {
+  for (const [observability, field] of [
+    [null, ""], [[], ""], [false, ""], [{ extra: true }, ""],
+    [{ enabled: "false" }, ".enabled"], [{ enabled: null }, ".enabled"],
+    [{ enabled: true }, ".providers"], [{ enabled: true, providers: [] }, ".providers"],
+    [{ providers: "sentry" }, ".providers"], [{ providers: ["  "] }, ".providers"],
+    [{ providers: ["outro", 1] }, ".providers"], [{ providers: null }, ".providers"],
+    [{ mode: "manual" }, ".mode"], [{ mode: null }, ".mode"],
+    [{ routing: "sre_infra" }, ".routing"], [{ routing: "dev" }, ".routing"],
+    [{ routing: null }, ".routing"], [{ routing: ["po"] }, ".routing"],
+  ]) {
+    const result = validateObservabilityConfig({ observability });
+    assert.equal(result.ok, false);
+    assert.equal(result.observability, null);
+    assert.equal(result.issues[0].path, "observability" + field);
+    assert.ok(result.issues[0].message);
+  }
+});
+
+test("observability-validate: valida organização e projetos sem exibir dados de entrada", (t) => {
+  const dir = tempDir("watcher-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "config.json");
+  function run(input, status) {
+    writeFileSync(file, input);
+    const res = spawnSync(process.execPath, [path.join(STUDIO_ROOT, "bin/aihaus-studio.mjs"),
+      "observability-validate", "--config", file], { encoding: "utf8" });
+    assert.equal(res.status, status, res.stdout);
+    assert.doesNotMatch(res.stdout, /marcador-privado/);
+    return JSON.parse(res.stdout);
+  }
+  const project = { observability: { providers: ["marcador-privado"], enabled: true } };
+  const org = { observability: { mode: "org_watcher_bot" }, projects: [project] };
+  assert.equal(run(JSON.stringify({ organizations: [org] }), 0).ok, true);
+  org.observability.mode = "inválido";
+  project.observability.routing = "sre_infra";
+  const result = run(JSON.stringify({ organizations: [org] }), 2);
+  assert.deepEqual(result.issues.map((i) => i.path).sort(),
+    ["organizations[0].observability.mode", "organizations[0].projects[0].observability.routing"]);
+  assert.equal(run("marcador-privado", 2).ok, false);
+});
 
 test("diff-check: Via Rápida <=30 ln, upgrade p/ 1 Revisor e Tribunal 3/3 nos 4 gatilhos", () => {
   // 1. Trivial copy/docs/CSS <= 30 lines + green checks -> quick_path

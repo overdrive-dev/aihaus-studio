@@ -77,6 +77,30 @@ node bin/aihaus-studio.mjs vault doctor
    ```
 5. Peça ao Titular para abrir `~/.aihaus-agency/workflow.html` e confirmar se alguma etapa, rotina ou critério precisa de ajuste.
 
+### Observabilidade de produto (opcional)
+
+Mantenha o Watcher desligado até o Titular optar pela triagem. No `config.json` privado de projeto ou organização, ou no objeto correspondente em `agency-profile.json`, use o [schema de observabilidade](../schema/observability.schema.json). Omitir o bloco ou `enabled` mantém a rotina desligada.
+
+```json
+{
+  "observability": {
+    "enabled": false,
+    "providers": ["sentry", "posthog"],
+    "mode": "automation_precheck",
+    "routing": "po"
+  }
+}
+```
+
+Para ativar, defina `enabled` como `true` e informe pelo menos um nome em `providers`. Sentry e PostHog são exemplos. Mantenha credenciais fora do arquivo. Escolha um único modo para cada projeto atendido.
+
+- **`automation_precheck` (padrão)** — para volume baixo ou moderado, use uma automação com precheck sem IA ou webhook no PO do projeto, sem bot fixo adicional.
+- **`org_watcher_bot`** — para alto volume compartilhado, configure um único bot fixo `Watcher — <Org>` e separe a triagem e o backlog de cada projeto.
+
+Valide o arquivo privado com `node bin/aihaus-studio.mjs observability-validate --config config.json` (ou informe o perfil completo). O comando verifica os blocos individualmente e retorna 0 se válidos ou 2 em caso de erro. A configuração não agenda rotinas nem conecta provedores.
+
+No harness, use o [template do Watcher](templates/souls/watcher.example.md) para consultar a telemetria em somente leitura, classificar o impacto e conferir duplicatas no backlog. O único destino é `po` (padrão). O PO decide sobre a tarefa. O Watcher nunca edita código ou infraestrutura nem encaminha demandas ao SRE Infra, responsável pela infraestrutura.
+
 ## Fase 4 — Traduzir para instruções ICM & criar memória em Git
 
 1. Traduza o fluxograma aprovado e valide com o `doctor` autônomo:
