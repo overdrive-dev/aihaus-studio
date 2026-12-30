@@ -19,6 +19,7 @@ import {
   setSecret,
 } from "./vault.mjs";
 import { runDiffCheck } from "./runtime/diff-check.mjs";
+import { checkSpec } from "./spec-check.mjs";
 import { resolveModel, validateModelHierarchy } from "./runtime/model-resolver.mjs";
 import { validateObservabilityConfig } from "./runtime/observability.mjs";
 import { scanMemory } from "./runtime/memory-prune.mjs";
@@ -39,6 +40,10 @@ function parseArgs(argv) {
   for (let i = start; i < argv.length; i += 1) {
     const token = argv[i];
     if (!token.startsWith("--")) continue;
+    if (cmd === "diff-check" && token.startsWith("--config=")) {
+      flags.config = token.slice("--config=".length);
+      continue;
+    }
     const key = token.slice(2);
     const next = argv[i + 1];
     if (!next || next.startsWith("--")) {
@@ -69,6 +74,22 @@ async function resolveVaultPassphrase(flags, envVar = "AIHAUS_VAULT_PASSPHRASE")
 
 function readGraph(graphPath) {
   return JSON.parse(readFileSync(path.resolve(graphPath), "utf8"));
+}
+
+function readSensitivePaths(file) {
+  if (file === undefined) return [];
+  if (typeof file !== "string" || !file) throw new Error("Uso: --config <project-config.json>");
+  let config;
+  try {
+    config = readGraph(file);
+  } catch (err) {
+    throw new Error(`--config: ${err instanceof SyntaxError ? "JSON inválido" : err.message}`);
+  }
+  const paths = config?.sensitive_paths;
+  if (!Array.isArray(paths) || paths.some((p) => typeof p !== "string" || !p.trim() || /^substring:$/i.test(p.trim()))) {
+    throw new Error("--config: sensitive_paths deve ser uma lista de padrões de texto não vazios.");
+  }
+  return paths.map((p) => p.trim());
 }
 
 function writeJson(filePath, data) {
@@ -408,6 +429,13 @@ export function main(argv) {
       });
     }
 
+    if (cmd === "spec-check") {
+      if (typeof flags["spec-file"] !== "string") throw new Error("Uso: spec-check --spec-file <arquivo>");
+      const res = checkSpec(readFileSync(flags["spec-file"], "utf8"));
+      print(res);
+      return res.ok ? 0 : 2;
+    }
+
     if (cmd === "diff-check") {
       const snapshot = flags.input ? readGraph(flags.input) : null;
       const sensitivePaths = flags.sensitive ? String(flags.sensitive).split(",").map((s) => s.trim()).filter(Boolean) : [];
@@ -418,6 +446,7 @@ export function main(argv) {
         includeWorkingTree: Boolean(flags["working-tree"]),
         snapshot,
         sensitivePaths,
+        configPaths: readSensitivePaths(flags.config),
         initialLevel: flags["initial-level"] || null,
         isComplexBundle: Boolean(flags["complex-bundle"]),
         ownerRequestedTribunal: Boolean(flags["owner-request"]),
@@ -615,7 +644,8 @@ export function main(argv) {
         "serve --graph <graph.json> [--factory <dir>] [--port 4173]",
         "serve-flowchart --graph <jornada.json> [--port 4174]",
         "vault <init|set|get|list|delete|check-expiry|rotate-passphrase|doctor> [--vault <dir>] [--precheck]",
-        "diff-check (--repo <dir> | --input <snapshot.json>) [--sensitive a,b] [--initial-level quick_path|single_reviewer|tribunal_3_3]",
+        "spec-check --spec-file <arquivo>",
+        "diff-check (--repo <dir> | --input <snapshot.json>) [--sensitive a,b] [--config <project-config.json>] [--initial-level quick_path|single_reviewer|tribunal_3_3]",
         "observability-validate --config <config.json>",
         "model-validate --hierarchy <file.json>",
         "model-resolve --hierarchy <file.json> --role <role> --input <state.json>",

@@ -71,7 +71,9 @@ node bin/aihaus-studio.mjs vault check-expiry --days 14
 node bin/aihaus-studio.mjs vault doctor
 
 # Runtime zero-IA (100% standalone, sem outros repos)
+node bin/aihaus-studio.mjs spec-check --spec-file prompt.md
 node bin/aihaus-studio.mjs diff-check --repo <repo> --base origin/main --sensitive auth/,migrations/
+node bin/aihaus-studio.mjs diff-check --repo . --base origin/main --config project-config.json
 node bin/aihaus-studio.mjs model-validate --hierarchy ~/.aihaus-agency/model-hierarchy.json
 node bin/aihaus-studio.mjs observability-validate --config config.json # Watcher opcional, desligado por padrão
 node bin/aihaus-studio.mjs model-resolve --hierarchy ~/.aihaus-agency/model-hierarchy.json --role dev --input state.json

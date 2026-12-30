@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import childProcess, { spawnSync } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { runDiffCheck } from "../src/runtime/diff-check.mjs";
+import { checkSpec } from "../src/spec-check.mjs";
 import { resolveModel, validateModelHierarchy } from "../src/runtime/model-resolver.mjs";
 import { validateObservabilityConfig } from "../src/runtime/observability.mjs";
 import { scanMemory } from "../src/runtime/memory-prune.mjs";
@@ -18,6 +20,12 @@ const STUDIO_ROOT = path.resolve(import.meta.dirname, "..");
 
 function tempDir(prefix) {
   return mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function runCli(expectedStatus, ...args) {
+  const res = spawnSync(process.execPath, [path.join(STUDIO_ROOT, "bin/aihaus-studio.mjs"), ...args], { encoding: "utf8" });
+  assert.equal(res.status, expectedStatus, res.stderr || res.stdout);
+  return JSON.parse(res.stdout);
 }
 
 function initGitRepo(dir) {
@@ -197,6 +205,202 @@ test("diff-check: Via Rápida <=30 ln, upgrade p/ 1 Revisor e Tribunal 3/3 nos 4
   assert.equal(runDiffCheck({ snapshot: { files: [{ path: "a.txt", lines: 1 }], owner_requested_tribunal: true } }).level, "tribunal_3_3");
   assert.equal(runDiffCheck({ snapshot: { files: [{ path: "a.txt", lines: 1 }], is_complex_bundle: true } }).level, "tribunal_3_3");
   assert.equal(runDiffCheck({ snapshot: { files: [{ path: "a.txt", lines: 350 }] } }).level, "tribunal_3_3");
+});
+
+const spec = [
+  "1. **C1 (Core do Papel):** `base/roles/dev.md`",
+  "2. **C2 — Organização:** `grupo\\regras.md`",
+  "3. **C3 — Projeto:** config.json",
+  "4. **C4 — Memória do Papel:** .memoria/roles/dev.md",
+  "",
+  "## Fechamento (`worker_done`)",
+  "Inclua a seção **Lições novas para memória do papel** (ou Nenhuma).",
+].join("\r\n");
+
+test("spec-check: exige um ponteiro próprio por camada e Lições novas no worker_done", () => {
+  const result = checkSpec(spec);
+  assert.equal(result.ok, true);
+  assert.equal(result.model_calls, 0);
+  assert.deepEqual(result.missing, []);
+  assert.equal(result.found.length, 5);
+  for (const [i, label] of ["C1", "C2", "C3", "C4"].entries()) {
+    const lines = spec.split("\r\n");
+    lines[i] = label + " — leitura obrigatória";
+    assert.deepEqual(checkSpec(lines.join("\n")).missing, [label]);
+    lines.splice(i, 1);
+    assert.deepEqual(checkSpec(lines.join("\n")).missing, [label]);
+  }
+  assert.equal(checkSpec(spec.replace("config.json", ".config/")).ok, true);
+  assert.equal(checkSpec(spec.replace("config.json", "./dados/ficha")).ok, true);
+  assert.equal(checkSpec(spec.replace("config.json", "N/A")).ok, false);
+  assert.equal(checkSpec(spec.replace("config.json", "https://example.org/config.json")).ok, false);
+  assert.equal(checkSpec(spec.replace("config.json", "C4 memoria/dev.md")).ok, false);
+  assert.equal(checkSpec(spec.replace("worker_done", "resumo")).ok, false);
+  assert.equal(checkSpec(spec.replace("Inclua", "\r\nInclua")).ok, true);
+  assert.equal(checkSpec(spec.replace("Inclua", "Não inclua")).ok, false);
+  assert.equal(checkSpec(spec.replace("seção", "seção opcional")).ok, false);
+  assert.equal(checkSpec(spec.replace("Lições novas", "Notas")).ok, false);
+  assert.equal(checkSpec(spec.replace("Inclua", "## Outra tarefa\nInclua")).ok, false);
+  assert.equal(checkSpec("  \n").missing.length, 5);
+});
+
+test("spec-check: exige caminhos concretos e aceita o exemplo da documentação", () => {
+  const docs = readFileSync(path.join(STUDIO_ROOT, "docs/ARCHITECTURE.md"), "utf8");
+  assert.equal(checkSpec(docs.split("```text")[1].split("```")[0]).ok, true);
+  for (const value of [
+    "{{role}}", "${ORG}", "[papel]", "core/{{role}}.md", "org/${ORG}/README.md", "roles/[papel].md",
+    "TODO/definir", "TODO/TBD", "pendente/ausente", "N.A.", "Node.js", "Organização/Empresa",
+  ]) {
+    assert.deepEqual(checkSpec(spec.replace("config.json", value)).missing, ["C3"], value);
+  }
+});
+
+test("spec-check: segmentos de caminho não viram rótulos", () => {
+  const noOrg = spec.replace("grupo\\regras.md", "");
+  for (const file of ["core/c2/dev.md", "core\\c2\\dev.md", "core/c2.md"]) {
+    assert.deepEqual(checkSpec(noOrg.replace("base/roles/dev.md", file)).missing, ["C2"]);
+  }
+  assert.equal(checkSpec(spec.replace("base/roles/dev.md", "c4/dev.md")).ok, true);
+});
+
+test("spec-check: distingue negação de Lições novas de uma orientação sobre o tamanho", () => {
+  const prefix = spec.slice(0, spec.indexOf("Inclua"));
+  for (const action of ["Sem", "Omita", "Não envie", "Não é necessário incluir"]) {
+    assert.equal(checkSpec(prefix + action + " a seção Lições novas").ok, false, action);
+  }
+  assert.equal(checkSpec(prefix + "Inclua Lições novas, não precisa ser longa").ok, true);
+});
+
+test("CLI spec-check: JSON e códigos de saída para prompt válido, incompleto, vazio e ausente", (t) => {
+  const dir = tempDir("spec-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "prompt.md");
+  const args = ["spec-check", "--spec-file", file];
+  assert.equal(runCli(2, ...args).ok, false);
+  assert.match(runCli(2, "spec-check").error, /--spec-file/);
+  writeFileSync(file, " \t\n");
+  assert.equal(runCli(2, ...args).missing.length, 5);
+  writeFileSync(file, spec.replace("grupo\\regras.md", ""));
+  assert.deepEqual(runCli(2, ...args).missing, ["C2"]);
+  writeFileSync(file, spec);
+  assert.equal(runCli(0, ...args).ok, true);
+});
+
+test("diff-check: caminhos exatos, diretórios, globs e trechos literais", () => {
+  const sensitivePaths = ["backend/app/services/payment_service.py", "auth/", "src/**/key?.json", "substring:card.", "**/data-*/"];
+  for (const file of ["backend\\app\\services\\payment_service.py", "lib/auth/x", "src/key1.json", "src/sub/key2.json", "myCard.txt", "data-local/a.md"]) {
+    const res = runDiffCheck({ snapshot: { files: [file] }, sensitivePaths, initialLevel: "quick_path" });
+    assert.equal(res.level, "tribunal_3_3", file);
+    assert.equal(res.auto_upgraded, true);
+    assert.deepEqual(res.reasons, ["sensitive_paths"]);
+  }
+  const other = ["other/payment_service.py", "backend/app/services/payment_service.py.bak", "oauth/a", "src/key12.json", "cards.txt"];
+  assert.equal(runDiffCheck({ snapshot: { files: other }, sensitivePaths }).level, "single_reviewer");
+});
+
+test("CLI diff-check: união com a ficha preserva a precedência do snapshot sobre --sensitive", (t) => {
+  const dir = tempDir("config-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const input = path.join(dir, "input.json");
+  const config = path.join(dir, "config.json");
+  const args = ["diff-check", "--input", input, "--sensitive", "auth/", "--config", config];
+  const files = ["auth/a.md", "b.md", "c.md"];
+  writeFileSync(input, JSON.stringify({ files }));
+  writeFileSync(config, JSON.stringify({ sensitive_paths: ["b.md"] }));
+  assert.deepEqual(runCli(0, ...args).triggers[0].files, files.slice(0, 2));
+  assert.deepEqual(runCli(0, "diff-check", "--input", input, `--config=${config}`).triggers[0].files, ["b.md"]);
+  assert.match(runCli(2, "diff-check", "--input", input, "--config=").error, /--config/);
+  writeFileSync(input, JSON.stringify({ files, sensitive_paths: ["c.md"] }));
+  assert.deepEqual(runCli(0, ...args).triggers[0].files, files.slice(1));
+  writeFileSync(input, JSON.stringify({ files, sensitive_paths: [] }));
+  assert.deepEqual(runCli(0, ...args).triggers[0].files, ["b.md"]);
+  writeFileSync(config, JSON.stringify({ sensitive_paths: [] }));
+  assert.equal(runCli(0, ...args).level, "quick_path");
+});
+
+test("CLI diff-check: configuração ausente ou inválida bloqueia a classificação", (t) => {
+  const dir = tempDir("config-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const input = path.join(dir, "input.json");
+  const config = path.join(dir, "config.json");
+  writeFileSync(input, JSON.stringify({ files: ["a.md"] }));
+  const args = ["diff-check", "--input", input, "--config"];
+  assert.match(runCli(2, ...args).error, /--config/);
+  assert.match(runCli(2, ...args, config).error, /--config/);
+  writeFileSync(config, "{");
+  assert.match(runCli(2, ...args, config).error, /JSON inválido/);
+  for (const sensitive_paths of [undefined, null, "a.md", [42], [" "], ["substring:"]]) {
+    writeFileSync(config, JSON.stringify({ sensitive_paths }));
+    const res = runCli(2, ...args, config);
+    assert.equal(res.ok, false);
+    assert.match(res.error, /sensitive_paths/);
+  }
+});
+
+test("diff-check: Git -z preserva renomes nos dois sentidos, remoções, binários e acentos", (t) => {
+  const repo = tempDir("diff-");
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = initGitRepo(repo);
+  const source = "dados/ficha única.md";
+  const target = "dados/saída final.md";
+  const removed = "dados/antigo.md";
+  mkdirSync(path.join(repo, "dados"));
+  writeFileSync(path.join(repo, source), "origem\n");
+  writeFileSync(path.join(repo, removed), "removido\n");
+  git("add", ".");
+  git("commit", "-m", "base");
+  git("mv", source, target);
+  git("rm", removed);
+  writeFileSync(path.join(repo, "sinal.bin"), Buffer.from([0, 1, 2]));
+  git("add", ".");
+  git("commit", "-m", "renome e remoção");
+  for (const file of [source, target, removed, "sinal.bin"]) {
+    const result = runCli(0, "diff-check", "--repo", repo, "--sensitive", file);
+    assert.equal(result.level, "tribunal_3_3");
+    assert.deepEqual(result.triggers, [{ code: "sensitive_paths", files: [file] }]);
+    assert.equal(result.file_count, 3);
+    assert.equal(result.total_lines, 1);
+    assert.equal(result.files.find((f) => f.path === target).lines, 0);
+    assert.equal(result.files.find((f) => f.path === removed).deletions, 1);
+    assert.equal(result.files.find((f) => f.path === "sinal.bin").binary, true);
+  }
+  const untracked = "novos/ação local.md";
+  mkdirSync(path.join(repo, "novos"));
+  writeFileSync(path.join(repo, untracked), "local");
+  const work = runDiffCheck({ repo, baseRef: "HEAD", includeWorkingTree: true, sensitivePaths: [untracked] });
+  assert.deepEqual(work.triggers[0].files, [untracked]);
+});
+
+test("diff-check: --working-tree em subpasta examina novos arquivos desde a raiz", (t) => {
+  const repo = tempDir("diff-");
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  initGitRepo(repo);
+  const subdir = path.join(repo, "app");
+  mkdirSync(subdir);
+  const paths = ["app/dentro.md", "fora.md"];
+  for (const file of paths) writeFileSync(path.join(repo, file), "novo");
+  const results = paths.map((file) =>
+    runCli(0, "diff-check", "--working-tree", "--repo", subdir, "--base", "HEAD", "--sensitive", file));
+  assert.deepEqual(results.map((r) => [r.level, r.files.map((f) => f.path), r.triggers[0]?.files]),
+    paths.map((file) => ["tribunal_3_3", paths, [file]]));
+});
+
+test("diff-check: amplia o buffer do Git e falha sem divulgar a listagem truncada", (t) => {
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  t.mock.method(childProcess, "spawnSync", (cmd, args, options) => {
+    assert.equal(cmd, "git");
+    assert.ok(options.maxBuffer > 1024 * 1024);
+    return { status: null, error: new Error("ENOBUFS"), stdout: "arquivo-privado.md\0".repeat(12000) };
+  });
+  syncBuiltinESMExports();
+  assert.throws(() => runDiffCheck({ repo: "." }), (err) => {
+    assert.match(err.message, /ENOBUFS/);
+    assert.doesNotMatch(err.message, /arquivo-privado/);
+    return true;
+  });
 });
 
 test("model-resolver: valida template, fallback por cota, piso crítico inviolável e retorno", () => {
