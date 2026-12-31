@@ -196,13 +196,21 @@ Confira autorização, caminho e SHA do run. Atualize o estado imediatamente ant
 | **1 Revisor** | Mudança comum de lógica sem gatilho crítico | 1 bot revisor independente |
 | **Tribunal 3/3** | Qualquer 1 dos 4 gatilhos: (1) caminho sensível do projeto, (2) mudança grande/API/infra, (3) entrada em lote (Complexo), (4) pedido explícito do Titular | Revisor + QA + CyberSec em paralelo |
 
-O `diff-check` indica `reviewers_required: 1` na Via Rápida. O `verify-gate` exige `diffReport` elegível com verificações verdes, `devActor` e parecer independente de `reviewer` no mesmo SHA. Bloqueie reprovações, salvo P1 fora de §4 com waiver do PO no mesmo SHA a partir da 3ª rodada. O waiver nunca libera P0 nem falta de parecer.
+Após build e testes verdes, rode `diff-check --base <branch de destino> --config <ficha> --checks-green` com `--repo <worktree>`. Em todos os níveis, o `verify-gate` exige `diffReport` verde no SHA candidato, `devActor` e um parecer independente por papel no mesmo SHA. Respeite o nível mínimo do diff. Bloqueie reprovações, salvo P1 fora de §4 com waiver do PO no mesmo SHA a partir da 3ª rodada. O waiver nunca libera P0 nem falta de parecer.
+
+Para o merge autônomo, o próprio PO roda `diff-check` no repositório e sempre usa `verify-gate --repo <worktree> --input <gate.json>`. Com `--repo`, declarar `--checks-green` exige árvore limpa e `--base` explícita. Use a branch de destino para incluir todos os commits. O portão exige `base_sha` completo e diferente do candidato e o devolve no resultado.
+
+Sem declaração explícita de sucesso, `checks_green` fica falso. Na prévia sem `--base`, a comparação começa em `HEAD~1`. Com alterações locais, `--working-tree` produz apenas uma prévia (`dirty: true`, `head_sha: null`). Faça commit e repita as verificações no candidato. Com `--input`, o snapshot pode declarar `checks_green: true` e deve identificar os dois SHAs para a revisão.
+
+Guarde o JSON de `verify-gate` fora da worktree. Copie a saída de `diff-check` para `diffReport`, use `head_sha` como `expectedSha` e escolha `reviewLevel` igual ou superior a `diffReport.level` (`quick_path`, `single_reviewer`, `tribunal_3_3`, em ordem crescente). Informe `devActor` e uma lista `verdicts`. Cada parecer traz `role` (`reviewer`, mais `qa` e `cybersec` no Tribunal), `actor` distinto dos demais e do Dev, `sha` completo e `verdict` (`pass`, `pass_with_notes` ou `fail`). Em `findings`, indique `severity` de P0 a P3. P2 e P3 viram notas. Justifique cada `fail` com um bloqueio P0 ou P1.
+
+Informe `cycle` como número inteiro na raiz do JSON. A partir do ciclo 3, o PO pode liberar P1 fora de §4 com `"waiver": { "approved_by": "po", "sha": "<SHA completo do candidato>" }` na raiz. Marque `"owner_reserved": true` no achado reservado ao titular. Basta um P0 ou um bloqueio reservado em qualquer parecer para impedir o waiver.
 
 **Enforcement duplo:** o Tech Lead classifica na entrada; ao terminar o código, **`aihaus-studio diff-check`** (zero-IA) lê o diff real e sobe o nível automaticamente se os critérios forem ultrapassados. Portão final validado por **`aihaus-studio verify-gate`** e limpeza por **`aihaus-studio p02`**.
 
 ### Caminhos sensíveis no diff
 
-`aihaus-studio diff-check --repo . --base origin/main --config project-config.json --sensitive auth/,billing/` usa a união das regras da ficha e da linha de comando. Com `--input`, o campo `sensitive_paths` do snapshot substitui `--sensitive` quando presente. A ficha sempre se soma ao conjunto resultante.
+`aihaus-studio diff-check --repo . --base origin/main --config project-config.json --sensitive auth/,billing/ --checks-green` usa a união das regras da ficha e da linha de comando. Com `--input`, o campo `sensitive_paths` do snapshot substitui `--sensitive` quando presente. A ficha sempre se soma ao conjunto resultante.
 
 ```json
 {
