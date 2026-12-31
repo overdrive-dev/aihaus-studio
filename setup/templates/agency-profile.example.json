@@ -3,6 +3,17 @@
   "owner_display_name": "Titular",
   "default_owner_prefix": ":AIH",
   "primary_harness": "orca",
+  "host_limits": {
+    "max_cpu_percent": 80,
+    "max_ram_percent": 80,
+    "resume_percent": 75,
+    "cpu_window_seconds": 60,
+    "heavy_cost": { "cpu": 20, "ram": 10 },
+    "worker_cost": { "cpu": 5, "ram": 4 },
+    "max_heavy_tests": null,
+    "max_workers": null,
+    "state_file": "host-state.json"
+  },
   "vault_dir": "~/.aihaus-vault",
   "pilot_project_id": "studio-portal",
   "organizations": [

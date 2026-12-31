@@ -59,6 +59,9 @@ for (const load of [loadJornada, loadWorkflowV2]) {
     const policy = files["core/governance/perfis-e-auto-melhoria.md"];
     for (const text of [soul, worktree, policy]) {
       assert.match(text, /watchdog --worktree .*--repo .*--config/);
+      assert.match(text, /--profile .*--reserve worker/);
+      assert.match(text, /heavy-run --profile .*--config .*--command /);
+      assert.match(text, /RELEASE_HOLD/);
       assert.match(text, /min_free_gb.*10 GB/);
       assert.match(text, /max_worktrees.*4 auxiliares/);
       assert.match(text, /uma worktree por frente, compartilhada em leitura pelos revisores/);
@@ -73,6 +76,11 @@ for (const load of [loadJornada, loadWorkflowV2]) {
     assert.match(policy, /não se aplica a processo ou container.*exclusivamente para a tarefa.*encerra por conta própria/);
     for (const text of [soul, worktree, files["core/roles/dev.md"], policy]) {
       assertSharedHost(text);
+    }
+    for (const text of [soul, files["core/governance/perfis-e-auto-melhoria.md"]]) {
+      assert.match(text, /heavy-run .*80%.*75%.*60 s/);
+      assert.match(text, /HOLD .*--operation set.*--operation wait/);
+      assert.match(text, /RELEASE_HOLD .*--operation recheck.*--operation release.*SHA/);
     }
     const p02 = files["core/workflows/p02.md"];
     for (const text of [p02, soul, policy]) {

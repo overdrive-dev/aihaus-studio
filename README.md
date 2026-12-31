@@ -23,7 +23,7 @@ Boilerplate **standalone, offline e agnóstico de harness** para montar, visuali
 ### 2. Visualizar e validar o blueprint
 ```bash
 node bin/aihaus-studio.mjs build-flowchart --graph graphs/orca-workflow-v2.icm-flow.json --out dist/aihaus-workflow-v2.html
-npm test
+node --run test
 ```
 Abra `dist/aihaus-workflow-v2.html` no navegador (ou rode `npm run serve:workflow` para salvar edições no disco).
 
@@ -81,6 +81,9 @@ node bin/aihaus-studio.mjs memory-prune --repo <repo> [--org-dir <org>] [--core-
 node bin/aihaus-studio.mjs watchdog --state-file state.json --dry-run [--precheck] # --precheck: exit 0 = acordar LLM, 1 = silêncio
 node bin/aihaus-studio.mjs watchdog --worktree "<pasta-pai>" --repo "<repo>" --config config.json # antes de criar
 node bin/aihaus-studio.mjs watchdog --worktree "<wt>" --config config.json # antes de instalar, compilar ou testar em carga
+node bin/aihaus-studio.mjs watchdog --worktree "<wt>" --profile "<perfil.json>" --config config.json --reserve worker
+node bin/aihaus-studio.mjs heavy-run --profile "<perfil.json>" --config config.json --command "npm test"
+node bin/aihaus-studio.mjs hold --profile "<perfil.json>" --operation status
 node bin/aihaus-studio.mjs verify-gate --input gate.json --repo <wt>
 node bin/aihaus-studio.mjs plan-bundle --input bundle.json
 node bin/aihaus-studio.mjs verify-bundle --repo <repo> --base origin/main --input manifest.json
@@ -89,13 +92,15 @@ node bin/aihaus-studio.mjs p02 --repo <repo> --worktree <wt> --run-id <id> --inp
 node bin/aihaus-studio.mjs kanban <init|create|move|list|next> --repo <repo>
 node bin/aihaus-studio.mjs doctor --dir ~/.aihaus-agency/compiled-icm
 
-# Testes (4 suítes: studio, flowchart, vault, runtime)
-npm test
+# Testes locais e no CI (5 suítes: studio, flowchart, vault, runtime, host)
+node --run test
 ```
 
 > Os testes opcionais de paridade com o antigo `aihaus-factory` em `tests/studio.test.mjs` são ignorados automaticamente em clones standalone.
 
 Veja como [configurar os limites, pausar e limpar por rodada](docs/ROUTINES-AND-GOVERNANCE.md#guarda-de-disco-e-limpeza-incremental). Só prossiga com a operação pesada se a guarda retornar `clean` e saída 0.
+
+Use um [perfil privado por host](docs/ROUTINES-AND-GOVERNANCE.md#capacidade-do-host) para compartilhar a fila de comandos pesados. Por padrão, CPU ou RAM acima de 80% retêm novos disparos. O que já está em execução continua.
 
 ---
 

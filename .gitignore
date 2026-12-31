@@ -4,6 +4,7 @@ tmp/
 .aihaus-vault/
 *.enc.json
 agency-profile.local.json
+host-state.json*
 .env
 .env.*
 !.env.example

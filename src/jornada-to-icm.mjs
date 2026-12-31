@@ -103,9 +103,15 @@ const EPHEMERAL_CONTAINERS = "Para cada container efêmero de teste, build ou ba
 const CONTAINER_OWNERSHIP = "Ao criar containers e volumes temporários, inclua o `run_id` no nome ou em uma label.";
 const CONTAINER_CLEANUP = "Na limpeza `p02`, remova apenas containers e volumes temporários do próprio card com vínculo comprovado ao `run_id` e sem uso por worker ativo. Preserve os de outras frentes, de outros cards ou de origem incerta. Nunca inicie, pare ou reinicie o daemon compartilhado.";
 const DISK_GUARD = [
-  "Antes de abrir cada worktree, execute `aihaus-studio watchdog --worktree \"<pasta-pai-existente>\" --repo \"<repo>\" --config \"<ficha>\"` no host de destino. Serialize a conferência e a abertura por repositório. O teto `max_worktrees` é 4 auxiliares, incluindo ociosas, fora o checkout principal. Use uma worktree por frente, compartilhada em leitura pelos revisores no SHA congelado.",
-  "Antes de instalar dependências, rodar build ou suíte pesada, repita na própria worktree sem `--repo`. Exija saída 0, `clean` e `free_bytes` numérico. O mínimo `min_free_gb` é 10 GB (1024³ bytes por GB). Disco insuficiente ou não mensurável gera `hold`.",
-  "Em `hold` ou erro, suspenda a operação e avise o PO. O worker registra SHA e próximo passo, envia `ask` e encerra o turno aguardando resposta. Preserve a branch e retire a tarefa de Fazendo. Nunca mate a sessão (evite `Worker stopped without reporting`). Só responda para retomar após nova checagem verde.",
+  "No destino, serialize por repositório `aihaus-studio watchdog --worktree \"<pasta-pai-existente>\" --repo \"<repo>\" --config \"<ficha>\"` e abertura. `max_worktrees` admite 4 auxiliares, inclusive ociosas, excluindo o checkout principal. Use uma worktree por frente, compartilhada em leitura pelos revisores no SHA congelado.",
+  "Antes de instalar, compilar ou testar em carga, repita na worktree sem `--repo`. Exija saída 0, `clean` e `free_bytes` numérico. Mínimo `min_free_gb` de 10 GB (1024³ bytes/GB). Disco insuficiente ou indeterminado gera `hold`.",
+  "Em `hold` ou erro, pause, registre SHA e próximo passo, envie `ask` ao PO e encerre o turno. Preserve branch e sessão (evite `Worker stopped without reporting`). Retire de Fazendo. Só responda para retomar após nova checagem verde.",
+];
+const HOST_GUARD = [
+  "No despacho de worker pesado acrescente `--profile \"<perfil>\" --reserve worker` à guarda. Leitura, revisão e documentação dispensam reserva. Use o mesmo perfil privado por host.",
+  "Para instalar, compilar, testar em carga ou subir containers de teste, rode `aihaus-studio heavy-run --profile \"<perfil>\" --config \"<ficha>\" --command \"<comando>\"`. Aguarde na fila em segundo plano. Acima de 80% de CPU ou RAM, só novos disparos esperam até ambas ficarem em até 75% por 60 s (padrões de `host_limits`). Preserve o que já está rodando.",
+  "HOLD por disco, worktree ou pausa manual exige `hold --profile \"<perfil>\" --operation set` com motivo, recurso e sessão. Para hold existente, acrescente a sessão com `--operation wait --id <id> --session <sessão>`. Em espera esgotada (30 min) ou SHA superado, confira o JSON da saída 75 e avise o PO.",
+  "RELEASE_HOLD exige `hold --profile \"<perfil>\" --operation recheck` para recursos medidos. Com estado `recovered` ou `expired` e guarda verde, o PO responde aos pedidos e fecha com `--operation release --id <id>`. Só o hold manual admite encerramento antecipado. Cada worker repete a guarda e confere o SHA.",
 ];
 const ROUND_CLEANUP = "A cada rodada, encerre terminais concluídos do alvo antes do `p02`. O Tech Lead limpa só auxiliares descartáveis `idle` sem aguardar baixa. Preserve branch e recibo L4. Nunca remova com alterações locais, commits sem branch local ou referência remota, worker ativo ou estado incerto.";
 
@@ -153,6 +159,7 @@ function buildProfilesAndSelfImprovementPolicy() {
     "",
     ...DISK_GUARD,
     "A ficha de projeto aceita inteiros positivos para os dois limites. Ao atingir o teto, aguarde vaga ou faça a limpeza segura. As operações em worktrees existentes continuam sujeitas à guarda de disco.",
+    ...HOST_GUARD,
     ROUND_CLEANUP,
     "",
     "## Containers efêmeros",
@@ -383,6 +390,7 @@ export function translateJornadaToIcm(input) {
     if (kind === "role" && (key === "po" || key === "sre_infra")) processLines.push("- " + HOST_DISPATCH);
     if (kind === "workflow" && key === "worktree") {
       processLines.push(...DISK_GUARD.map((line) => "- " + line),
+        '- Despacho pesado com `--profile "<perfil>" --reserve worker`. Execute `heavy-run --profile "<perfil>" --config "<ficha>" --command "<comando>"`. Consulte [HOLD e RELEASE_HOLD](../governance/perfis-e-auto-melhoria.md#guarda-de-disco-e-limpeza-incremental).',
         "- Worker efêmero nunca inicia, para ou reinicia serviços compartilhados. Na indisponibilidade, pause imediatamente (Anti-Chute), registre e escale ao coordenador/PO sem tentar religar.",
         "- [Containers efêmeros](../governance/perfis-e-auto-melhoria.md#containers-efêmeros) exigem `--rm` ou remoção garantida, `--memory` e `--cpus` positivos. Nunca use `--restart unless-stopped` nem `--restart always`. Marque containers e volumes com `run_id` no nome/label.",
         "- " + ROUND_CLEANUP);
@@ -452,6 +460,7 @@ export function translateJornadaToIcm(input) {
     "Respeite os limites do papel. Para cada despacho autorizado, valide o prompt final com `aihaus-studio spec-check --spec-file \"<arquivo>\"`. Exija saída 0, C1 a C4 e `Lições novas para memória do papel` no `worker_done`.",
     "",
     ...DISK_GUARD,
+    ...HOST_GUARD,
     "",
     SHARED_HOST,
     CONTAINER_OWNERSHIP,

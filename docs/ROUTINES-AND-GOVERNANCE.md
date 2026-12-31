@@ -16,6 +16,50 @@
 - **Scrum Master / Vigia:** reposição de fila/pré-buffer (10 min) e eventos do rastreador (15 min).
 - **Release Manager / Tech Lead:** esteira de lotes (5–15 min, Complexo), fila local de testes (5 min) e limpeza segura de caches do host (6h, 0 tokens).
 
+## Capacidade do host
+
+Mantenha o perfil e o estado fora do Git. Todos os projetos no mesmo host devem apontar para o mesmo perfil. O bloco opcional [`host_limits`](../schema/host-limits.schema.json) fica na raiz do [perfil](../setup/templates/agency-profile.example.json). Caminhos relativos em `state_file` partem da pasta do perfil. O padrão é `host-state.json`.
+
+| Campo | Padrão | Uso |
+| --- | --- | --- |
+| `max_cpu_percent`, `max_ram_percent` | 80, 80 | Admita até o limite inclusive, somando as reservas anteriores. |
+| `resume_percent` | 75 | Deve ser menor que ambos os máximos. Para liberar, a média de CPU e todas as leituras de RAM da janela precisam estar nesse valor ou abaixo. |
+| `cpu_window_seconds` | 60 | Janela de 1 a 120 s. Descarte pares separados por mais de 180 s. Sem histórico, meça até 15 s e complete a janela antes de reter por CPU alta. |
+| `heavy_cost`, `worker_cost` | CPU/RAM de 20/10 e 5/4 | Estimativas em pontos percentuais. Ajuste `cpu` e `ram` conforme o host. |
+| `max_heavy_tests`, `max_workers` | `null`, `null` | Limites opcionais de comandos em execução e reservas de despacho vigentes. |
+
+Para despachar um worker que vai instalar, compilar, testar em carga ou subir containers de teste, acrescente `--profile "<perfil.json>" --reserve worker` à guarda de disco. Use `--repo` somente ao criar worktree. Leitura, revisão e documentação dispensam reserva. Com perfil e sem `--reserve`, a consulta atualiza as amostras e os holds sem consumir vaga.
+
+Na própria worktree, execute o comando pesado em segundo plano pelo invólucro. Passe apenas um comando confiável, pois ele será executado pelo shell local.
+
+```sh
+aihaus-studio heavy-run --profile "<perfil.json>" --config "<ficha.json>" --command "npm test" --priority card-dev --wait-minutes 30
+```
+
+O comando verifica o disco e espera na fila `heavy`, com as prioridades de `test-queue` (`prod`, `staging`, `dev-int`, `card-dev`) e nova tentativa a cada 5 s. Somente a carga medida acima do máximo cria um hold de capacidade. Se o excesso vier das reservas, basta aguardar. Com CPU em 40% e RAM suficiente, três comandos entram e o quarto espera. A reserva dura uma janela mais 30 s (90 s por padrão). Uma carga que demore mais para aparecer pode ultrapassar a estimativa. Preserve o que já está rodando.
+
+Se CPU ou RAM estiver indisponível e a outra não exceder o limite, `capacity: unmeasured` permite um pesado por vez. Para sair de um hold de capacidade nesse modo, a métrica disponível deve respeitar `resume_percent` por uma janela inteira. O disco continua obrigatório. No Windows, a contribuição do WSL aos contadores de CPU pode ser subestimada. A fila é cooperativa e não controla comandos externos. O limite de workers cobre reservas recentes, sem inventário de processos externos.
+
+O filho herda `AIHAUS_HEAVY_SLOT` para reutilizar uma vaga ainda em execução na mesma fila. Não defina essa variável manualmente. Ao terminar, o invólucro devolve o código do filho mesmo se a baixa falhar. Nesse caso, avisa em `stderr` e tenta gravar mais uma vez. Na fila, uma trava ocupada aguarda nova tentativa. Prazo esgotado, SHA superado e bloqueios que exigem intervenção geram saída 75 com JSON em `stderr`. Confira o motivo, o `last_reason` da espera, o ID do hold quando houver e o SHA antes de tentar novamente.
+
+O invólucro registra um heartbeat por minuto. No Windows, se ele morrer após registrar o PID do filho, a vaga permanece ocupada até passar de 10 min sem heartbeat. O shell pode morrer junto e deixar o comando ativo. No Linux e no macOS, um dono morto perde a vaga quando o filho também morre, e `SIGHUP` recebe o mesmo tratamento de `SIGTERM`. Após mais de 10 min sem atualização, a vaga é recuperada mesmo em outra plataforma.
+
+### HOLD e RELEASE_HOLD
+
+Ao pausar por disco, informe uma pasta existente e a mesma ficha da guarda. O hold grava a raiz do volume para poder medir mesmo após a remoção da pasta. Para `worktree_limit` ou `worktree_count_unavailable`, informe `--repo` e a ficha. A reavaliação consulta o inventário do repositório. O mesmo motivo e recurso reutilizam o ID. Use `count_limit` apenas com o limite de contagem ativo e `--scope heavy` ou `--scope worker`.
+
+Para pausa manual, use `--reason manual` e confira o vencimento (`--expires-minutes 120` por padrão). O escopo manual pode ser `all`, `heavy` ou `worker`. Repetir `set` mantém o maior vencimento. Se a causa já foi resolvida, o PO pode encerrar a pausa manual ativa com `release`. Holds medidos ativos exigem recuperação antes do encerramento.
+
+```sh
+aihaus-studio hold --profile "<perfil.json>" --operation set --reason disk_low --worktree "<pasta>" --config "<ficha.json>" --session "<sessão>"
+aihaus-studio hold --profile "<perfil.json>" --operation status
+aihaus-studio hold --profile "<perfil.json>" --operation wait --id "<id>" --session "<outra-sessão>" --task "<tarefa>"
+aihaus-studio hold --profile "<perfil.json>" --operation recheck
+aihaus-studio hold --profile "<perfil.json>" --operation release --id "<id>"
+```
+
+Enquanto o comando espera por CPU ou RAM, mantenha o turno aberto. Após esgotar o prazo, associe a sessão ao hold ativo com `wait`, se houver, e envie `ask`. O PO repete `recheck` para atualizar os recursos. Um hold recuperado (`recovered`) ou manual vencido (`expired`) deixa de bloquear. Nova piora pode reativar um hold recuperado. Com a guarda verde, o PO responde a cada sessão e só então executa `release`. Sem sessões, um hold de capacidade recuperado fecha sozinho. Cada worker repete a guarda e confere o SHA antes de retomar.
+
 ## Guarda de disco e limpeza incremental
 
 Na ficha de projeto, `min_free_gb` e `max_worktrees` são inteiros positivos opcionais. Os padrões são 10 GB livres (10 × 1024³ bytes) e 4 worktrees auxiliares por repositório. Use uma worktree por frente, compartilhada em leitura pelos revisores no SHA congelado. O teto inclui auxiliares ociosas e exclui o checkout principal e os registros `prunable`. Ele é independente das vagas de cards no kanban.
@@ -27,7 +71,7 @@ aihaus-studio watchdog --worktree "<pasta-pai>" --repo "<repo>" --config "<ficha
 aihaus-studio watchdog --worktree "<worktree>" --config "<ficha.json>"
 ```
 
-Sem `--config` valem os padrões. A guarda é local, somente leitura, sem IA e sem cooldown. Não combine com `--precheck` do Vigia periódico. Exija saída 0, `status: clean` e `free_bytes` numérico antes de prosseguir. O limite de disco exato passa. Configuração inválida ou opção desconhecida bloqueia com saída 2. Saída 3 traz `status: hold`, `reason` e orientação em `action`.
+Sem `--config` valem os padrões. Sem `--profile`, a guarda é local, somente leitura, sem IA e sem cooldown. Não combine com `--precheck` do Vigia periódico. Exija saída 0, `status: clean` e `free_bytes` numérico antes de prosseguir. O limite de disco exato passa. Configuração inválida ou opção desconhecida bloqueia com saída 2. Saída 3 traz `status: hold`, `reason` e orientação em `action`.
 
 | Motivo | Ação |
 | --- | --- |
