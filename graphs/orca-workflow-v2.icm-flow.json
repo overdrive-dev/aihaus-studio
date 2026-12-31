@@ -4484,7 +4484,7 @@
           "id": "ra_inf_err",
           "shape": "rule",
           "label": "Vigia de Erros em Prod da Org",
-          "sublabel": "Precheck 0-IA: lê monitor de erros/logs e roteia p/ PO do projeto certo",
+          "sublabel": "SRE trata a falha · crítica vai ao PM Global",
           "actor": "Watcher Infra · 30 min",
           "actor_color": "#64748b",
           "profiles": [
@@ -4508,16 +4508,16 @@
                 "why": "Capturar erros reais de produção e encaminhar ao projeto certo sem spam."
               }
             ],
-            "process_step": "Monitora erros novos em produção por precheck zero-IA e roteia incidências reais ao PO do projeto dono.",
+            "process_step": "Monitore erros novos em produção por precheck zero-IA e avise o PO do projeto dono. Trate a falha crítica e avise o PM Global. Só sem PM Global configurado, avise o titular em falha crítica de produção.",
             "output_artifact": null
           }
         },
         {
           "id": "ra_dest_inf",
           "shape": "pill",
-          "label": "Mudo se OK / Risco ao SRE",
-          "sublabel": "SRE resolve ou consulta o PM Global",
-          "actor": "Auditor → SRE",
+          "label": "Auditor → SRE → PM Global",
+          "sublabel": "Falha crítica em produção chega ao titular",
+          "actor": "Auditor → SRE → PM Global",
           "actor_color": "#ec4899",
           "profiles": [
             "padrao",
@@ -4529,12 +4529,12 @@
           "badge": null,
           "x": 840,
           "y": 785,
-          "orca_action": "",
+          "orca_action": "SRE trata a falha e avisa o PM Global",
           "icm_binding": {
             "role": "auditor_infra",
             "workflow": "agent-routines",
             "policies": [],
-            "process_step": "Registre evidência quando saudável. Com falha crítica ou risco entre projetos, acione o SRE, nunca o titular.",
+            "process_step": "Registre evidência quando saudável. Auditor, em falha crítica ou risco entre projetos, acione o SRE, nunca o titular. O SRE trata a falha e avisa o PM Global. Em falha crítica de produção, o PM Global avisa o titular imediatamente. Só sem PM Global configurado, o SRE avisa o titular.",
             "output_artifact": null
           }
         },
@@ -4695,7 +4695,7 @@
                 "why": "Detectar travamentos e sobras com custo zero em rodada limpa."
               }
             ],
-            "process_step": "Host: colete a cada 15 min. Projeto: precheck de 10–30 min sem coleta. Avise sobre todo item de last_alerts sem recibo, mesmo de rodada anterior.",
+            "process_step": "Host: colete a cada 15 min. Projeto: precheck de 10–30 min sem coleta. Avise sobre todo item de last_alerts sem recibo, mesmo de rodada anterior. Em falha crítica de produção, encaminhe imediatamente ao PM Global, que avisa o titular. Só sem PM Global configurado, o PO avisa o titular. Não espere triagem operacional.",
             "output_artifact": null
           }
         },
@@ -4761,7 +4761,7 @@
           "id": "ra_dest_sm",
           "shape": "pill",
           "label": "Silêncio / Destrava / PM Global",
-          "sublabel": "Mudo se limpo · age quieto se seguro · card só se crítico",
+          "sublabel": "Ações seguras em silêncio · falha crítica em produção ao PM Global",
           "actor": "Ver Aba 6",
           "actor_color": "#22c55e",
           "profiles": [
@@ -4777,7 +4777,7 @@
             "role": "watcher",
             "workflow": "agent-routines",
             "policies": [],
-            "process_step": "Encaminhe ao PM Global apenas o que depender de decisão.",
+            "process_step": "Encaminhe decisões e falhas críticas de produção ao PM Global sem demora.",
             "output_artifact": null
           }
         },
@@ -5605,7 +5605,7 @@
             "role": "pm_global",
             "workflow": null,
             "policies": [],
-            "process_step": "O PM Global decide se puder fora de §4. Só ele leva reservas ao titular.",
+            "process_step": "O PM Global decide se puder fora de §4. Só ele leva reservas ao titular. Em falha crítica de produção, o PM Global avisa o titular imediatamente.",
             "output_artifact": null
           }
         },

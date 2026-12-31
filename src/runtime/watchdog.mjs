@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, renameSync, statfsSync } from "node:fs";
 import { readJson, withFileLock, writeJsonAtomic } from "./state-file.mjs";
 import path from "node:path";
+import { validateAutonomyConfig } from "./autonomy-policy.mjs";
 import { listLinkedWorktrees } from "./gates.mjs";
 
 // A autorização é pontual. O cooldown de notificações nunca libera uma operação.
@@ -178,7 +179,7 @@ function evaluateHygiene(hygiene) {
   return alerts;
 }
 
-function evaluateCapacity(cap, nowMs, prevHistory) {
+function evaluateCapacity(cap, nowMs, prevHistory, productionRoute) {
   if (!cap) return { alerts: [], nextHistory: {} };
   const alerts = [];
   const nextHistory = {};
@@ -234,8 +235,7 @@ function evaluateCapacity(cap, nowMs, prevHistory) {
           target_id: pipe.pipeline_id,
           stage: pipe.stage,
           execution_id: pipe.execution_id ?? null,
-          autonomy_action: pipe.environment === "prod" ? "escalate_needs_you" : "notify_po_sm",
-          owner: pipe.environment === "prod" ? "PO" : "Tech Lead + PO",
+          ...(pipe.environment === "prod" ? productionRoute : { autonomy_action: "notify_po_sm", owner: "Tech Lead + PO" }),
           fingerprint: fp,
         });
         nextHistory[key] = { fingerprint: fp, count: 1, emitted_at: new Date(nowMs).toISOString() };
@@ -367,10 +367,10 @@ function observedAlerts(observed, previous, now, invalid) {
 }
 
 const once = (rule) => rule === "agent_failed" || rule === "decision_candidate";
-const owners = new Set(["Tech Lead", "Scrum Master", "PO + Scrum Master", "Scrum Master + PO", "Tech Lead + PO"]);
+const owners = new Set(["PM Global", "Tech Lead", "Scrum Master", "PO + Scrum Master", "Scrum Master + PO", "Tech Lead + PO"]);
 
 // O precheck não sabe se houve entrega. Preserve a hora original até a leitura do agente.
-function recentAlerts(state, alerts, nowMs, checked_at) {
+function recentAlerts(state, alerts, nowMs, checked_at, productionRoute) {
   const recent = [];
   for (const a of Array.isArray(state.last_alerts) ? state.last_alerts : []) {
     if (!record(a)) continue;
@@ -382,7 +382,11 @@ function recentAlerts(state, alerts, nowMs, checked_at) {
   }
   for (const { path, stage, reanchor_head, ...a } of alerts) recent.push({ ...a, emitted_at: checked_at });
   for (const a of recent) {
-    if (a.owner === "Titular (Needs you)") a.owner = "PO";
+    // A entrega pode estar pendente desde outra versão ou configuração.
+    if (a.owner === "Titular (Needs you)" || (a.rule_id === "pipeline_stage_failed" &&
+        ["escalate_needs_you", "notify_pm_global", "notify_po"].includes(a.autonomy_action))) {
+      Object.assign(a, productionRoute);
+    }
     if (!owners.has(a.owner) && !(typeof a.owner === "string" && /^[\w:.-]{1,256}$/.test(a.owner))) delete a.owner;
   }
   return recent;
@@ -397,10 +401,14 @@ function compact({ collected_at, host, orca }) {
 }
 
 export function runWatchdog({
-  stateFile = null, snapshot = null, observed = null, cooldownMinutes = 60,
+  stateFile = null, snapshot = null, observed = null, profile = {}, cooldownMinutes = 60,
   now = observed?.collected_at ?? new Date().toISOString(), dryRun = false,
 } = {}) {
   const nowMs = parseMs(now);
+  if (!validateAutonomyConfig(profile).ok) throw new Error("Perfil de autonomia inválido para o Vigia.");
+  const productionRoute = profile.needs_you_spoc === "pm_global"
+    ? { owner: "PM Global", autonomy_action: "notify_pm_global" }
+    : { owner: "PO", autonomy_action: "notify_po" };
   const absState = stateFile ? path.resolve(stateFile) : null;
   const persist = !dryRun && absState !== null;
   const evaluate = () => {
@@ -445,7 +453,7 @@ export function runWatchdog({
         nextHistory[key] = { fingerprint: a.fingerprint, emitted_at: new Date(nowMs).toISOString() };
       }
     }
-    const capRes = evaluateCapacity(state.capacity_watch, nowMs, state.capacity_alert_history ?? {});
+    const capRes = evaluateCapacity(state.capacity_watch, nowMs, state.capacity_alert_history ?? {}, productionRoute);
     alerts.push(...capRes.alerts);
     const checked_at = new Date(nowMs).toISOString();
     if (persist) {
@@ -453,7 +461,7 @@ export function runWatchdog({
         data.observed = observed;
         data.observed_history = [...(state.observed_history ?? []).slice(-95), compact(observed)];
       }
-      const last_alerts = recentAlerts(state, alerts, nowMs, checked_at);
+      const last_alerts = recentAlerts(state, alerts, nowMs, checked_at, productionRoute);
       writeJsonAtomic(absState, { ...data, last_alerts, alert_history: nextHistory, capacity_alert_history: capRes.nextHistory,
         last_checked_at: checked_at });
     }

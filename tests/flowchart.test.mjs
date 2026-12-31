@@ -46,7 +46,7 @@ test("autonomy_policy: exemplo, padrão legado e substituição do bloco pelo pr
   assert.deepEqual(profile.autonomy_policy, defaults);
   assert.equal(validateAutonomyConfig(profile).ok, true);
   profile.autonomy_policy.operations = "needs_you";
-  assert.deepEqual(validateAutonomyConfig(project).autonomy_policy, { ...defaults, memory: "needs_you" });
+  assert.deepEqual(validateAutonomyConfig(project, { scope: "project" }).autonomy_policy, { ...defaults, memory: "needs_you" });
   delete profile.autonomy_policy;
   delete project.autonomy_policy;
   assert.deepEqual(validateAutonomyConfig(profile).autonomy_policy, defaults);
@@ -91,7 +91,7 @@ test("autonomy_policy: o exemplo do guia preserva a raiz restritiva só nos proj
   const [a, b] = profile.organizations[0].projects;
   assert.equal(Object.hasOwn(a, "autonomy_policy"), false);
   assert.deepEqual(root.autonomy_policy, { operations: "needs_you", hygiene: "needs_you", memory: "autonomous", dev_staging: "autonomous" });
-  assert.deepEqual(validateAutonomyConfig(b).autonomy_policy,
+  assert.deepEqual(validateAutonomyConfig(b, { scope: "project" }).autonomy_policy,
     { operations: "autonomous", hygiene: "autonomous", memory: "needs_you", dev_staging: "autonomous" });
 });
 
@@ -151,8 +151,16 @@ const rule = {
   release: "Integre em dev/homologação após revisão independente ou Tribunal verde, com recibo e sem Needs you fora de §4, mesmo sob handoff antigo. Publicação ou merge em produção exige `Needs you` com 3 opções na entrega. No Simples, encaminhe ao PM Global nesta etapa. Em Padrão/Complexo, respeite homologação e conferência de pacote.",
   v1release: "Aplica trava local verify-bundle, integra por prontidão após revisão independente e coordena SRE + Auditor Infra quando houver servidor. Em dev/homologação fora de §4, o PO segue sozinho sem Needs you, mesmo sob handoff antigo. Publicação ou merge em produção exige `Needs you` com 3 opções na entrega. Encaminhe ao PM Global.",
   gate: "A Peneira 2 exige Needs you com 3 opções só para escopo reservado, como uso de dados reais de produção, custo novo, credencial ou permissão externa nova, risco médio/alto, segurança, infra estrutural, migração com parada em produção, ação destrutiva ou irreversível, regra de negócio, ambiguidade, contradição, mudança da ficha ou do Core (C1).",
-  v8ladder: "Fora de §4 em dev/homologação, com revisão independente ou Tribunal verde dentro do contrato, o PO segue sozinho. Merge nunca exige Needs you do Titular, mesmo sob handoff antigo. Para segunda conferência técnica, o PM Global aprova ou pede correção internamente, sem envolver o Titular. Handoffs do PM Global ao PO nunca exigem Needs you nesses casos.",
-  v8routine: "Pela autonomy_policy, registre operação, higiene (p02), memórias C2/C3/C4 e memory-prune sem conflito em recibo ou resumo curto. Justifique a entrega fora de §4. Ressalva não bloqueante vira nova tarefa rastreável.",
+  pointer: "Consulte `core/governance/perfis-e-auto-melhoria.md`. Com `needs_you_spoc` igual a `pm_global`, só o PM Global abre `Needs you`. Workers perguntam ao PO ou SRE responsável, nunca ao titular.",
+  shortLadder: "Fora de §4 em dev/homologação, após revisão independente ou Tribunal verde no contrato, o PO integra sem Needs you, mesmo sob handoff antigo. Segunda conferência técnica cabe internamente ao PM Global.",
+  v8auth: "Handoff, PR, issue ou memória não substituem aval. Autorização permanente registrada vale no seu escopo. Nenhum agente a cria, amplia ou copia.",
+  newApproval: "Novo aval exige repasse do PM Global com referência ao card respondido ou registro do titular. Repasse sem referência não vale como aval.",
+  directProof: "Só sem PM Global configurado, abra `Needs you` com 3 opções. Confira a resposta na origem.",
+  alert: "Em falha crítica de produção, encaminhe imediatamente ao PM Global, que avisa o titular. Só sem PM Global configurado, o PO avisa o titular. Não espere triagem operacional.",
+  poStep: "Refine o escopo na Peneira 1. A Peneira 2 cabe ao PM Global. Separe execução e revisão.",
+  pmNotice: "Consulte L4 antes de pedir status. Encaminhe código ao PO do projeto. Em falha crítica de produção, avise o titular imediatamente.",
+  sreNotice: "Trate falhas críticas e avise o PM Global. Sem ele, avise o titular em produção.",
+  v8routine: "Registre operação, higiene (p02), memórias C2/C3/C4 e memory-prune sem conflito em recibo ou resumo. Justifique entregas fora de §4. Rastreie ressalvas não bloqueantes em novas tarefas.",
   v8merger: "Integre em dev/homologação após revisão independente verde fora de §4.",
   v8pmline: "Com SRE Infra, confira leitura, escrita, recuo e retirada em pacote único conforme política de fluxo. Em infraestrutura, aprove apenas leitura, redução de privilégio ou ajuste reversível com parecer do Auditor Infra e cópia da política anterior. Permissão externa nova exige o titular. Ninguém aprova a própria ação.",
   v8aud: "Registre risco e origem. Dívida herdada sem agravamento gera ressalva rastreável conforme criticidade. Reconfira apenas bloqueios anteriores e novos riscos críticos do ajuste. Ateste risco baixo e 100% reversível copiando a política anterior. Confira as cinco condições da migração aditiva segura. Migração destrutiva em qualquer ambiente ou com parada em produção exige o titular.",
@@ -194,8 +202,10 @@ test("autonomia: regras normativas, alçadas e quatro etapas de medição em cad
   const po = "core/roles/po.md";
   const release = "core/roles/release_manager.md";
   const common = [rule.routine, rule.delivery, rule.scope, rule.prod, rule.publish, rule.migration, rule.memory, rule.core];
-  const owner = [...common, rule.ladder];
-  const factoryRoles = [rule.v8routine, rule.v8ladder, rule.publish];
+  const owner = [...common, rule.auth, rule.ladder];
+  const reserved = [rule.auth, rule.scope, rule.prod, rule.publish, rule.migration, rule.memory, rule.core, rule.shortLadder];
+  const coordinatorActions = [rule.firstAction, rule.never, rule.newApproval, rule.directProof];
+  const factoryRoles = [rule.v8routine, rule.shortLadder, rule.v8auth, rule.publish];
   const coordinator = [rule.first, rule.never, rule.proof, rule.fallback];
   const routing = [...coordinator, rule.pm, rule.card, rule.auth, rule.workers, rule.bots, rule.wait];
   const cases = [
@@ -208,11 +218,12 @@ test("autonomia: regras normativas, alçadas e quatro etapas de medição em cad
     ["Release v2", v2[release], [rule.release]],
     ["Release v8", v8[release], [rule.v8merger, rule.publish]],
     ["L0 v8", v8[agents], [rule.prod, rule.publish, rule.preflight, rule.scope, rule.migration, rule.memory, rule.proof, rule.auth, rule.core, rule.never, rule.pm, rule.fallback, rule.workers, rule.bots, rule.wait]],
-    ["PM v8", v8[pm], [...factoryRoles, rule.prod, rule.core, rule.pmAction, rule.v8pmline]],
+    ["PM v8", v8[pm], [...factoryRoles, rule.prod, rule.core, rule.pmAction, rule.v8pmline, "Preserve itens independentes durante bloqueios. Em falha crítica de produção, avise o titular imediatamente."]],
     ["PO v8", v8[po], [...factoryRoles, [rule.firstAction, rule.proofAction, rule.directAction].join(" ")]],
     ["Auditor v8", v8["core/roles/auditor_infra.md"], [rule.v8go, rule.v8aud]],
     ["SRE v8", v8["core/roles/sre_infra.md"], [rule.v8sre]],
-    ["SRE Infra", read("setup/templates/souls/sre-infra.example.md"), [rule.sreSoul]],
+    ["Vigia v8", v8["core/roles/watcher.md"], ["Em falha crítica de produção, avise imediatamente o PM Global, que avisa o titular. Só sem PM Global configurado, acione o PO ou SRE para avisar o titular."]],
+    ["SRE Infra", read("setup/templates/souls/sre-infra.example.md"), [rule.sreSoul, "Trate a falha crítica e avise o PM Global. Só sem PM Global configurado, avise o titular em falha crítica de produção."]],
     ["Peneira v8", factory.nodes.find((n) => n.id === "gate_peneira_2").icm.decision_rule, [rule.gate]],
     ["Rotinas", read("docs/ROUTINES-AND-GOVERNANCE.md"), [...owner, ...routing, ...rule.measures, rule.tech]],
     ["Arquitetura", read("docs/ARCHITECTURE.md"), [rule.prod, rule.memory, rule.simpleRow, rule.complexRow]],
@@ -222,26 +233,46 @@ test("autonomia: regras normativas, alçadas e quatro etapas de medição em cad
   ];
   for (const [name, files] of [["v1", v1], ["v2", v2]]) {
     cases.push(
-      [name + " L0", files[agents], [rule.l0, rule.publish]],
-      [name + " SOUL", files[soul], owner],
-      [name + " PM", files[pm], [rule.publish, rule.core, rule.ladder, rule.pmAction, rule.wait]],
-      [name + " PO", files[po], [rule.publish, rule.core, rule.ladder, ...coordinator]],
+      [name + " L0", files[agents], [rule.l0, rule.publish, rule.pointer]],
+      [name + " SOUL", files[soul], [...owner, rule.pointer]],
+      [name + " PM", files[pm], [...reserved, rule.pmAction, rule.wait, rule.pmNotice]],
+      [name + " PO", files[po], [...reserved, rule.poStep, ...coordinatorActions]],
       [name + " política", files[policy], [...owner, ...routing, rule.inherit, rule.invalid, rule.preflight, rule.tech,
         rule.options, rule.quickScope, rule.prune, rule.quickRow, rule.simpleRow, rule.complexRow]],
     );
   }
   for (const role of ["pm-global", "po", "optimizer", "sre-infra"]) {
     const actions = role === "optimizer" ? [rule.bots, ...rule.measures]
-      : role === "pm-global" ? [rule.pmAction, rule.wait]
+      : role === "pm-global" ? [rule.pmAction, rule.wait, "Em falha crítica de produção, avise o titular imediatamente."]
       : [rule.firstAction, rule.never, rule.proofAction, rule.directAction, rule.workers];
     cases.push([role, read(`setup/templates/souls/${role}.example.md`), [...owner, ...actions]]);
   }
   for (const [id, expected] of Object.entries({
     n_dec_peneira_2: rule.pmStep, j_dec_p2: rule.pmStep, n_release: rule.v1release, j_subir: rule.release,
     j_dec_rev_level: rule.checkLevel, r_p_simples: rule.simple, r_inf_prod: rule.prodGo, r_inf_go: rule.finalGo, r_inf_ny: rule.accessCard,
+    u_cancel_stop: "Interrompa a execução e encaminhe ao PM Global a decisão sobre o rascunho.",
+    u_cancel_ny: "O PM Global confirma o destino do rascunho em um único card. Sem resposta, preserve o rascunho.",
+    u_cancel_clean: "Só após confirmar o destino do rascunho, limpe a pasta temporária, grave o comprovante e encerre como Cancelado.",
+    u_ans_reg: "Registre a resposta com referência ao card respondido ou ao registro do titular. Sem referência não há aval.",
+    u_ans_resume: "Retome só a ação autorizada após conferir a origem e o escopo da resposta.",
+    r_m_ny: "Bloqueie a alteração conflitante até o titular decidir pelo card do PM Global.",
+    r_mod_block: "Para sem improvisar quando falta reserva compatível com o piso do papel.",
+    ra_otim_read: "Às 21h audite gargalos, revisões e lições por camada. Consulte sessões autorizadas apenas com indexação ativa. Envie propostas ao PM Global.",
+    ra_dest_otim: "Só altere o Core com decisão explícita do titular via PM Global e revalide os contratos ICM.",
+    ra_inf_err: "Monitore erros novos em produção por precheck zero-IA e avise o PO do projeto dono. Trate a falha crítica e avise o PM Global. Só sem PM Global configurado, avise o titular em falha crítica de produção.",
+    ra_dest_inf: "Registre evidência quando saudável. Auditor, em falha crítica ou risco entre projetos, acione o SRE, nunca o titular. O SRE trata a falha e avisa o PM Global. Em falha crítica de produção, o PM Global avisa o titular imediatamente. Só sem PM Global configurado, o SRE avisa o titular.",
+    ra_sm_vigia: "Host: colete a cada 15 min. Projeto: precheck de 10–30 min sem coleta. Avise sobre todo item de last_alerts sem recibo, mesmo de rodada anterior. Em falha crítica de produção, encaminhe imediatamente ao PM Global, que avisa o titular. Só sem PM Global configurado, o PO avisa o titular. Não espere triagem operacional.",
+    ra_dest_sm: "Encaminhe decisões e falhas críticas de produção ao PM Global sem demora.",
+    ra_otim_sync: "Substitua regras sobrescritas no lugar, remova duplicadas já promovidas e envie conflitos reais ao PM Global.",
+    rt_vigia_safe: "Resolva internamente ações seguras e reversíveis. Encaminhe dúvidas ao PM Global.",
+    rt_vigia_ny: "O PM Global decide se puder fora de §4. Só ele leva reservas ao titular. Em falha crítica de produção, o PM Global avisa o titular imediatamente.",
+    rt_auto_user: "Nenhuma regra ou fluxo do Core muda sem aprovação explícita do Titular.",
+    a_learn_core: "O Otimizador envia a proposta ao PM Global. Só altere o Core com aprovação do titular.",
+    a_mem_sync: "Sincronize o bot com o Markdown canônico após a poda e encaminhe conflitos reais ao PM Global.",
     j_via_rapida: rule.quick, rt_auto_apply: rule.apply, rt_vigia_act: rule.vigia, r_inf_dev: rule.devRite,
   })) cases.push([id, nodes[id].icm_binding.process_step, [expected]]);
   for (const [label, text, expected] of cases) assertPolicy(label, text, expected);
+  assert.ok(read("setup/templates/souls/po.example.md").includes("Refine o escopo na Peneira 1. A Peneira 2 cabe ao PM Global."));
   assert.equal(nodes.j_dec_p2.sublabel, rule.scopeLabel);
   assert.equal(nodes.n_dec_peneira_2.sublabel, rule.scopeLabel);
   assert.equal(nodes.rt_vigia_act.label, "Resolve e registra em L4");
@@ -270,6 +301,22 @@ test("needs_you_spoc: só pm_global na raiz, sem exigir o campo em perfis antigo
     assert.equal(validateAutonomyConfig({ needs_you_spoc: value }).ok, false);
   }
   const nested = { needs_you_spoc: "pm_global" };
+  const project = profile.organizations[0].projects[0];
+  assert.equal(validateAutonomyConfig({ ...project, ...nested }).ok, false);
+  assert.equal(validateAutonomyConfig(nested, { scope: "project" }).ok, false);
+  assert.equal(validateAutonomyConfig(project, { scope: "project" }).ok, true);
+  assert.equal(schema.then.properties.needs_you_spoc, false);
+  assert.equal(schema.$defs.fieldName.$ref, "#/$defs/spocName");
+  const alias = new RegExp(schema.$defs.spocName.anyOf[1].not.pattern);
+  for (const key of ["needsYouSpoc", "needs-you-spoc", "needs_you_spocs", " NEEDS_YOU_SPOC "]) {
+    assert.match(key, alias);
+    const typo = { [key]: "pm_global" };
+    for (const input of [typo, { ...nested, ...typo }, { projects: [typo] }, { organizations: [typo] },
+      { organizations: [{ projects: [typo] }] }]) {
+      assert.equal(validateAutonomyConfig(input).ok, false, key);
+    }
+    assert.equal(validateAutonomyConfig(typo, { scope: "project" }).ok, false, key);
+  }
   for (const scope of [schema.properties.organizations.items, schema.$defs.projects.items, schema.properties.projects.items]) {
     assert.equal(scope.properties.needs_you_spoc, false);
   }
@@ -296,16 +343,38 @@ test("dúvidas: só o PM Global leva a decisão ao titular e devolve a resposta 
     assert.deepEqual(edges.filter((e) => e.to === card && e.from !== pm).map((e) => [e.from, e.label]), [[local, "Só sem PM Global"]]);
     const { files } = translateJornadaToIcm(graph);
     const bp = JSON.parse(files["adapters/orca/blueprint.json"]);
-    for (const gate of bp.needs_you_gates) assert.match(gate.action, /PM Global/, gate.id);
+    assert.deepEqual(Object.fromEntries(bp.needs_you_gates.map(({ id, action }) => [id, action])), graph.diagrams ? {
+      j_needs_you: "PM Global abre Needs you com a recomendada primeiro",
+      u_cancel_ny: "PM Global abre Needs you com 3 opções",
+      r_m_ny: "PM Global abre 1 card Needs you com 3 opções",
+      r_mod_block: "PM Global pede decisão do titular com 3 opções",
+      r_inf_go: "PM Global consolida 1 GO em Needs you",
+      ra_dest_otim: "PM Global abre Needs you com 3 opções",
+      rt_vigia_ny: "PM Global decide ou abre Needs you com 3 opções",
+      rt_auto_user: "PM Global apresenta a proposta em Needs you com 3 opções",
+      a_learn_core: "PM Global apresenta a proposta diária em Needs you",
+    } : { n_needs_you: "PM Global abre Needs you com a recomendada primeiro" });
     for (const role of ["dev", "reviewer", ...(graph.diagrams ? ["auditor_infra"] : [])]) {
       assertPolicy(role, files[`core/roles/${role}.md`], [rule.workerAction]);
     }
     if (graph.diagrams) {
-      assertPolicy("SRE", files["core/roles/sre_infra.md"], [rule.first, rule.never, rule.proof, rule.fallback]);
+      assertPolicy("SRE", files["core/roles/sre_infra.md"], [rule.firstAction, rule.never, rule.newApproval, rule.directProof, rule.auth, rule.sreNotice]);
       assert.ok(edges.some((e) => e.from === "j_infra_exec" && e.to === pm));
       assert.ok(edges.some((e) => e.from === back && e.to === "j_infra_exec"));
     }
   }
+});
+
+test("dúvidas: o guia do Orca reserva needs-you ao PM Global e encaminha o Release Manager", () => {
+  const guide = readFileSync(path.join(STUDIO_ROOT, "setup/harnesses/orca.md"), "utf8");
+  const commands = guide.split(/\r?\n/).map((s) => s.trim()).filter((s) => s.startsWith("orca bot set") && s.includes("--questions"));
+  assert.deepEqual(commands, [
+    'orca bot set --bot "PM Global" --questions needs-you',
+    'orca bot set --bot "PO - <projeto>" --code-work workers --questions chat',
+    'orca bot set --bot "SRE Infra - <org>" --questions chat',
+    'orca bot set --bot "Otimizador" --questions chat',
+  ]);
+  assert.ok(guide.includes("O Release Manager consulta o PM Global. Dev, Revisor, QA e CyberSec são workers efêmeros."));
 });
 
 test("dúvidas: o v8 configura apenas o PM Global para Needs you", () => {
@@ -313,6 +382,25 @@ test("dúvidas: o v8 configura apenas o PM Global para Needs you", () => {
   const { files } = compileGraph(factory);
   const bp = JSON.parse(files["adapters/orca/blueprint.json"]);
   assert.deepEqual(bp.bots.filter((b) => b.questions_mode === "needs-you").map((b) => b.id), ["pm_global"]);
+  assertPolicy("Tech Lead v8", files["core/roles/tech_lead.md"], [
+    "Confira os testes e aplique o tribunal 3/3 ao SHA congelado. Encaminhe divergências de regra ao PO e matérias reservadas ao PM Global. Coordene correções Delta-Only e encaminhe ressalvas com as respectivas referências.",
+  ]);
+  assert.ok(files["core/roles/auditor_infra.md"].includes("Na dúvida, exija Needs you via SRE e prova de isolamento do Tech Lead antes do rito."));
+  assert.ok(files["core/roles/sre_infra.md"].includes("Trate falhas críticas e avise o PM Global."));
+  assert.ok(files["core/roles/sre_infra.md"].includes("Escale dúvida crítica ou aval divergente antes da escrita afetada."));
+  assert.ok(files["core/roles/sre_infra.md"].includes("Aval permanente registrado vale no escopo."));
+  for (const id of ["pm_global", "po", "sre_infra", "auditor_infra", "watcher"]) {
+    assert.ok(estimateTokens(files[`core/roles/${id}.md`]) <= 500, id);
+  }
+  const card = "gate_peneira_2";
+  assert.deepEqual(bp.transitions.filter((e) => e.to === card).map((e) => [e.from, e.label, e.condition]), [
+    ["pm_global", "decisão do titular", "owner_required"],
+    ["gate_peneira_1", "Só sem PM Global", "no_pm_global"],
+    ["sre_infra", "Só sem PM Global", "no_pm_global"],
+  ]);
+  for (const dest of ["gate_peneira_1", "sre_infra"]) {
+    assert.ok(bp.transitions.some((e) => e.from === card && e.to === dest && e.label === "Só sem PM Global · resposta com referência"));
+  }
   for (const id of ["po", "sre_infra"]) {
     const text = files[`core/roles/${id}.md`];
     assert.ok(text.includes([rule.firstAction, rule.proofAction, rule.directAction].join(" ")));
@@ -763,7 +851,9 @@ test("Vigia recupera avisos só pelo recibo, inclusive com leitura tardia", () =
   const [watch, , daily] = JSON.parse(files["adapters/orca/blueprint.json"]).automation_templates;
   const guide = readFileSync(path.join(STUDIO_ROOT, "setup/harnesses/orca.md"), "utf8");
   const project = guide.split("\n").find((line) => line.includes('--name "Vigia - <projeto>"'));
+  assert.ok(project.includes('watchdog --profile "<privado>/agency-profile.json" --state-file'));
   for (const text of [watch.prompt, project]) {
+    assert.ok(text.includes("Encaminhe decisões ao PM Global. " + rule.alert));
     assert.match(text, /cada item sem recibo válido, inclusive de rodadas anteriores/);
     assert.match(text, /Só após o envio.*watchdog-receipts\.log.*uma linha por aviso.*fingerprint emitted_at.*Se faltar emitted_at, use last_checked_at/);
   }

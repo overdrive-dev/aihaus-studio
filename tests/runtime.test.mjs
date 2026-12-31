@@ -748,20 +748,52 @@ test("watchdog: fluxo, higiene, capacidade/pipeline e cooldown em dry-run", () =
     assert.equal(dry.alerts.find((a) => a.rule_id === "free_slot_replenishment").eligible_queue_size, 1);
     assert.equal(dry.alerts.find((a) => a.rule_id === "idle_chat_no_outcome").autonomy_action, "silent_fix");
     const failure = dry.alerts.find((a) => a.rule_id === "pipeline_stage_failed");
-    assert.equal(failure.autonomy_action, "escalate_needs_you");
+    assert.equal(failure.autonomy_action, "notify_po");
     assert.equal(failure.owner, "PO");
+    const profile = { needs_you_spoc: "pm_global" };
+    assert.throws(() => runWatchdog({ snapshot: snap, profile: { needsYouSpoc: "pm_global" } }), /Perfil/);
+    const routed = runWatchdog({ snapshot: snap, profile, dryRun: true });
+    const prod = routed.alerts.find((a) => a.rule_id === "pipeline_stage_failed");
+    assert.equal(prod.owner, "PM Global");
+    assert.equal(prod.autonomy_action, "notify_pm_global");
+    const staging = structuredClone(snap);
+    staging.capacity_watch.pipelines[0].environment = "staging";
+    const internal = runWatchdog({ snapshot: staging, profile, dryRun: true }).alerts.find((a) => a.rule_id === "pipeline_stage_failed");
+    assert.equal(internal.owner, "Tech Lead + PO");
+    assert.equal(internal.autonomy_action, "notify_po_sm");
 
     // Persist and verify cooldown suppresses duplicate flow/hygiene alerts
     writeFileSync(stateFile, JSON.stringify(snap, null, 2), "utf8");
     const run1 = runWatchdog({ stateFile, now: "2026-12-30T12:00:00Z" });
     assert.equal(run1.persisted, true);
     const legacy = JSON.parse(readFileSync(stateFile, "utf8"));
-    legacy.last_alerts.find((a) => a.rule_id === "pipeline_stage_failed").owner = "Titular (Needs you)";
+    const old = legacy.last_alerts.find((a) => a.rule_id === "pipeline_stage_failed");
+    old.owner = "Titular (Needs you)";
+    old.autonomy_action = "escalate_needs_you";
     writeFileSync(stateFile, JSON.stringify(legacy), "utf8");
     const run2 = runWatchdog({ stateFile, now: "2026-12-30T12:05:00Z" });
     assert.ok(run2.suppressed_count >= 5);
     const saved = JSON.parse(readFileSync(stateFile, "utf8"));
-    assert.equal(saved.last_alerts.find((a) => a.rule_id === "pipeline_stage_failed").owner, "PO");
+    const previous = saved.last_alerts.find((a) => a.rule_id === "pipeline_stage_failed");
+    assert.deepEqual(previous, { ...old, owner: "PO", autonomy_action: "notify_po" });
+    old.owner = "PO";
+    writeFileSync(stateFile, JSON.stringify(legacy));
+    const agency = path.join(dir, "agency.json");
+    writeFileSync(agency, JSON.stringify(profile));
+    runCli(2, "watchdog", "--profile", agency, "--state-file", agency);
+    const args = ["watchdog", "--profile", agency, "--state-file", stateFile, "--now", "2026-12-30T12:06:00Z"];
+    runCli(0, ...args);
+    const migrated = JSON.parse(readFileSync(stateFile, "utf8"));
+    assert.equal(migrated.observed, undefined);
+    assert.deepEqual(migrated.last_alerts.find((a) => a.rule_id === "pipeline_stage_failed"),
+      { ...old, owner: "PM Global", autonomy_action: "notify_pm_global" });
+    writeFileSync(stateFile, JSON.stringify(snap));
+    const result = runCli(0, ...args, "--precheck");
+    assert.equal(result.alerts.find((a) => a.rule_id === "pipeline_stage_failed").owner, "PM Global");
+    assert.equal(result.observed, undefined);
+    writeFileSync(agency, "{}");
+    writeFileSync(stateFile, JSON.stringify(snap));
+    assert.equal(runCli(0, ...args, "--precheck").alerts.find((a) => a.rule_id === "pipeline_stage_failed").owner, "PO");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -127,7 +127,7 @@ Use `autonomous` para seguir com recibo ou resumo curto. Apenas `operations`, `h
 - Durante o teste de 7 dias, mudar o Core (C1) exige `Needs you` prévio. O prazo não libera mudanças automaticamente.
 - Fora de §4, em dev/homologação, com revisão verde dentro do contrato, o PO segue sozinho. O merge nunca exige `Needs you` do Titular, mesmo sob handoff antigo. Para segunda conferência técnica, o PO consulta internamente o PM Global, que aprova ou pede correção sem envolver o Titular. Handoffs do PM Global ao PO nunca exigem `Needs you` nesses casos.
 
-No setup em Node, `validateAutonomyConfig(perfil)` de [autonomy-policy.mjs](../src/runtime/autonomy-policy.mjs) verifica todos os blocos e informa os caminhos inválidos em `issues`. Só use o resultado com `ok: true`. O campo `autonomy_policy` do resultado contém o bloco da raiz com os padrões. Para um projeto com ajuste próprio, passe o objeto do projeto à mesma função.
+No setup em Node, `validateAutonomyConfig(perfil)` de [autonomy-policy.mjs](../src/runtime/autonomy-policy.mjs) verifica todos os blocos e informa os caminhos inválidos em `issues`. Só use o resultado com `ok: true`. O campo `autonomy_policy` do resultado contém o bloco da raiz com os padrões. Para um projeto com ajuste próprio, use `validateAutonomyConfig(projeto, { scope: "project" })`. Nesse escopo, `needs_you_spoc` é proibido. Recuse também grafias alternativas do campo em qualquer nível.
 
 ### Observabilidade de produto (opcional)
 

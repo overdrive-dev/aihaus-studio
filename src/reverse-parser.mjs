@@ -628,6 +628,10 @@ export function importFactoryGraph(factoryDir) {
     ["pm_global", "gate_peneira_1", "flow", "decisão interna ou resposta com referência", "return_to_po"],
     ["pm_global", "sre_infra", "flow", "decisão interna ou resposta com referência", "return_to_sre"],
     ["auditor_infra", "sre_infra", "flow", "dúvida do Auditor", "question"],
+    ["gate_peneira_1", "gate_peneira_2", "flow", "Só sem PM Global", "no_pm_global"],
+    ["gate_peneira_2", "gate_peneira_1", "flow", "Só sem PM Global · resposta com referência", "no_pm_global_return_to_po"],
+    ["sre_infra", "gate_peneira_2", "flow", "Só sem PM Global", "no_pm_global"],
+    ["gate_peneira_2", "sre_infra", "flow", "Só sem PM Global · resposta com referência", "no_pm_global_return_to_sre"],
   ];
 
   const validIds = new Set(nodes.map((n) => n.id));

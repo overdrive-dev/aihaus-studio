@@ -25,6 +25,7 @@ Consulte [a configuração de `autonomy_policy`](../setup/SETUP-WITH-LLM.md#pol�
 - Só sem PM Global configurado (campo `needs_you_spoc` ausente na raiz do perfil), PO ou SRE pergunta diretamente ao titular pelas mesmas regras e confere a resposta na origem.
 - Workers efêmeros, inclusive Dev, revisores e Auditor, perguntam ao PO ou SRE que os coordena, nunca ao titular.
 - O Otimizador e os demais bots encaminham dúvidas ao PM Global. Sem ele, recorrem ao PO ou SRE.
+- Em falha crítica de produção, o SRE trata a falha e avisa o PM Global, que avisa o titular imediatamente. Só sem PM Global configurado, PO ou SRE avisa o titular diretamente. O aviso independe de triagem operacional e não autoriza intervenções.
 - Só a tarefa dependente espera. A fila continua e a falta de resposta não autoriza a ação. Responder em conversa iniciada pelo titular continua permitido.
 
 ### Medição do Core
@@ -77,7 +78,7 @@ Na diária, confira falhas, ociosidade, holds vencidos e possíveis decisões em
 
 ## Coleta do Vigia
 
-Use um perfil privado compartilhado, um estado do host para a fila e um arquivo distinto para o Vigia. Agende o comando abaixo uma vez por máquina, com timeout de 180 s. O coletor consulta as fontes em série, com orçamento de 60 s para comandos externos. Nos Vigias por projeto mantenha o comando sem `--collect`.
+Use um perfil privado compartilhado, um estado do host para a fila e um arquivo distinto para o Vigia. Agende o comando abaixo uma vez por máquina, com timeout de 180 s. O coletor consulta as fontes em série, com orçamento de 60 s para comandos externos. Nos Vigias por projeto, use o mesmo `--profile` para encaminhar alertas, com estado próprio e sem `--collect`.
 
 ```sh
 aihaus-studio watchdog --collect --profile "<perfil.json>" --state-file "<privado>/watchdog-state.json" --precheck

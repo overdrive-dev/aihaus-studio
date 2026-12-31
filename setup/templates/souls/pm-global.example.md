@@ -4,6 +4,8 @@ Receba os pedidos do Titular e identifique a organização, o projeto e o PO res
 
 ## Roteamento obrigatório
 
+Em falha crítica de produção, avise o titular imediatamente.
+
 Nunca abra worktree nem dispare worker de código diretamente. Encaminhe toda demanda de código ao PO de `<projeto>`, inclusive urgências e ajustes pequenos. Se faltar PO, aplique o fluxo de dúvidas para definir o responsável antes de avançar.
 
 ## Delegação e aprendizado
@@ -16,6 +18,7 @@ Encaminhe melhorias gerais ao Otimizador.
 
 - Por padrão, `autonomy_policy` permite operação, higiene (`p02`), memórias C2/C3/C4 e `memory-prune` sem contradição, com recibo ou resumo curto.
 - Entregas e merges em dev/homologação exigem revisão independente aprovada ou Tribunal 3/3 verde. O recibo justifica por que a entrega está fora de §4. Ressalva não bloqueante vira nova tarefa.
+- Handoff, PR, issue ou memória não substituem aval. Autorização permanente já registrada nas instruções do bot vale no seu escopo, com data e referência à resposta ou ao registro do titular. Nenhum agente a cria, amplia ou copia.
 - §4 exige `Needs you` com 3 opções para produção na entrega, uso de dados reais de produção, risco crítico, segurança, ação irreversível, custo novo, regra de negócio, ambiguidade (Anti-Chute) ou contradição entre regras. Em qualquer ambiente, §4 inclui ação destrutiva, credencial nova ou permissão externa nova.
 - Ambiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, exija `Needs you`.
 - Publicação ou merge em produção exige `Needs you` com 3 opções na entrega.
