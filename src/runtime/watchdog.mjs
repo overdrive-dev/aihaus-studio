@@ -7,12 +7,13 @@ import { mkdirSync, renameSync, statfsSync } from "node:fs";
 import { readJson, withFileLock, writeJsonAtomic } from "./state-file.mjs";
 import path from "node:path";
 import { validateAutonomyConfig } from "./autonomy-policy.mjs";
+import { hostLimits } from "./host-config.mjs";
 import { listLinkedWorktrees } from "./gates.mjs";
 
 // A autorização é pontual. O cooldown de notificações nunca libera uma operação.
-export function checkWorktreeCapacity({ worktreePath, repo, config = {}, statfs = statfsSync }) {
+export function checkWorktreeCapacity({ worktreePath, repo, config = {}, limits = hostLimits(), statfs = statfsSync }) {
   if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error("--config: ficha inválida.");
-  const { min_free_gb: min = 10, max_worktrees: max = 4 } = config;
+  const { min_free_gb: min = 10, max_worktrees: max = limits.max_worktrees } = config;
   if (!Number.isSafeInteger(min) || min < 1) throw new Error("--config: min_free_gb deve ser inteiro positivo.");
   if (!Number.isSafeInteger(max) || max < 1) throw new Error("--config: max_worktrees deve ser inteiro positivo.");
   if (typeof worktreePath !== "string" || !worktreePath.trim() ||

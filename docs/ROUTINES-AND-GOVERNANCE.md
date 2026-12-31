@@ -110,7 +110,7 @@ Em `disk_low`, um ID substituído por `org-N-project-M` identifica os índices d
 | Fila `heavy` e processos via PowerShell ou `ps` | Contagens informativas. A estimativa por árvore de processos exclui shells, MCP e o próprio coletor. |
 | Containers parados | `containers_stopped` conta todos os `exited` e `dead` há mais de 24 h, mesmo sem marcação. Um único aviso a partir de cinco. |
 | Containers efêmeros marcados | `container_restart` por `always` ou `unless-stopped`. Nos ativos, `container_unlimited` por falta de teto de memória ou CPU. |
-| Hold de capacidade ativo com job ou sessão parada | `capacity_stuck` após 60 min de espera sob retenção. Pela fila, exige `--wait-minutes` acima de 60, pois o padrão encerra a espera em 30 min. `baseline: true` indica nenhum pesado admitido em execução. |
+| Hold de capacidade ativo com job ou sessão parada | `capacity_stuck` após 60 min de espera sob retenção. Pela fila, exige `--wait-minutes` acima de 60, pois o padrão encerra a espera em 30 min. `baseline: true` indica nenhum teste da fila em execução. |
 | Holds do host e sessões do Orca | `hold_recovered` ou `hold_expired` com sessão ainda parada. A sessão sai da espera se o turno em andamento começou depois do registro da espera. Sem `stateStartedAt` ou sem Orca, preserve a espera até o `release`. |
 | `worktree ps` e `orchestration worker-list` paginado | `agent_failed` por turno concluído com falha e `worker_exited` se saiu em andamento. Workers prontos, vivos e em andamento entram na contagem. |
 | Atividade do agente | `worker_silent` aos 25 min, ou 50 min com ferramenta ou filho trabalhando. Ignore monitoramento. |
@@ -118,7 +118,7 @@ Em `disk_low`, um ID substituído por `org-N-project-M` identifica os índices d
 | `bot item list` por bot | `waiting_item` a partir de 4 h desde a atividade ou espera mais recente. Exclua adiamentos futuros e itens com vínculo `automation` ativo cujo `wakesAt` ainda não chegou. No instante do despertar, retome a avaliação com a idade original da espera. |
 | Chat de bot concluído há 30 min a 24 h sem card aberto | `decision_candidate` para revisão com confiança baixa se a última frase terminar em interrogação e contiver “aprova”, “autoriza”, “prefere”, “qual opção” ou “posso aplicar”. |
 
-Em `organizations[].projects[]`, repita `min_free_gb` e `max_worktrees` da ficha quando divergirem de 10 e 4. No mesmo volume prevalece o maior mínimo de disco livre. Projetos sem `repo_path` são ignorados. Tipo incorreto ou projeto inválido gera `invalid_project` na primeira rodada, com índices de organização e projeto a partir de zero. IDs locais aceitam espaço, barra e acento. Carga acima do limite sem hold aparece como `high`, inclusive no histórico. Para autorizar a operação use a guarda com `--config`.
+Em `organizations[].projects[]`, repita `min_free_gb` e `max_worktrees` da ficha quando divergirem de 10 e do teto do host (12 por padrão). No mesmo volume prevalece o maior mínimo de disco livre. Projetos sem `repo_path` são ignorados. Tipo incorreto ou projeto inválido gera `invalid_project` na primeira rodada, com índices de organização e projeto a partir de zero. IDs locais aceitam espaço, barra e acento. Carga acima do limite sem hold aparece como `high`, inclusive no histórico. Para autorizar a operação use a guarda com `--config`.
 
 ### Cobertura do Docker
 
@@ -144,27 +144,38 @@ Mantenha o perfil e o estado fora do Git. Todos os projetos no mesmo host devem 
 
 | Campo | Padrão | Uso |
 | --- | --- | --- |
-| `max_cpu_percent`, `max_ram_percent` | 80, 80 | Admita até o limite inclusive, somando as reservas anteriores. |
-| `resume_percent` | 75 | Deve ser menor que ambos os máximos. Para liberar, a média de CPU e todas as leituras de RAM da janela precisam estar nesse valor ou abaixo. |
+| `max_cpu_percent`, `resume_percent` | 80, 75 | CPU até 80% para todos. Depois de um bloqueio por CPU, a média deve ficar em até 75% por uma janela. |
 | `cpu_window_seconds` | 60 | Janela de 1 a 120 s. Descarte pares separados por mais de 180 s. Sem histórico, meça até 15 s e complete a janela antes de reter por CPU alta. |
-| `heavy_cost`, `worker_cost` | CPU/RAM de 20/10 e 5/4 | Estimativas em pontos percentuais. Ajuste `cpu` e `ram` conforme o host. |
-| `max_heavy_tests`, `max_workers` | `null`, `null` | Limites opcionais de comandos em execução e reservas de despacho vigentes. |
+| `max_ram_percent`, `small_ram_percent`, `worker_ram_percent` | 80, 88, 90 | A RAM precisa estar **abaixo** do teto de início para teste pesado, teste pequeno e worker, respectivamente. |
+| `abort_ram_percent` | 92 | Acima desse uso total do host, encerre apenas a árvore do próprio teste pequeno. Os quatro percentuais de RAM devem estar em ordem crescente ou igual. |
+| `small_max_mb` | 1024 | Máximo declarado em MiB para um teste sem container ser pequeno. |
+| `ram_recovery_seconds` | 60 | De 1 a 120 s de leituras abaixo do teto da classe bloqueada. Uma leitura alta ou ausente reinicia a contagem. |
+| `worker_wait_minutes` | 30 | A partir dessa espera do pedido mais antigo, suspenda novos despachos de workers. |
+| `ram_budget` | 70/20/10 | Metas informativas para `worktrees` e código, `tests` e `reserve`. Devem somar 100. Acima da primeira meta sem reservas de workers nem teste ativo, a guarda indica `high_baseline: true`. |
+| `max_worktrees` | 12 | Teto de auxiliares por repositório. A ficha do projeto prevalece. |
+| `heavy_cost`, `worker_cost` | CPU/RAM de 20/10 e 5/4 | Reservas em pontos percentuais. Some as reservas anteriores vigentes à carga medida. Excesso só por reserva não cria hold. A reserva vence em uma janela de CPU mais 30 s. |
+| `max_heavy_tests`, `max_workers` | 1, `null` | A fila inteira tem uma vaga. O teto de reservas de workers é opcional. |
 | `worker_silent_minutes`, `waiting_item_hours`, `idle_worktree_minutes` | 25, 4, 120 | Limiares de inatividade do agente, espera do item e ociosidade da worktree. |
 | `orca_command` | `null` | Caminho ou nome de um único executável confiável, sem argumentos e sem shell. No Windows use o `.exe`. Arquivos `.cmd` e `.bat` são recusados. Tem precedência sobre `ORCA_CLI_COMMAND`. |
 
-Para despachar um worker que vai instalar, compilar, testar em carga ou subir containers de teste, acrescente `--profile "<perfil.json>" --reserve worker` à guarda de disco. Use `--repo` somente ao criar worktree. Leitura, revisão e documentação dispensam reserva. Com perfil e sem `--reserve`, a consulta atualiza as amostras e os holds sem consumir vaga.
+Para despachar quem edita código ou revisa, acrescente `--profile "<perfil.json>" --reserve worker` à guarda de disco. Use `--repo` somente ao criar worktree. Com perfil e sem `--reserve`, a consulta atualiza as amostras e os holds sem consumir vaga. Um teste em execução impede qualquer novo despacho. Se só houver testes na espera, a guarda permite o despacho até o primeiro atingir o prazo. Workers já iniciados continuam. A guarda conta reservas recentes, sem inventário de processos externos.
 
-Na própria worktree, execute o comando pesado em segundo plano pelo invólucro. Passe apenas um comando confiável, pois ele será executado pelo shell local.
+Execute os testes na própria worktree pelo invólucro, com um comando confiável para o shell local. Declare a memória com `--memory-mb` em MiB inteiros positivos. Informe `--container` sempre que usar container, mesmo com declaração pequena. A classificação usa essas declarações. Sem memória declarada, acima do teto ou com container, o teste é pesado.
 
 ```sh
-aihaus-studio heavy-run --profile "<perfil.json>" --config "<ficha.json>" --command "npm test" --priority card-dev --wait-minutes 30
+aihaus-studio heavy-run --profile "<perfil.json>" --config "<ficha.json>" --command "node --test teste.mjs" --memory-mb 512
+aihaus-studio heavy-run --profile "<perfil.json>" --config "<ficha.json>" --command "npm test" --priority card-return --wait-minutes 30
 ```
 
-O comando verifica o disco e espera na fila `heavy`, com as prioridades de `test-queue` (`prod`, `staging`, `dev-int`, `card-dev`) e nova tentativa a cada 5 s. Somente a carga medida acima do máximo cria um hold de capacidade. Se o excesso vier das reservas, basta aguardar. Com CPU em 40% e RAM suficiente, três comandos entram e o quarto espera. A reserva dura uma janela mais 30 s (90 s por padrão). Uma carga que demore mais para aparecer pode ultrapassar a estimativa. Preserve o que já está rodando.
+Os dois tipos disputam a mesma vaga na fila `heavy`. A cada 5 s, a fila considera os pedidos que podem começar. Por exemplo, a 85% de RAM um pequeno pode passar por um pesado bloqueado. Após uma alta a 91%, cada classe recupera a vez depois de 60 s abaixo do próprio teto. `hold --operation status` mostra em `ram_since` as classes ainda bloqueadas, com horário da primeira leitura baixa em milissegundos ou `null` se ainda não houve uma. Sem leitura de RAM nada começa. Sem CPU, a guarda só admite uma execução ou reserva por vez. No Windows, a contribuição do WSL aos contadores de CPU pode ser subestimada.
 
-Se CPU ou RAM estiver indisponível e a outra não exceder o limite, `capacity: unmeasured` permite um pesado por vez. Para sair de um hold de capacidade nesse modo, a métrica disponível deve respeitar `resume_percent` por uma janela inteira. O disco continua obrigatório. No Windows, a contribuição do WSL aos contadores de CPU pode ser subestimada. A fila é cooperativa e não controla comandos externos. O limite de workers cobre reservas recentes, sem inventário de processos externos.
+Use `--priority card-return` para um card ajustado após teste ou revisão. Ele ocupa a próxima vez de `card-dev` do seu projeto (campo `project_id` da ficha ou diretório Git comum). Permanecem as prioridades `prod`, `staging` e `dev-int`, a cota de um card após três integrações com card esperando 30 min e a escalada aos 90 min.
 
-O filho herda `AIHAUS_HEAVY_SLOT` para reutilizar uma vaga ainda em execução na mesma fila. Não defina essa variável manualmente. Ao terminar, o invólucro devolve o código do filho mesmo se a baixa falhar. Nesse caso, avisa em `stderr` e tenta gravar mais uma vez. Na fila, uma trava ocupada aguarda nova tentativa. Prazo esgotado, SHA superado e bloqueios que exigem intervenção geram saída 75 com JSON em `stderr`. Confira o motivo, o `last_reason` da espera, o ID do hold quando houver e o SHA antes de tentar novamente.
+O invólucro escreve em `stderr` um JSON com `peak_bytes`. No Windows, o PowerShell carrega o auxiliar local e mede o pico de memória comprometida do Job Object privado. No Linux e no macOS, o auxiliar soma o RSS do grupo de processos com `ps` a cada 250 ms. Picos entre amostras podem escapar, páginas compartilhadas podem contar mais de uma vez e processos que saem do grupo deixam de ser observados. Sem amostra o valor é `null`. Ultrapassar a declaração pequena só acrescenta `warning: memory_exceeded`. O uso total do host é consultado a cada 250 ms durante o teste pequeno. Passar do teto de aborto gera `small_ram_abort` e saída 75. A guarda não interrompe testes pesados por pressão de memória.
+
+Perfis antigos aceitam os padrões novos. `max_ram_percent` passa a ser o teto exclusivo do pesado e `resume_percent` vale só para CPU. Se um teto antigo exceder algum padrão novo, os tetos omitidos sobem para manter a ordem. `max_heavy_tests` antigo, inclusive `null`, passa a valer 1. O estado anterior é reavaliado automaticamente, preservando pedidos cancelados.
+
+O filho herda `AIHAUS_HEAVY_SLOT` para reutilizar uma vaga ainda em execução na mesma fila. Não defina essa variável manualmente. Ao terminar, o invólucro devolve o código do filho mesmo se a baixa falhar. Nesse caso, avisa em `stderr` e tenta gravar mais uma vez. Na fila, uma trava ocupada aguarda nova tentativa. Prazo esgotado, SHA superado e bloqueios que exigem intervenção geram saída 75 com JSON em `stderr`. No prazo esgotado, confira `last_reason`. Para `capacity_high`, veja `metric` (CPU ou RAM). `test_running` e `test_ahead` identificam outra execução ou pedido à frente. Disco e pausa manual recusam de imediato com `reason` ou `hold_reason`. Confira o ID do hold e o SHA antes de tentar novamente.
 
 O invólucro registra um heartbeat por minuto. No Windows, se ele morrer após registrar o PID do filho, a vaga permanece ocupada até passar de 10 min sem heartbeat. O shell pode morrer junto e deixar o comando ativo. No Linux e no macOS, um dono morto perde a vaga quando o filho também morre, e `SIGHUP` recebe o mesmo tratamento de `SIGTERM`. Após mais de 10 min sem atualização, a vaga é recuperada mesmo em outra plataforma.
 
@@ -186,7 +197,7 @@ Enquanto o comando espera por CPU ou RAM, mantenha o turno aberto. Após esgotar
 
 ## Guarda de disco e limpeza incremental
 
-Na ficha de projeto, `min_free_gb` e `max_worktrees` são inteiros positivos opcionais. Os padrões são 10 GB livres (10 × 1024³ bytes) e 4 worktrees auxiliares por repositório. Use uma worktree por frente, compartilhada em leitura pelos revisores no SHA congelado. O teto inclui auxiliares ociosas e exclui o checkout principal e os registros `prunable`. Ele é independente das vagas de cards no kanban.
+Na ficha de projeto, `min_free_gb` e `max_worktrees` são inteiros positivos opcionais. Os padrões são 10 GB livres (10 × 1024³ bytes) e 12 worktrees auxiliares por repositório. Use uma worktree por frente, compartilhada em leitura pelos revisores no SHA congelado. O teto inclui auxiliares ociosas e exclui o checkout principal e os registros `prunable`. Ele é independente das vagas de cards no kanban.
 
 No host de execução, serialize a checagem e a criação de cada worktree, inclusive nos despachos automáticos. Meça a pasta pai já existente no volume de destino. Para instalar dependências, rodar build ou suíte pesada, confira a própria worktree antes de cada operação, omitindo `--repo` para testar só o disco.
 

@@ -549,14 +549,15 @@ export async function main(argv) {
     }
 
     if (cmd === "heavy-run" || cmd === "hold") {
-      const allowed = cmd === "heavy-run" ? ["command", "wait-minutes", "priority"] :
+      const allowed = cmd === "heavy-run" ? ["command", "wait-minutes", "priority", "memory-mb", "container"] :
         ["operation", "reason", "id", "session", "task", "expires-minutes", "scope", "metric", "worktree", "repo"];
       const invalid = Object.keys(flags).find((key) => ![...allowed, "profile", "config"].includes(key) ||
-        typeof flags[key] !== "string" || !flags[key].trim());
+        (cmd === "heavy-run" && key === "container" ? flags[key] !== true : typeof flags[key] !== "string" || !flags[key].trim()));
       if (subcmd || invalid !== undefined) throw new Error(`Opção inválida de ${cmd}: ${subcmd ?? "--" + invalid}`);
       const options = { ...hostOptions(flags), config: flags.config === undefined ? {} : readProjectConfig(flags.config) };
       if (cmd === "heavy-run") {
         return await heavyRun({ ...options, command: flags.command, priority: flags.priority,
+          memoryMb: flags["memory-mb"] === undefined ? undefined : Number(flags["memory-mb"]), container: flags.container,
           waitMinutes: Number(flags["wait-minutes"] ?? 30) });
       }
       if (flags.operation === "recheck") print(await checkHostCapacity({ ...options, recheck: true }));
@@ -778,7 +779,7 @@ export async function main(argv) {
         "watchdog (--state-file <file.json> [--profile <perfil.json>] | --input <snapshot.json>) [--dry-run] [--cooldown-minutes 60] [--precheck]",
         "watchdog --collect --profile <perfil.json> --state-file <estado.json> [--collect-input <bruto.json>] [--dry-run] [--precheck]",
         "watchdog --worktree <diretório existente> [--repo <repo>] [--config <project-config.json>] [--profile <perfil.json> [--reserve worker]]",
-        "heavy-run --profile <perfil.json> --command <comando> [--config <ficha>] [--wait-minutes 30] [--priority card-dev]",
+        "heavy-run --profile <perfil.json> --command <comando> [--config <ficha>] [--wait-minutes 30] [--priority card-dev|card-return|dev-int|staging|prod] [--memory-mb 1024] [--container]",
         "hold --profile <perfil.json> --operation <set|wait|recheck|release|status> [--reason <motivo>] [--id <id>] [--session <sessão>] [--task <tarefa>] [--expires-minutes 120] [--scope all|heavy|worker] [--metric cpu|ram] [--worktree <dir>] [--repo <repo>] [--config <ficha>]",
         "verify-gate --input <gate.json> [--repo <dir>]",
         "plan-bundle --input <bundle.json>",

@@ -1,58 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { testQueue, withQueueState } from "./gates.mjs";
-import { checkResources, recheckHolds, refreshHolds } from "./holds.mjs";
+import { checkResources, ramThresholds, recheckHolds, refreshHolds, trackRam } from "./holds.mjs";
 import { readJson } from "./state-file.mjs";
 import { checkWorktreeCapacity } from "./watchdog.mjs";
 
-const schema = JSON.parse(readFileSync(new URL("../../schema/host-limits.schema.json", import.meta.url), "utf8"));
-
-function fields(input, rules, defaults = {}, name = "host_limits") {
-  if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error(name + " inválido.");
-  for (const key of Object.keys(input)) {
-    if (!Object.hasOwn(rules, key)) throw new Error(name + "." + key + " desconhecido.");
-  }
-  const result = {};
-  for (const [key, rule] of Object.entries(rules)) {
-    const field = name + "." + key;
-    const value = input[key] === undefined ? defaults[key] ?? rule.default : input[key];
-    if (rule.$ref) {
-      result[key] = fields(value, schema.$defs.cost.properties, rule.default, field);
-      continue;
-    }
-    if (value === null && rule.type.includes("null")) {
-      result[key] = null;
-      continue;
-    }
-    const valid = rule.type.includes("string") ? typeof value === "string" && value.trim() :
-      (rule.type.includes("number") ? Number.isFinite(value) : Number.isSafeInteger(value)) &&
-        value >= rule.minimum && (rule.maximum === undefined || value <= rule.maximum);
-    if (!valid) throw new Error(field + " inválido.");
-    result[key] = value;
-  }
-  return result;
-}
-
-export function hostLimits(profile = {}) {
-  if (!profile || typeof profile !== "object" || Array.isArray(profile)) throw new Error("--profile inválido.");
-  const limits = fields(profile.host_limits === undefined ? {} : profile.host_limits, schema.properties);
-  const command = limits.orca_command;
-  if (command && /\.(?:bat|cmd)$/i.test(command.trim())) {
-    throw new Error("host_limits.orca_command não aceita .cmd ou .bat. Informe o executável diretamente.");
-  }
-  if (command && (command !== command.trim() || /["\x00-\x1f]/.test(command) ||
-      /\s--?\w+(?:\s|=|$)/.test(command.split(/[\\/]/).at(-1)) && !/\.exe$/i.test(command) ||
-      (!/[\\/]/.test(command) && /\s/.test(command)))) {
-    throw new Error("host_limits.orca_command exige um único executável sem argumentos.");
-  }
-  if (limits.resume_percent >= Math.min(limits.max_cpu_percent, limits.max_ram_percent)) {
-    throw new Error("resume_percent deve ser menor que max_cpu_percent e max_ram_percent.");
-  }
-  return limits;
-}
+export { hostLimits } from "./host-config.mjs";
 
 function availableMac(run) {
   const output = run("vm_stat", [], { encoding: "utf8", timeout: 5000 });
@@ -110,14 +65,12 @@ export function hostUsage(samples, current, limits, held = false) {
   const elapsed = start ? age(start) : 0;
   const ram = current.ram;
   const high = cpu > limits.max_cpu_percent && elapsed >= window ? "cpu" :
-    ram > limits.max_ram_percent ? "ram" : null;
-  // Sem CPU, a própria série de RAM precisa cobrir a janela de retomada.
-  const ramStart = history.findLast((s) => age(s) >= window && s.ram !== null);
-  const span = elapsed || (ramStart ? age(ramStart) : 0);
-  const recovered = span >= window && (cpu !== null || ram !== null) &&
-    (cpu === null || cpu <= limits.resume_percent) && (ram === null || ram <= limits.resume_percent) &&
-    history.every((s) => age(s) > span || (s.ram === null ? cpu !== null : s.ram <= limits.resume_percent));
-  return { cpu, ram, elapsed, high, recovered };
+    ram >= limits.max_ram_percent ? "ram" : null;
+  // resume_percent é a histerese da CPU. A RAM tem uma janela por classe.
+  const recovered = Number.isFinite(ram) && (cpu === null ?
+    history.some((s) => age(s) >= window && Number.isFinite(s.ram)) :
+    elapsed >= window && cpu <= limits.resume_percent);
+  return { at: current.at, cpu, ram, elapsed, high, recovered };
 }
 
 // Só a leitura dos contadores gravados e a atualização da janela usam a trava.
@@ -134,15 +87,24 @@ export async function measureHost(options) {
           (current.at - lastCpu.at > 180_000 || cpuDelta(lastCpu, current) === null)) state.samples = [];
       const held = state.holds?.some((h) => h.status === "active" && h.reason === "capacity_high");
       const usage = hostUsage(state.samples, current, limits, held);
+      for (const h of state.holds ?? []) {
+        if (h.status === "active" && h.resource?.metric === "ram") trackRam(h, limits, current, state.samples);
+      }
       const previous = state.samples.at(-1);
       if (!previous || current.at - previous.at >= 10_000) {
         state.samples = [...state.samples.slice(-19), current];
       }
-      if (usage.high || (usage.recovered && !current.cpu) || attempt >= 2) return 0;
-      if (options.recheck && held && (current.cpu || current.ram !== null) &&
-          (current.ram === null || current.ram <= limits.resume_percent) &&
-          usage.elapsed < window) return window - usage.elapsed;
-      if (!current.cpu) return 0;
+      const type = options.seq === undefined ? "worker" :
+        state.jobs.find((j) => j.seq === options.seq)?.small ? "small" : "heavy";
+      if (!Number.isFinite(current.ram) || usage.high === "cpu" || attempt >= 2) return 0;
+      if (options.recheck && held) {
+        const active = state.holds.filter((h) => h.status === "active" && h.reason === "capacity_high");
+        const starts = active.flatMap((h) => Object.values(h.ram_since ?? {})).filter(Number.isFinite);
+        const ramWait = starts.length ? Math.max(...starts) + limits.ram_recovery_seconds * 1000 - current.at : 0;
+        const cpuWait = !usage.recovered && active.some((h) => h.resource.metric === "cpu") ? window - usage.elapsed : 0;
+        return Math.max(cpuWait, ramWait);
+      }
+      if (current.ram >= ramThresholds(limits)[type] || !current.cpu) return 0;
       if (usage.cpu === null) return attempt ? 0 : Math.min(window, 15_000);
       if (usage.cpu > limits.max_cpu_percent) return window - usage.elapsed;
       return 0;
@@ -153,7 +115,7 @@ export async function measureHost(options) {
   }
 }
 
-export function admitHost(state, now, { limits, current, resources, kind = "heavy", working, recheck, repo, createCapacity }) {
+export function admitHost(state, now, { limits, current, resources, kind = "heavy", small = false, working, recheck, repo, createCapacity }) {
   const running = state.jobs.filter((j) => j.lane === "heavy" && j.status === "running");
   const workers = state.workers ?? [];
   const counts = { heavy: running.length, worker: workers.length };
@@ -162,34 +124,50 @@ export function admitHost(state, now, { limits, current, resources, kind = "heav
   const holds = recheckHolds(state, now, { limits, usage, counts, resources, working, createCapacity });
   const { cpu, ram } = usage;
   const capacity = cpu === null || ram === null ? "unmeasured" : "open";
-  const info = { cpu_percent: cpu, ram_percent: ram, cpu_window_seconds: usage.elapsed / 1000, capacity };
+  const info = { high_baseline: !workers.length && !running.length && ram > limits.ram_budget.worktrees,
+    cpu_percent: cpu, ram_percent: ram, cpu_window_seconds: usage.elapsed / 1000, capacity };
   if (recheck) return { ...info, capacity: holds.some((h) => h.status === "active") ? "held" : capacity, holds };
   const deny = (reason, extra) => ({
     ...info, ok: false, status: "hold", reason, capacity: capacity === "open" ? "held" : capacity,
     action: "Aguarde e repita a guarda antes de iniciar.", ...extra,
   });
+  const type = small ? "small" : kind;
   const active = holds.filter((h) => h.status === "active" && ["all", kind].includes(h.scope) &&
+    (!h.ram_since || Object.hasOwn(h.ram_since, type)) &&
     (!h.resource.repo || (repo && h.resource.repo === path.resolve(repo))));
   const blocking = active.find((h) => !["capacity_high", "count_limit"].includes(h.reason)) ?? active[0];
   if (blocking) return deny(["capacity_high", "count_limit"].includes(blocking.reason) ? blocking.reason : "hold",
     { id: blocking.id, hold_reason: blocking.reason, metric: blocking.resource.metric });
+  if (!Number.isFinite(ram)) return deny("ram_unavailable", { metric: "ram" });
+  if (kind === "worker") {
+    if (running.length) return deny("test_running");
+    if (state.jobs.some((j) => j.lane === "heavy" && j.status === "queued" &&
+        now - Date.parse(j.created_at) >= limits.worker_wait_minutes * 60_000)) return deny("test_waiting");
+  }
   const max = kind === "heavy" ? limits.max_heavy_tests : limits.max_workers;
   if (max !== null && counts[kind] >= max) return deny("count_limit");
   if (capacity === "unmeasured" && running.length + workers.length) return deny("unmeasured_serial");
   const recent = [...running, ...workers].map((j) => j.reserve).filter((r) => r && Date.parse(r.expires_at) > now);
   const reserved = (key) => recent.reduce((sum, r) => sum + r[key], 0);
-  if ((cpu !== null && cpu + reserved("cpu") > limits.max_cpu_percent) ||
-      (ram !== null && ram + reserved("ram") > limits.max_ram_percent)) return deny("capacity_high");
+  if (cpu !== null && cpu + reserved("cpu") > limits.max_cpu_percent) return deny("capacity_high", { metric: "cpu" });
+  const projected = ram + reserved("ram");
+  if (projected >= ramThresholds(limits)[type]) return deny("capacity_high", { metric: "ram" });
   const expires_at = new Date(now + (limits.cpu_window_seconds + 30) * 1000).toISOString();
   const reserve = { ...limits[kind + "_cost"], expires_at };
+  if (small) info.heavy_blocked = projected >= limits.max_ram_percent ||
+    holds.some((h) => h.status === "active" && h.ram_since && Object.hasOwn(h.ram_since, "heavy"));
   return { ...info, ok: true, status: "clean", reserve };
 }
 
 export async function checkHostCapacity(options) {
   const { reserve, seq, recheck, deadline = Infinity, now = Date.now } = options;
   const timeout = (state) => {
-    const h = state.holds?.find((item) => item.status === "active" && ["all", "heavy"].includes(item.scope));
-    return { ok: false, reason: "timeout", last_reason: h?.reason ?? "measurement", id: h?.id };
+    const kind = state.jobs?.find((j) => j.seq === seq)?.small ? "small" : "heavy";
+    const h = state.holds?.find((item) => item.status === "active" && ["all", "heavy"].includes(item.scope) &&
+      (!item.ram_since || Object.hasOwn(item.ram_since, kind)) && !item.resource?.repo);
+    const running = state.jobs?.some((j) => j.lane === "heavy" && j.status === "running");
+    return { ok: false, reason: "timeout", last_reason: h?.reason ?? (running ? "test_running" : "measurement"),
+      metric: h?.resource?.metric, id: h?.id };
   };
   if (!recheck && seq === undefined) {
     const disk = checkWorktreeCapacity(options);
@@ -201,8 +179,8 @@ export async function checkHostCapacity(options) {
   const disk = recheck ? {} : checkWorktreeCapacity(options);
   if (!recheck && !disk.ok) return disk;
   const kind = seq === undefined ? "worker" : "heavy";
-  const admit = (state, ms) => ms > deadline ? timeout(state) :
-    admitHost(state, ms, { ...options, current, resources, kind });
+  const admit = (state, ms, job) => ms > deadline ? timeout(state) :
+    admitHost(state, ms, { ...options, current, resources, kind, small: job?.small });
   if (seq !== undefined) {
     return testQueue({ ...options, operation: "claim", input: { lane: "heavy", seq }, admit });
   }

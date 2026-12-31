@@ -366,7 +366,7 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
       return save({ lane_config: laneCfg.lane_config });
     }
     if (operation === "enqueue") {
-      if (!PRIORITIES.includes(input.priority)) throw new Error(`Prioridade inválida: ${input.priority}`);
+      if (!PRIORITIES.includes(input.priority) && !(lane === "heavy" && input.priority === "card-return")) throw new Error(`Prioridade inválida: ${input.priority}`);
       if (lane === "heavy" && input.slot && state.jobs.some((j) =>
         j.lane === lane && j.status === "running" && String(j.seq) === input.slot)) {
         return save({ nested: true });
@@ -381,7 +381,12 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
           cancelled.push(j.seq);
         }
       }
-      const job = { seq: ++state.seq, lane, run_id: input.run_id ?? null, cwd, sha, priority: input.priority, status: "queued", created_at: nowIso };
+      const job = { seq: ++state.seq, lane, run_id: input.run_id ?? null, cwd, sha, priority: input.priority === "card-return" ? "card-dev" : input.priority, status: "queued", created_at: nowIso };
+      if (lane === "heavy") {
+        job.small = input.small === true;
+        job.project = input.project || cwd;
+        if (input.priority === "card-return") job.returning = true;
+      }
       if (input.owner) Object.assign(job, { owner: input.owner, heartbeat_at: nowIso });
       state.jobs.push(job);
       return save({ job, cancelled });
@@ -394,7 +399,20 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
       return save({ job });
     }
     if (operation === "claim" || operation === "status") {
-      const queued = state.jobs.filter((j) => j.lane === lane && j.status === "queued")
+      let result;
+      if (operation === "claim") {
+        if (admit && job?.status !== "queued") return save({ job: null, reason: job?.cancelled_reason ?? "not_next" });
+        if (lane === "heavy" && state.jobs.some((j) => j.lane === lane && j.status === "running")) {
+          return save({ job: null, reason: "test_running" });
+        }
+        // Verifique a causa sob a mesma trava, antes de escolher entre os elegíveis.
+        if (admit) {
+          result = admit(state, nowMs, job);
+          if (!result.ok) return save({ ...result, job: null });
+        }
+      }
+      const queued = state.jobs.filter((j) => j.lane === lane && j.status === "queued" &&
+          (!result?.heavy_blocked || j.small))
         .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.seq - b.seq);
       const urgent = queued.find((j) => j.priority === "prod") ?? queued.find((j) => j.priority === "staging");
       let picked = urgent ?? null;
@@ -405,12 +423,11 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
         const quotaCard = queued.find((j) => j.priority === "card-dev" && laneCfg.dev_int_streak >= cfg.quota_dev_int_limit && waitS(j) >= cfg.quota_min_wait_s);
         picked = quotaCard ?? escalatedCard ?? queued.find((j) => j.priority === "dev-int") ?? queued[0];
       }
-      if (operation === "claim" && admit) {
-        if (!job || job.status !== "queued" || picked !== job) {
-          return save({ job: null, reason: job?.cancelled_reason ?? "not_next" });
-        }
-        const result = admit(state, nowMs);
-        if (!result.ok) return save({ ...result, job: null });
+      if (picked?.priority === "card-dev") {
+        picked = queued.find((j) => j.returning && j.project === (picked.project ?? picked.cwd)) ?? picked;
+      }
+      if (result) {
+        if (picked !== job) return save({ job: null, reason: "not_next" });
         Object.assign(picked, { admitted_at: nowIso, reserve: result.reserve, capacity: result.capacity });
       }
       if (operation === "claim" && picked) {
