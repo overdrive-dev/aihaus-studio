@@ -598,6 +598,47 @@ test("memory-prune: detecta teto >150 ln, stale Git commit, expirada, duplicata 
   }
 });
 
+function scanMemoryItems(t, lines) {
+  const repoDir = tempDir("memory-prune-");
+  t.after(() => rmSync(repoDir, { recursive: true, force: true, maxRetries: 3 }));
+  const roles = path.join(repoDir, ".aihaus/memory/roles");
+  mkdirSync(roles, { recursive: true });
+  writeFileSync(path.join(roles, "dev.md"), lines.join("\n"));
+  return scanMemory({ repoDir });
+}
+
+test("memory-prune: ignora rótulos, datas, seletores, links e IDs fora do início do item", (t) => {
+  const tokens = [
+    "[Tag]", "[data-attr]", "[2026-11-18]", "[verified]", "[accepted]", "[x]",
+    "`[Tool] Submit`", "[texto](guia.md)", "[mem-001](guia.md)", "[mem-001][ref]", "[org-001][ref]",
+  ];
+  const lines = tokens.flatMap((token) => [
+    `- ${token} primeiro`, `- ${token} segundo`,
+    `- antes ${token} terceiro`, `- antes ${token} quarto`,
+  ]);
+  lines.push("- usar [mem-002] aqui", "- citar [mem-002] ali", "[mem-003] fora", "[mem-003] também");
+  assert.equal(scanMemoryItems(t, lines).summary.conflicts, 0);
+});
+
+test("memory-prune: detecta um conflito por ID no início do item com e sem crases", (t) => {
+  for (const id of ["mem-001", "org-001", "core-001", "proj-001", "r-dev-001", "r-tech_lead-001"]) {
+    const res = scanMemoryItems(t, [`- \`[${id}]\` primeira regra`, `  * [${id}] segunda regra`]);
+    assert.equal(res.summary.conflicts, 1, id);
+    assert.equal(res.findings[0].code, "override_conflict");
+    assert.equal(res.findings[0].reason, "duplicate_id_different_text");
+    assert.equal(res.findings[0].item_id, id);
+  }
+});
+
+for (const marker of ["[mem-001]:", "`[mem-001]`:", "[mem-001],", "[mem-001].", "[mem-001]—", "[mem-001]*(permanente)*"]) {
+  test(`memory-prune: detecta conflito com ${marker} no início do item`, (t) => {
+    const res = scanMemoryItems(t, [`- ${marker} regra um`, `- ${marker} regra dois`]);
+    assert.equal(res.summary.conflicts, 1);
+    assert.equal(res.findings[0].code, "override_conflict");
+    assert.equal(res.findings[0].item_id, "mem-001");
+  });
+}
+
 test("watchdog: mede o destino, aceita o limiar exato e retém sem medição válida", () => {
   const worktreePath = path.resolve("destino simulado");
   const check = (blocks, config) => checkWorktreeCapacity({

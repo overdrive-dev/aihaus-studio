@@ -11,7 +11,7 @@ const INVIOLABLE_LOCKS = ["anti_chute", "mandatory_cleanup", "tribunal_sensitive
 const RELAX_VERBS_RE = /\b(desativar|ignorar|pular|relaxar|desabilitar|disable|skip|bypass|ignore|weaken)\b/i;
 const SOURCE_RE = /source:\s*`?([^`\s@)]+)`?\s*@\s*`?([0-9a-f]{7,40})`?/i;
 const EXPIRY_RE = /(?:expira|expires):\s*(\d{4}-\d{2}-\d{2})/i;
-const ITEM_ID_RE = /\[([a-z0-9][a-z0-9._-]{2,40})\]/i;
+const ITEM_ID_RE = /^\s*[-*]\s+(`?)\[([a-z][a-z_-]*-\d+)\]\1(?![\[(])/i;
 
 function listMdFiles(dir) {
   if (!dir || !existsSync(dir)) return [];
@@ -138,8 +138,8 @@ export function scanMemory({
 
       // 3. Duplicate ID with conflicting content
       const idMatch = ITEM_ID_RE.exec(line);
-      if (idMatch && /^\s*[-*]/.test(line)) {
-        const itemId = idMatch[1];
+      if (idMatch) {
+        const itemId = idMatch[2];
         const norm = normalizeWords(line).join(" ");
         if (idsSeen.has(itemId) && idsSeen.get(itemId).norm !== norm) {
           findings.push({
