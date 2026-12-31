@@ -604,6 +604,27 @@ export function renderOrcaBlueprint(graph) {
   };
 }
 
+export function infraPolicySections(productionRule) {
+  return [
+    "## Ensaio local e isolamento em CI",
+    "",
+    "- **Ensaio local.** Em qualquer perfil, só quando a mudança altera a especificação ou os scripts de CI gerenciado em nuvem, o responsável pela mudança valida localmente antes do primeiro disparo remoto (dry-run ou agente local equivalente). Onde houver Squad Infra, o SRE valida e o Auditor confere. No Simples bastam a validação de sintaxe, a extração dos scripts em arquivo e as checagens locais.",
+    "- **Imagem privada ou não reproduzível localmente.** Nessa mudança de CI gerenciado em nuvem, valide localmente tudo o que independe da imagem. Se a organização tem Squad Infra ou o projeto é Padrão ou Complexo, ensaie o restante em projeto ou ambiente isolado com teto rígido de tempo e custo antes de alterar a esteira principal. No Simples sem squad, registre o que não foi ensaiado e escale se houver risco. Gasto novo ou credencial nova exige decisão prévia do titular.",
+    "- **Prova de merge.** Em qualquer perfil, só quando o resultado do CI gerenciado em nuvem servir de prova do merge, confira o hash resolvido no checkout e compare os dois pais do commit com os hashes da base e da PR/MR testadas. O nome simbólico da referência não basta. Se o CI rodou só na ponta da branch ou não há commit de merge com dois pais, registre o ocorrido e rejeite o resultado como prova do merge.",
+    "- **Isolamento do código de PR.** Se o ambiente ou runner de CI executa código de PR em modo privilegiado ou com acesso ao daemon de containers, trocar apenas para um usuário sem privilégios não garante isolamento. O Auditor exige uma das duas condições abaixo.",
+    "  1. Bloqueio explícito do acesso do código de PR ao daemon e ao endpoint de metadados do ambiente.",
+    "  2. Execução sem modo privilegiado e sem acesso do código de PR ao daemon.",
+    "",
+    "## Auto-deploy e evidência",
+    "",
+    "- Se a plataforma habilita auto-deploy por padrão, antes de criar o ambiente registre no Checklist de Execução se o deploy automático das branches conectadas ficará ligado ou desligado.",
+    productionRule,
+    "- Todo recibo ou arquivo de evidência gerado por script de infraestrutura deve registrar os valores relidos da API do provedor após a alteração. O payload enviado não basta. Para variáveis sensíveis, registre apenas nome ou presença, nunca o valor.",
+    "- Nas verificações automatizadas de segurança, de ausência de recursos pagos não autorizados (banco, cache, storage) ou de variáveis críticas, reprove a checagem se a resposta da API omitir qualquer campo esperado (fail-closed).",
+    "",
+  ];
+}
+
 export function compileGraph(graph) {
   const files = {};
   Object.assign(files, renderL0Agents(graph));
@@ -616,6 +637,13 @@ export function compileGraph(graph) {
       files[contractFileOf(node)] = renderL2Contract(node, graph);
       l2Count += 1;
     }
+  }
+
+  if (Object.values(files).some((text) => text.includes("(../governance/infra-squad.md#"))) {
+    files["core/governance/CONTEXT.md"] += "- [Squad Infra](infra-squad.md) reúne as regras de CI, auto-deploy e evidência.\n";
+    files["core/governance/infra-squad.md"] = [
+      "# Squad de Infraestrutura", "", ...infraPolicySections("Aplique a classificação de produção do L0."),
+    ].join("\n");
   }
 
   files["core/models/hierarchy.json"] = renderModelHierarchy(graph);
