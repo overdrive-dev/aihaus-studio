@@ -1189,6 +1189,8 @@ function renderOrcaBlueprint(graph) {
   };
 }
 
+const INFRA_POLICY = "core/governance/infra-squad.md";
+
 function infraPolicySections(productionRule) {
   return [
     "## Ensaio local e isolamento em CI",
@@ -1204,8 +1206,9 @@ function infraPolicySections(productionRule) {
     "",
     "- Se a plataforma habilita auto-deploy por padrão, antes de criar o ambiente registre no Checklist de Execução se o deploy automático das branches conectadas ficará ligado ou desligado.",
     productionRule,
-    "- Todo recibo ou arquivo de evidência gerado por script de infraestrutura deve registrar os valores relidos da API do provedor após a alteração. O payload enviado não basta. Para variáveis sensíveis, registre apenas nome ou presença, nunca o valor.",
+    "- Todo recibo ou arquivo de evidência gerado por script de infraestrutura deve registrar os valores relidos da API do provedor após a alteração. O payload enviado não basta. Para segredos e campos ou variáveis sensíveis, registre apenas nome ou presença, nunca o valor.",
     "- Nas verificações automatizadas de segurança, de ausência de recursos pagos não autorizados (banco, cache, storage) ou de variáveis críticas, reprove a checagem se a resposta da API omitir qualquer campo esperado (fail-closed).",
+    "- Em dev e homologação, se o ambiente foi criado sem registrar a decisão de auto-deploy ou se o recibo contém só o payload, o Auditor registra ressalva e o SRE completa o registro antes de concluir a tarefa.",
     "",
   ];
 }
@@ -1224,9 +1227,10 @@ function compileGraph(graph) {
     }
   }
 
-  if (Object.values(files).some((text) => text.includes("(../governance/infra-squad.md#"))) {
+  const hasInfraPolicy = (graph.nodes ?? []).some((node) => node.kind === "policy" && node.icm?.file === INFRA_POLICY);
+  if (!hasInfraPolicy && Object.values(files).some((text) => text.includes("(../governance/infra-squad.md#"))) {
     files["core/governance/CONTEXT.md"] += "- [Squad Infra](infra-squad.md) reúne as regras de CI, auto-deploy e evidência.\n";
-    files["core/governance/infra-squad.md"] = [
+    files[INFRA_POLICY] = [
       "# Squad de Infraestrutura", "", ...infraPolicySections("Aplique a classificação de produção do L0."),
     ].join("\n");
   }
@@ -1491,6 +1495,15 @@ function validateGraph(graph, options = {}) {
     for (const href of documentLinks(markdownLines(text))) {
       const ref = localReference(href, file);
       if (ref && ref.name !== file) recordPointer(file, ref.name);
+      // Os contratos de Infra também citam a política fora da tabela de entradas.
+      if (ref?.name === INFRA_POLICY && ref.section && policyFiles.has(INFRA_POLICY)) {
+        const found = options.policyTexts
+          ? markdownLines(options.policyTexts[INFRA_POLICY]).some((line) => /^ {0,3}#{1,6}[ \t]/.test(line) && headingKey(line) === ref.section)
+          : policyFiles.get(INFRA_POLICY).icm.sections?.some((s) => headingKey(s.anchor ?? s.title) === ref.section);
+        if (!found) {
+          pushIssue("error", "l2_input_section_missing", `Âncora L3 não encontrada: "#${ref.section}" em ${ref.name}.`, { nodeId: node.id, file });
+        }
+      }
     }
 
     // Check existing node-specific edge issues
