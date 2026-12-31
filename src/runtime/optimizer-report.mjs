@@ -101,6 +101,7 @@ const silent = new Set(["queue_deadlock", "queue_freeze", "ghost_doing", "idle_c
   "worker_exited", "decision_candidate", "waiting_item", "hold_expired", "hold_recovered"]);
 
 function finding({ rule_id, target_id, elapsed_minutes, since, updated_at, failed_at }, projects) {
+  if (rule_id === "invalid_profile" && /^[\w.\[\]$-]+$/.test(target_id)) return { rule_id, target_id };
   const pattern = rule_id === "hold_recovered" || rule_id === "hold_expired" ? /^[\w:.-]+\/[\w:.-]+$/ : /^[\w:.-]+$/;
   const id = rule_id === "disk_low" ? projectId(target_id) ?? projects.find((p) => p.id === target_id)?.report_id ?? null :
     typeof target_id === "string" && pattern.test(target_id) ? target_id : null;

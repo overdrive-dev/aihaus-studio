@@ -46,7 +46,7 @@
     "spocName": {
       "anyOf": [
         { "const": "needs_you_spoc" },
-        { "not": { "type": "string", "pattern": "^\\s*[Nn][Ee][Ee][Dd][Ss][-_\\s]?[Yy][Oo][Uu][-_\\s]?[Ss][Pp][Oo][Cc][Ss]?\\s*$" } }
+        { "not": { "type": "string", "pattern": "^\\s*(?:[Nn][Ee][Ee][Dd][Ss]?[-_\\s]*[Yy][Oo][Uu][Rr]?[-_\\s]*)?[Ss][Pp][Oo][Cc][Ss]?\\s*$" } }
       ]
     },
     "projects": {

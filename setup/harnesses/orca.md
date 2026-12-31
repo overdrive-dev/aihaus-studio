@@ -54,6 +54,8 @@ Com a autorização do Titular, ative **desde o primeiro dia** o PM Global diár
 node bin/aihaus-studio.mjs watchdog --profile "<privado>/agency-profile.json" --state-file "<projeto-privado>/watchdog-state.json"
 ```
 
+Atualize as automações existentes do Vigia de projeto. Troque `watchdog --state-file` por `watchdog --profile "<perfil.json>" --state-file` e mantenha `--precheck` sem `--collect`. Sem perfil ou com perfil inválido, falhas de produção vão ao PM Global. Só um perfil válido sem `needs_you_spoc` encaminha ao PO.
+
 Confira `persisted: true`. Alimente `flow_watch`, `hygiene_watch` e `capacity_watch` com o estado atual do projeto, preservando os históricos. Mantenha esses Vigias sem `--collect`. Agende **uma coleta por host**, com perfil privado e um arquivo do Vigia separado de `host-state.json`. Veja [sinais, fontes e limites](../../docs/ROUTINES-AND-GOVERNANCE.md#coleta-do-vigia).
 
 Antes de agendar, crie um arquivo de teste separado, em um caminho com espaços, com o conteúdo `{"hygiene_watch":{"tasks":[{"id":"piloto","status":"doing","has_active_worker":false}]}}`. Execute uma vez `node "<studio>/bin/aihaus-studio.mjs" watchdog --state-file "<pasta de teste>/watchdog-state.json" --precheck` no shell de execução (no Windows, `cmd.exe`). Exija o alerta `ghost_doing` e saída `0`. Saída `1` pode indicar tanto um estado saudável quanto falha ao carregar o script. Confira a saída e os erros antes de usar o estado real.
@@ -89,4 +91,4 @@ Com [observabilidade](../SETUP-WITH-LLM.md#observabilidade-de-produto-opcional) 
 
 O comando `orca automations trigger-options` não lista um webhook genérico. Se um receptor externo alimentar a automação por webhook, valide a assinatura ou o segredo compartilhado e aplique um limite de frequência antes de aceitar eventos.
 
-Use uma credencial do provedor somente de leitura por projeto, guardada fora da configuração e injetada pelo host. Classifique o impacto, consulte o backlog e entregue a proposta sanitizada apenas ao PO do projeto (`routing: "po"`). Nunca edite código ou infraestrutura. O SRE Infra cuida da infraestrutura e não recebe a triagem de produto.
+Use uma credencial do provedor somente de leitura por projeto, guardada fora da configuração e injetada pelo host. Em falha crítica de produção, avise imediatamente o PM Global sem esperar triagem do PO. Só sem PM Global configurado, avise o PO para que ele informe o titular. Classifique o impacto, consulte o backlog e entregue a proposta sanitizada apenas ao PO do projeto (`routing: "po"`). Nunca edite código ou infraestrutura. O SRE Infra cuida da infraestrutura e não recebe a triagem de produto.

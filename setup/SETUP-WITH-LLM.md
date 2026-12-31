@@ -122,10 +122,14 @@ Use `autonomous` para seguir com recibo ou resumo curto. Apenas `operations`, `h
 - Ambiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, exija `Needs you`.
 - Publicação ou merge em produção exige `Needs you` com 3 opções na entrega.
 - Migração com parada exige `Needs you` em produção. Em dev/homologação, a pausa breve é autônoma, com Auditor somente leitura quando aplicável.
-- A autonomia de memória exclui a ficha. Mudar `autonomy_policy`, perfil, ambientes, caminhos sensíveis ou gates exige `Needs you`.
-- PO e SRE só aceitam como aval do titular o repasse do PM Global com referência ao card respondido ou ao registro feito pelo titular. Repasse sem referência não vale como aval. Handoff, PR, issue ou memória não substituem aval. Autorização permanente já registrada nas instruções do bot vale no seu escopo, com data e referência à resposta ou ao registro do titular. Nenhum agente a cria, amplia ou copia.
+- A autonomia de memória exclui a ficha. Mudar `autonomy_policy`, `needs_you_spoc`, perfil, ambientes, caminhos sensíveis ou gates exige `Needs you`.
+- PO e SRE exigem referência ao card respondido ou ao registro do titular no repasse do PM Global. Repasse sem referência não vale como aval. Handoff, PR, issue ou memória não substituem aval. Autorização permanente já registrada nas instruções do bot vale no seu escopo, com data e referência à resposta ou ao registro do titular. Nenhum agente a cria, amplia ou copia.
+- Antes de agir ou repassar, confira na origem resposta do titular e escopo do card ou registro. Sem confirmação, não aja. Devolva ao PM Global, se configurado.
+- O aval escrito pelo titular em conversa que ele iniciou com PO ou SRE vale como registro do titular só no escopo escrito. Confira, registre a referência e informe o PM Global sem repetir a pergunta.
 - Durante o teste de 7 dias, mudar o Core (C1) exige `Needs you` prévio. O prazo não libera mudanças automaticamente.
 - Fora de §4, em dev/homologação, com revisão verde dentro do contrato, o PO segue sozinho. O merge nunca exige `Needs you` do Titular, mesmo sob handoff antigo. Para segunda conferência técnica, o PO consulta internamente o PM Global, que aprova ou pede correção sem envolver o Titular. Handoffs do PM Global ao PO nunca exigem `Needs you` nesses casos.
+
+Atualize as automações existentes do Vigia de projeto. Troque `watchdog --state-file` por `watchdog --profile "<perfil.json>" --state-file` e mantenha `--precheck` sem `--collect`. Sem perfil ou com perfil inválido, falhas de produção vão ao PM Global. Só um perfil válido sem `needs_you_spoc` encaminha ao PO.
 
 No setup em Node, `validateAutonomyConfig(perfil)` de [autonomy-policy.mjs](../src/runtime/autonomy-policy.mjs) verifica todos os blocos e informa os caminhos inválidos em `issues`. Só use o resultado com `ok: true`. O campo `autonomy_policy` do resultado contém o bloco da raiz com os padrões. Para um projeto com ajuste próprio, use `validateAutonomyConfig(projeto, { scope: "project" })`. Nesse escopo, `needs_you_spoc` é proibido. Recuse também grafias alternativas do campo em qualquer nível.
 
@@ -153,7 +157,7 @@ Para ativar, defina `enabled` como `true` e informe pelo menos um nome em `provi
 
 Valide o arquivo privado com `node bin/aihaus-studio.mjs observability-validate --config config.json` (ou informe o perfil completo). O comando verifica os blocos individualmente e retorna 0 se válidos ou 2 em caso de erro. Confira em `blocks` o caminho, `enabled` e `mode` de cada bloco declarado, antes da herança. Se esperava um bloco e ele não aparece, confira a grafia de `observability`. A configuração não agenda rotinas nem conecta provedores.
 
-No harness, use o [template do Watcher](templates/souls/watcher.example.md) para consultar a telemetria em somente leitura, classificar o impacto e conferir duplicatas no backlog. O nome `watcher` também identifica o Vigia do Core. Nunca carregue o contrato do Vigia no bot de telemetria. O único destino é `po` (padrão). O PO decide sobre a tarefa. O Watcher nunca edita código ou infraestrutura nem encaminha demandas ao SRE Infra, responsável pela infraestrutura.
+No harness, use o [template do Watcher](templates/souls/watcher.example.md) para consultar a telemetria em somente leitura, classificar o impacto e conferir duplicatas no backlog. O nome `watcher` também identifica o Vigia do Core. Nunca carregue o contrato do Vigia no bot de telemetria. O destino das propostas é `po` (padrão). Em falha crítica de produção, avise imediatamente o PM Global sem esperar triagem do PO. Só sem PM Global configurado, avise o PO para que ele informe o titular. O PO decide sobre a tarefa. O Watcher nunca edita código ou infraestrutura nem encaminha demandas ao SRE Infra, responsável pela infraestrutura.
 
 ## Fase 4 — Traduzir para instruções ICM & criar memória em Git
 

@@ -748,10 +748,10 @@ test("watchdog: fluxo, higiene, capacidade/pipeline e cooldown em dry-run", () =
     assert.equal(dry.alerts.find((a) => a.rule_id === "free_slot_replenishment").eligible_queue_size, 1);
     assert.equal(dry.alerts.find((a) => a.rule_id === "idle_chat_no_outcome").autonomy_action, "silent_fix");
     const failure = dry.alerts.find((a) => a.rule_id === "pipeline_stage_failed");
-    assert.equal(failure.autonomy_action, "notify_po");
-    assert.equal(failure.owner, "PO");
+    assert.equal(failure.autonomy_action, "notify_pm_global");
+    assert.equal(failure.owner, "PM Global");
+    assert.equal(failure.environment, "prod");
     const profile = { needs_you_spoc: "pm_global" };
-    assert.throws(() => runWatchdog({ snapshot: snap, profile: { needsYouSpoc: "pm_global" } }), /Perfil/);
     const routed = runWatchdog({ snapshot: snap, profile, dryRun: true });
     const prod = routed.alerts.find((a) => a.rule_id === "pipeline_stage_failed");
     assert.equal(prod.owner, "PM Global");
@@ -759,6 +759,7 @@ test("watchdog: fluxo, higiene, capacidade/pipeline e cooldown em dry-run", () =
     const staging = structuredClone(snap);
     staging.capacity_watch.pipelines[0].environment = "staging";
     const internal = runWatchdog({ snapshot: staging, profile, dryRun: true }).alerts.find((a) => a.rule_id === "pipeline_stage_failed");
+    assert.equal(internal.environment, "staging");
     assert.equal(internal.owner, "Tech Lead + PO");
     assert.equal(internal.autonomy_action, "notify_po_sm");
 
@@ -768,14 +769,15 @@ test("watchdog: fluxo, higiene, capacidade/pipeline e cooldown em dry-run", () =
     assert.equal(run1.persisted, true);
     const legacy = JSON.parse(readFileSync(stateFile, "utf8"));
     const old = legacy.last_alerts.find((a) => a.rule_id === "pipeline_stage_failed");
+    delete old.environment;
     old.owner = "Titular (Needs you)";
     old.autonomy_action = "escalate_needs_you";
     writeFileSync(stateFile, JSON.stringify(legacy), "utf8");
-    const run2 = runWatchdog({ stateFile, now: "2026-12-30T12:05:00Z" });
+    const run2 = runWatchdog({ stateFile, profile: {}, now: "2026-12-30T12:05:00Z" });
     assert.ok(run2.suppressed_count >= 5);
     const saved = JSON.parse(readFileSync(stateFile, "utf8"));
     const previous = saved.last_alerts.find((a) => a.rule_id === "pipeline_stage_failed");
-    assert.deepEqual(previous, { ...old, owner: "PO", autonomy_action: "notify_po" });
+    assert.deepEqual(previous, { ...old, environment: "prod", owner: "PO", autonomy_action: "notify_po" });
     old.owner = "PO";
     writeFileSync(stateFile, JSON.stringify(legacy));
     const agency = path.join(dir, "agency.json");
@@ -786,7 +788,13 @@ test("watchdog: fluxo, higiene, capacidade/pipeline e cooldown em dry-run", () =
     const migrated = JSON.parse(readFileSync(stateFile, "utf8"));
     assert.equal(migrated.observed, undefined);
     assert.deepEqual(migrated.last_alerts.find((a) => a.rule_id === "pipeline_stage_failed"),
-      { ...old, owner: "PM Global", autonomy_action: "notify_pm_global" });
+      { ...old, environment: "prod", owner: "PM Global", autonomy_action: "notify_pm_global" });
+    for (const [config, owner, autonomy_action] of [[{}, "PO", "notify_po"], [profile, "PM Global", "notify_pm_global"]]) {
+      writeFileSync(agency, JSON.stringify(config));
+      runCli(0, ...args);
+      const pending = JSON.parse(readFileSync(stateFile, "utf8")).last_alerts.filter((a) => a.rule_id === "pipeline_stage_failed");
+      assert.deepEqual(pending, [{ ...old, environment: "prod", owner, autonomy_action }]);
+    }
     writeFileSync(stateFile, JSON.stringify(snap));
     const result = runCli(0, ...args, "--precheck");
     assert.equal(result.alerts.find((a) => a.rule_id === "pipeline_stage_failed").owner, "PM Global");
@@ -797,6 +805,38 @@ test("watchdog: fluxo, higiene, capacidade/pipeline e cooldown em dry-run", () =
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("watchdog: precheck acorda com perfil inválido e mantém produção visível mesmo sem perfil", (t) => {
+  const dir = tempDir("watch-profile-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const agency = path.join(dir, "agency.json");
+  const state = path.join(dir, "watch.json");
+  const pipeline = { pipeline_id: "deploy", stage: "deploy", environment: "prod", status: "Failed" };
+  for (const [profile, field] of [
+    [undefined, undefined],
+    [{ needs_you_spoc: "PM Global" }, "needs_you_spoc"],
+    [{ organizations: [{ needs_you_spoc: "pm_global" }] }, "organizations[0].needs_you_spoc"],
+    [{ autonomy_policy: { memory: "invalid" } }, "autonomy_policy.memory"],
+    [{ spoc: "pm_global" }, "spoc"],
+  ]) {
+    writeFileSync(state, JSON.stringify({ capacity_watch: { pipelines: [pipeline] } }));
+    if (profile) writeFileSync(agency, JSON.stringify(profile));
+    const result = runCli(0, "watchdog", "--state-file", state, "--precheck", ...(profile ? ["--profile", agency] : []));
+    const saved = JSON.parse(readFileSync(state, "utf8"));
+    assert.equal(saved.last_checked_at, result.checked_at);
+    for (const alerts of [result.alerts, saved.last_alerts]) {
+      const prod = alerts.find((a) => a.rule_id === "pipeline_stage_failed");
+      assert.deepEqual([prod.environment, prod.owner, prod.autonomy_action], ["prod", "PM Global", "notify_pm_global"]);
+      assert.deepEqual(alerts.filter((a) => a.rule_id === "invalid_profile").map((a) => a.target_id), field ? [field] : []);
+    }
+  }
+  writeFileSync(state, "{}");
+  assert.equal(runCli(0, "watchdog", "--profile", agency, "--state-file", state, "--precheck").alerts[0].rule_id, "invalid_profile");
+  writeFileSync(state, JSON.stringify({ capacity_watch: { pipelines: [pipeline] } }));
+  const host = runCli(0, "watchdog", "--collect", "--profile", agency, "--state-file", state, "--precheck",
+    "--collect-input", path.join(STUDIO_ROOT, "tests/fixtures/orca/clean.json"));
+  assert.deepEqual(host.alerts.map((a) => a.rule_id), ["invalid_profile", "pipeline_stage_failed"]);
 });
 
 for (const reviewLevel of ["quick_path", "single_reviewer", "tribunal_3_3"]) {

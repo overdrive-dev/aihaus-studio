@@ -234,6 +234,7 @@ function evaluateCapacity(cap, nowMs, prevHistory, productionRoute) {
           rule_id: "pipeline_stage_failed",
           target_id: pipe.pipeline_id,
           stage: pipe.stage,
+          environment: pipe.environment,
           execution_id: pipe.execution_id ?? null,
           ...(pipe.environment === "prod" ? productionRoute : { autonomy_action: "notify_po_sm", owner: "Tech Lead + PO" }),
           fingerprint: fp,
@@ -408,9 +409,9 @@ function recentAlerts(state, alerts, nowMs, checked_at, productionRoute, schedul
   for (const { path, stage, reanchor_head, ...a } of alerts) recent.push({ ...a, emitted_at: checked_at });
   for (const a of recent) {
     // A entrega pode estar pendente desde outra versão ou configuração.
-    if (a.owner === "Titular (Needs you)" || (a.rule_id === "pipeline_stage_failed" &&
+    if (a.rule_id === "pipeline_stage_failed" && (a.environment === "prod" || a.owner === "Titular (Needs you)" ||
         ["escalate_needs_you", "notify_pm_global", "notify_po"].includes(a.autonomy_action))) {
-      Object.assign(a, productionRoute);
+      Object.assign(a, productionRoute, { environment: "prod" });
     }
     if (!owners.has(a.owner) && !(typeof a.owner === "string" && /^[\w:.-]{1,256}$/.test(a.owner))) delete a.owner;
   }
@@ -426,14 +427,15 @@ function compact({ collected_at, host, orca }) {
 }
 
 export function runWatchdog({
-  stateFile = null, snapshot = null, observed = null, profile = {}, cooldownMinutes = 60,
+  stateFile = null, snapshot = null, observed = null, profile, cooldownMinutes = 60,
   now = observed?.collected_at ?? new Date().toISOString(), dryRun = false,
 } = {}) {
   const nowMs = parseMs(now);
-  if (!validateAutonomyConfig(profile).ok) throw new Error("Perfil de autonomia inválido para o Vigia.");
-  const productionRoute = profile.needs_you_spoc === "pm_global"
-    ? { owner: "PM Global", autonomy_action: "notify_pm_global" }
-    : { owner: "PO", autonomy_action: "notify_po" };
+  const issues = profile === undefined ? [] : validateAutonomyConfig(profile).issues;
+  // Sem perfil confirmado, não deduza que a agência opera sem PM Global.
+  const productionRoute = profile !== undefined && !issues.length && !Object.hasOwn(profile, "needs_you_spoc")
+    ? { owner: "PO", autonomy_action: "notify_po" }
+    : { owner: "PM Global", autonomy_action: "notify_pm_global" };
   const absState = stateFile ? path.resolve(stateFile) : null;
   const persist = !dryRun && absState !== null;
   const evaluate = () => {
@@ -456,6 +458,10 @@ export function runWatchdog({
       ...evaluateHygiene(state.hygiene_watch),
       ...(observed ? observedAlerts(observed, state.observed, nowMs, invalid, idleHistory) : []),
     ];
+    for (const { path: field } of issues) {
+      rawAlerts.push({ domain: "watchdog", rule_id: "invalid_profile", target_id: field,
+        owner: "PM Global", autonomy_action: "notify_pm_global", fingerprint: sha256(["invalid_profile", field]) });
+    }
     if (corrupt) rawAlerts.push({ domain: "watchdog", rule_id: "state_corrupt", target_id: "watchdog",
       autonomy_action: "notify_po_sm", fingerprint: sha256(["state_corrupt"]) });
 

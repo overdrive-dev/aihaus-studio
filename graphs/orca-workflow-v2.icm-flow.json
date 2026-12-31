@@ -1003,7 +1003,7 @@
                 "why": "Impedir alterações não aprovadas em projetos com lotes."
               }
             ],
-            "process_step": "Integre em dev/homologação após revisão independente ou Tribunal verde, com recibo e sem Needs you fora de §4, mesmo sob handoff antigo. Publicação ou merge em produção exige `Needs you` com 3 opções na entrega. No Simples, encaminhe ao PM Global nesta etapa. Em Padrão/Complexo, respeite homologação e conferência de pacote.",
+            "process_step": "Integre em dev/homologação após revisão independente ou Tribunal verde, com recibo e sem Needs you fora de §4, mesmo sob handoff antigo. Publicação ou merge em produção exige `Needs you` com 3 opções na entrega. Dúvidas ao PM Global em todos os perfis. Em Padrão/Complexo, respeite homologação e conferência de pacote.",
             "output_artifact": {
               "artifact": "Registro de publicação",
               "location": "Estado externo L4",
@@ -3640,7 +3640,7 @@
         {
           "id": "r_mod_block",
           "shape": "rule",
-          "label": "Pausa + Card 'Needs you'",
+          "label": "Pausa + card do PM Global",
           "sublabel": "critical_floor_blocked ou sem reserva gratuita — nunca improvisa",
           "actor": "PM Global → titular · Needs you",
           "actor_color": "#ec4899",
@@ -3658,7 +3658,7 @@
                 "why": "Trocar provedor em cota esgotada sem reduzir piso crítico nem quebrar independência."
               }
             ],
-            "process_step": "Para sem improvisar quando falta reserva compatível com o piso do papel.",
+            "process_step": "Se faltar reserva compatível com o piso do papel, pause sem improvisar. O PM Global abre o card com 3 opções.",
             "output_artifact": null
           }
         },
@@ -3833,7 +3833,7 @@
                 "why": "Impedir NO-GO por dívida antiga e limitar documentação a 1 Checklist + 1 Recibo Final."
               }
             ],
-            "process_step": "O Auditor confere o GO do titular repassado pelo PM Global com referência e faz 1 conferência final após subir, no teto de 2 documentos. GO com ressalvas gera Backlog sugerido ao PO.",
+            "process_step": "O Auditor confere na origem o GO do titular repassado pelo PM Global ou, só sem ele, pelo SRE. Faça 1 conferência final após subir, no teto de 2 documentos. GO com ressalvas gera Backlog sugerido ao PO.",
             "output_artifact": {
               "artifact": "GO Consolidado + Conferência Final",
               "location": "Estado externo L4",

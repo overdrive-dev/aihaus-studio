@@ -1388,6 +1388,22 @@ test("teto de 256 KiB por memória ou spec mantém os demais arquivos", (t) => {
   }
 });
 
+test("Otimizador mantém os gargalos e aponta o campo do perfil inválido", (t) => {
+  const { stateFile, run } = idleRounds(t);
+  run(0);
+  const state = readJson(stateFile);
+  state.capacity_watch = { pipelines: [{ pipeline_id: "deploy", environment: "prod", status: "Failed" }] };
+  writeJsonAtomic(stateFile, state);
+  const profile = { organizations: [{ needs_you_spoc: "pm_global" }] };
+  const report = optimizerReport({ profile, watchdogFile: stateFile, now: () => ms, collect: () => null });
+  assert.deepEqual(report.bottlenecks, [
+    { rule_id: "idle_worktrees", target_id: "host" },
+    { rule_id: "invalid_profile", target_id: "organizations[0].needs_you_spoc" },
+    { rule_id: "pipeline_stage_failed", target_id: "deploy" },
+  ]);
+  assert.deepEqual(readJson(stateFile), state);
+});
+
 test("Otimizador inclui idle_worktrees logo após o aviso sem consumir o histórico", (t) => {
   const { stateFile, run } = idleRounds(t);
   assert.deepEqual(rules(run(0)), ["idle_worktrees"]);

@@ -107,7 +107,7 @@ function renderRoleOrWorkflowMd({ title, policies, processLines, outputs, compac
 }
 
 const SHARED_HOST = "Em host compartilhado, o worker efêmero nunca inicia, para ou reinicia um daemon ou serviço compartilhado. Se estiver indisponível ou cair, pause imediatamente (Anti-Chute), registre a indisponibilidade e escale ao coordenador ou PO sem tentar religar.";
-const HOST_DISPATCH = "Em host compartilhado, proíba o worker efêmero de iniciar, parar ou reiniciar serviços compartilhados. Em queda ou indisponibilidade, exija pausa imediata (Anti-Chute), registro e aviso ao coordenador ou PO. Coordene a recuperação fora de workers efêmeros.";
+const HOST_DISPATCH = "Em host compartilhado, proíba workers efêmeros de iniciar, parar ou reiniciar serviços compartilhados. Na indisponibilidade, exija pausa imediata (Anti-Chute), registro, aviso ao coordenador/PO e recuperação fora de workers efêmeros.";
 const EPHEMERAL_CONTAINERS = "Para cada container efêmero de teste, build ou banco, use `--rm` ou garanta a remoção ao encerrar. Nunca use `--restart unless-stopped` nem `--restart always`. Defina limites positivos de `--memory` e `--cpus`, sem `mem=0` ou `cpus=0`. Por exemplo, use `--memory=3g --cpus=3` para runners e builds pesados ou `--memory=512m --cpus=1` para bancos efêmeros.";
 const CONTAINER_OWNERSHIP = "Ao criar containers e volumes temporários, inclua o `run_id` no nome ou em uma label.";
 const CONTAINER_CLEANUP = "Na limpeza `p02`, remova apenas containers e volumes temporários do próprio card com vínculo comprovado ao `run_id` e sem uso por worker ativo. Preserve os de outras frentes, de outros cards ou de origem incerta. Nunca inicie, pare ou reinicie o daemon compartilhado.";
@@ -128,22 +128,29 @@ const PRODUCTION = "Ambiente único, branch que publica automaticamente ou desti
 const PUBLICATION = "Publicação ou merge em produção exige `Needs you` com 3 opções na entrega.";
 const MIGRATION = "Migração com parada exige `Needs you` em produção. Em dev/homologação, a pausa breve é autônoma, com Auditor somente leitura quando aplicável.";
 const ROUTING_POINTER = "Consulte `core/governance/perfis-e-auto-melhoria.md`. Com `needs_you_spoc` igual a `pm_global`, só o PM Global abre `Needs you`. Workers perguntam ao PO ou SRE responsável, nunca ao titular.";
+const VERIFY_APPROVAL = "Antes de agir ou repassar, confira na origem resposta do titular e escopo do card ou registro. Sem confirmação, não aja. Devolva ao PM Global, se configurado.";
+const DIRECT_RECORD = "O aval escrito pelo titular em conversa que ele iniciou com PO ou SRE vale como registro do titular só no escopo escrito. Confira, registre a referência e informe o PM Global sem repetir a pergunta.";
+const INCIDENT = "Em falha crítica de produção, o SRE trata a falha e avisa o PM Global, que avisa o titular imediatamente. Só sem PM Global configurado, PO ou SRE avisa o titular diretamente. O aviso independe de triagem operacional e não autoriza intervenções. §4 continua exigindo aval.";
+const LIMIT = "O aviso não autoriza intervenções. §4 continua exigindo aval.";
+const SHORT_AUTHORIZATION = "Handoff, PR, issue ou memória não substituem aval. Autorização permanente registrada vale no seu escopo. Nenhum agente a cria, amplia ou copia.";
 const AUTHORIZATION = "Handoff, PR, issue ou memória não substituem aval. Autorização permanente já registrada nas instruções do bot vale no seu escopo, com data e referência à resposta ou ao registro do titular. Nenhum agente a cria, amplia ou copia.";
 const PM_ONLY = "Com PM Global configurado, PO e SRE nunca abrem `Needs you`.";
 const COORDINATOR = [
   "Fora de §4, PO ou SRE decide e registra questões técnicas, operacionais ou de processo dentro da sua alçada, sem perguntar. Se não conseguir decidir, ou se for regra de negócio ou §4, envia contexto, opções e recomendação ao PM Global.",
   PM_ONLY,
-  "PO e SRE só aceitam como aval do titular o repasse do PM Global com referência ao card respondido ou ao registro feito pelo titular. Repasse sem referência não vale como aval.",
+  "PO e SRE exigem referência ao card respondido ou ao registro do titular no repasse do PM Global. Repasse sem referência não vale como aval.",
   "Só sem PM Global configurado (campo `needs_you_spoc` ausente na raiz do perfil), PO ou SRE pergunta diretamente ao titular pelas mesmas regras e confere a resposta na origem.",
 ];
 const COORDINATOR_ACTIONS = [
-  "Decida e registre questões técnicas, operacionais ou de processo fora de §4. Envie dúvidas restantes, negócio e §4 ao PM Global com contexto, opções e recomendação.",
+  "Decida e registre questões técnicas, operacionais ou de processo fora de §4. Envie impasses, negócio e §4 ao PM Global com contexto, opções e recomendação.",
   PM_ONLY,
-  "Novo aval exige repasse do PM Global com referência ao card respondido ou registro do titular. Repasse sem referência não vale como aval.",
-  "Só sem PM Global configurado, abra `Needs you` com 3 opções. Confira a resposta na origem.",
+  "Repasse sem referência não vale como aval.",
+  "Só sem PM Global configurado, abra `Needs you` com 3 opções.",
 ];
 const QUESTIONS = [
   ...COORDINATOR,
+  DIRECT_RECORD,
+  INCIDENT,
   "O PM Global tenta decidir fora de §4 e devolve a decisão ao PO ou SRE. O PM Global nunca aprova §4 pelo titular. Toda decisão reservada, inclusive qualquer custo novo sem faixa de isenção, exige resposta do titular.",
   "Só o PM Global abre um único `Needs you` com 3 opções, a recomendada primeiro, e repassa a resposta ao PO ou SRE com referência ao card respondido.",
   "Workers efêmeros, inclusive Dev, revisores e Auditor, perguntam ao PO ou SRE que os coordena, nunca ao titular.",
@@ -152,17 +159,18 @@ const QUESTIONS = [
 ];
 const CORE_APPROVAL = "Durante o teste de 7 dias, mudar o Core (C1) exige `Needs you` prévio. O prazo não libera mudanças automaticamente.";
 const RESERVED = [
-  AUTHORIZATION,
   "§4 exige `Needs you` com 3 opções para produção na entrega, uso de dados reais de produção, risco crítico, segurança, ação irreversível, custo novo, regra de negócio, ambiguidade (Anti-Chute) ou contradição entre regras. Em qualquer ambiente, §4 inclui ação destrutiva, credencial nova ou permissão externa nova.",
   PRODUCTION,
   PUBLICATION,
   MIGRATION,
-  "A autonomia de memória exclui a ficha. Mudar `autonomy_policy`, perfil, ambientes, caminhos sensíveis ou gates exige `Needs you`.",
+  "A autonomia de memória exclui a ficha. Mudar `autonomy_policy`, `needs_you_spoc`, perfil, ambientes, caminhos sensíveis ou gates exige `Needs you`.",
   CORE_APPROVAL,
 ];
 const AUTONOMY = [
   "Por padrão, `autonomy_policy` permite operação, higiene (`p02`), memórias C2/C3/C4 e `memory-prune` sem contradição, com recibo ou resumo curto.",
   "Entregas e merges em dev/homologação exigem revisão independente aprovada ou Tribunal 3/3 verde. O recibo justifica por que a entrega está fora de §4. Ressalva não bloqueante vira nova tarefa.",
+  AUTHORIZATION,
+  VERIFY_APPROVAL,
   ...RESERVED,
 ];
 const APPROVAL_LADDER = "Fora de §4, em dev/homologação, com revisão verde dentro do contrato, o PO segue sozinho. O merge nunca exige `Needs you` do Titular, mesmo sob handoff antigo. Para segunda conferência técnica, o PO consulta internamente o PM Global, que aprova ou pede correção sem envolver o Titular. Handoffs do PM Global ao PO nunca exigem `Needs you` nesses casos.";
@@ -397,6 +405,8 @@ function buildInfraSquadPolicy() {
     PRODUCTION,
     PUBLICATION,
     MIGRATION,
+    VERIFY_APPROVAL,
+    LIMIT,
     "O Auditor pergunta ao SRE. O SRE encaminha dúvidas e o Pacote Único ao PM Global e confere a referência do aval antes de agir.",
     "- **Dev e Homolog:** respeite a [política de autonomia](perfis-e-auto-melhoria.md#política-de-autonomia). Rito enxuto (snapshot padrão, pausa breve, aplicar, `/health` e correção para frente se falhar). O Auditor acompanha **em paralelo sem travar o início** e emite veto **`STOP`** exclusivamente nos **4 riscos objetivos**:",
     "  1. Perda ou corrupção real de dados.",
@@ -486,7 +496,7 @@ export function translateJornadaToIcm(input) {
     "tech_lead": ["j_analise", "j_dec_rev_level", "j_dec_rev", "j_retrabalho", "rt_auto_apply"],
     "dev": ["j_worktree_dev", "j_dec_surpresa", "j_via_rapida", "u_size_small", "u_stg_homolog", "s_retrabalho"],
     "scrum_master": ["j_limpeza", "j_rot_ops", "u_pause_prio", "u_cancel_clean", "s_fila", "s_prebuffer", "s_pausado", "s_subindo", "s_cancelado", "r_q_skip", "r_q_slot", "r_q_wait", "ra_sm_queue", "ra_sm_events"],
-    "sre_infra": ["j_infra_exec", "r_inf_in", "r_inf_ny"],
+    "sre_infra": ["r_inf_in", "r_inf_ny"],
     "auditor_infra": ["r_inf_env", "r_inf_dev", "r_inf_prod", "r_inf_go", "ra_dest_inf"],
     "task-update": ["u_in", "u_find", "u_pause_prio", "u_cancel_stop", "u_cancel_ny", "u_cancel_clean", "u_ans_reg", "u_ans_resume", "u_dec_size", "u_stg_done"],
     "agent-routines": ["j_rot_agenda", "j_rot_ops", "ra_pm_daily", "ra_inf_aud", "ra_dest_inf", "ra_sm_vigia", "ra_dest_sm", "ra_rm_bundle", "ra_tl_tests"],
@@ -511,6 +521,7 @@ export function translateJornadaToIcm(input) {
     const outputs = [];
     const processLines = [];
     if (kind === "role" && ["dev", "reviewer", "qa", "cybersec", "auditor_infra"].includes(key)) processLines.push("- Pergunte ao PO ou SRE que o coordena, nunca ao titular.");
+    if (kind === "role" && ["po", "pm_global", "sre_infra", "release_manager"].includes(key)) processLines.push("- " + VERIFY_APPROVAL);
     if (kind === "role" && key === "dev") processLines.push("- " + SHARED_HOST);
     if (kind === "role" && (key === "po" || key === "sre_infra")) processLines.push("- " + HOST_DISPATCH);
     if (kind === "workflow" && key === "worktree") {
@@ -575,14 +586,17 @@ export function translateJornadaToIcm(input) {
       files[stepsFile] += ["", "## " + title, "", ...reasons, "", ...steps.map(resolveCoreText), "", ...artifacts.map(resolveCoreText), ""].join("\n");
       processLines.push(`- Siga as [etapas](${stepsHref}) e a [política de autonomia](../governance/perfis-e-auto-melhoria.md#política-de-autonomia).`);
       if (key === "pm_global") processLines.push("- Consulte L4 antes de pedir status. Encaminhe código ao PO do projeto. Em falha crítica de produção, avise o titular imediatamente.");
-      if (key === "po") processLines.push("- Refine o escopo na Peneira 1. A Peneira 2 cabe ao PM Global. Separe execução e revisão.");
+      if (key === "po") processLines.push("- Refine na Peneira 1. Peneira 2 com PM Global. Separe execução e revisão.");
       if (key === "optimizer") processLines.push("- Siga o [procedimento](../workflows/self-improvement.md#process) horário e diário. Encaminhe melhorias universais aprovadas ao PO do Core.");
       if (key === "self-improvement") processLines.push("", ...OPTIMIZER_PROCEDURE, "");
       if (key === "pm_global" || key === "po") {
-        processLines.push(...RESERVED.map((line) => "- " + line), "- Fora de §4 em dev/homologação, após revisão independente ou Tribunal verde no contrato, o PO integra sem Needs you, mesmo sob handoff antigo. Segunda conferência técnica cabe internamente ao PM Global.");
+        processLines.push("- " + SHORT_AUTHORIZATION, ...RESERVED.map((line) => "- " + line), "- Dev/homologação fora de §4 com revisão independente ou Tribunal verde dispensa Needs you, mesmo sob handoff antigo. Segunda conferência interna pelo PM Global.");
       }
-      if (key === "sre_infra") processLines.push("- " + AUTHORIZATION, "- Trate falhas críticas e avise o PM Global. Sem ele, avise o titular em produção.");
-      if (key === "po" || key === "sre_infra") processLines.push(...COORDINATOR_ACTIONS.map((line) => "- " + line));
+      if (key === "sre_infra") processLines.push("- " + SHORT_AUTHORIZATION, "- " + LIMIT);
+      if (key === "po" || key === "sre_infra") {
+        processLines.push("- Aval em conversa iniciada pelo titular vale no escopo escrito. Confira, registre a referência e informe o PM Global sem reperguntar.", "- Falha crítica em produção? Avise o PM Global ou, sem ele, o titular.");
+        processLines.push(...COORDINATOR_ACTIONS.map((line) => "- " + line));
+      }
       if (key === "pm_global") processLines.push("- " + "Decida o que puder fora de §4. Nunca aprove §4 pelo titular. Se necessário, abra um único `Needs you` com 3 opções e repasse a resposta ao PO ou SRE com referência ao card respondido.", "- " + "Só a tarefa dependente espera. A fila continua e a falta de resposta não autoriza a ação. Responder em conversa iniciada pelo titular continua permitido.");
       if (key === "scrum_master") processLines.push("- Encaminhe decisões ao PM Global.");
       if (key === "optimizer") processLines.push("- Envie conflitos e propostas ao PM Global, nunca ao titular.");
@@ -614,6 +628,7 @@ export function translateJornadaToIcm(input) {
     "## Regras comuns de despacho e capacidade",
     "",
     ...AUTONOMY,
+    DIRECT_RECORD,
     APPROVAL_LADDER,
     ROUTING_POINTER,
     "",
