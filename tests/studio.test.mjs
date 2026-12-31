@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -16,6 +16,46 @@ test("o grafo v8 versionado é saudável sem o Factory externo", () => {
   const graph = JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/factory-v8.icm-flow.json"), "utf8"));
   const result = validateGraph(graph);
   assert.equal(result.status, "healthy", JSON.stringify(result.issues, null, 2));
+});
+
+test("Infra: recompilar o Factory preserva a política própria e valida suas âncoras", { skip: !HAS_FACTORY }, (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "infra-policy-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const name of ["manifest.json", "core"]) {
+    cpSync(path.join(FACTORY_DIR, name), path.join(dir, name), { recursive: true });
+  }
+  function apply(graph) {
+    const { files } = compileGraph(graph);
+    for (const [file, text] of Object.entries(files)) {
+      const target = path.join(dir, file);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, text);
+    }
+    return files;
+  }
+  const policy = "core/governance/infra-squad.md";
+  const target = path.join(dir, policy);
+  const first = apply(JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/factory-v8.icm-flow.json"), "utf8")));
+  const custom = first[policy] + "\n## Regra própria\n\nPreserve este texto.\n";
+  writeFileSync(target, custom);
+  const graph = importFactoryGraph(dir);
+  const second = apply(graph);
+  assert.equal(readFileSync(target, "utf8"), custom);
+  assert.ok(!Object.hasOwn(second, policy));
+  assert.equal(second["core/governance/CONTEXT.md"].match(/\]\(infra-squad\.md\)/g)?.length, 1);
+  const valid = validateGraph(graph, { policyTexts: loadPolicyTexts(dir) });
+  assert.equal(valid.status, "healthy", JSON.stringify(valid.issues));
+  for (const role of ["sre_infra", "auditor_infra"]) {
+    const contract = second[`core/roles/${role}.md`];
+    assert.ok(contract.includes("](../governance/infra-squad.md#auto-deploy-e-evidência)"));
+    assert.ok(contract.includes("](../governance/infra-squad.md#ensaio-local-e-isolamento-em-ci)"));
+  }
+  writeFileSync(target, custom.replace("## Auto-deploy e evidência", "## Outra seção"));
+  for (const result of [validateGraph(graph, { policyTexts: loadPolicyTexts(dir) }), validateGraph(importFactoryGraph(dir))]) {
+    for (const role of ["sre_infra", "auditor_infra"]) {
+      assert.ok(result.issues.some((i) => i.nodeId === role && i.code === "l2_input_section_missing" && i.message.includes("#auto-deploy-e-evidência")));
+    }
+  }
 });
 
 test("reverse-parser importa os 12 papéis, 7 workflows e 8 políticas L3 do aihaus-factory", { skip: !HAS_FACTORY }, () => {

@@ -752,6 +752,31 @@ test("workflow v2: 7 abas válidas, 4 orgs neutras + core, zero arestas órfãs,
   }
 });
 
+test("Infra: decisão de auto-deploy antes da criação e evidência relida em modo fail-closed", () => {
+  const v2 = translateJornadaToIcm(loadWorkflowV2()).files;
+  const v8 = compileGraph(JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/factory-v8.icm-flow.json"), "utf8"))).files;
+  const link = "[auto-deploy e evidência](../governance/infra-squad.md#auto-deploy-e-evidência)";
+  for (const files of [v2, v8]) {
+    const policy = files["core/governance/infra-squad.md"];
+    assert.ok(policy.includes("## Ensaio local e isolamento em CI\n"));
+    const section = policy.split("## Auto-deploy e evidência\n")[1]?.split("\n## ")[0];
+    assert.ok(section, "Seção de auto-deploy e evidência ausente");
+    assertPolicy("Infra", section, [
+      "Se a plataforma habilita auto-deploy por padrão, antes de criar o ambiente registre no Checklist de Execução se o deploy automático das branches conectadas ficará ligado ou desligado.",
+      files === v2 ? "Aplique a [classificação de produção](#acionamento-sob-demanda-e-gradação-por-ambiente)." : "Aplique a classificação de produção do L0.",
+      "Todo recibo ou arquivo de evidência gerado por script de infraestrutura deve registrar os valores relidos da API do provedor após a alteração. O payload enviado não basta. Para segredos e campos ou variáveis sensíveis, registre apenas nome ou presença, nunca o valor.",
+      "Nas verificações automatizadas de segurança, de ausência de recursos pagos não autorizados (banco, cache, storage) ou de variáveis críticas, reprove a checagem se a resposta da API omitir qualquer campo esperado (fail-closed).",
+      "Em dev e homologação, se o ambiente foi criado sem registrar a decisão de auto-deploy ou se o recibo contém só o payload, o Auditor registra ressalva e o SRE completa o registro antes de concluir a tarefa.",
+    ]);
+    assert.ok(files["core/roles/sre_infra.md"].includes(`Siga ${link}.`));
+    assert.ok(files["core/roles/auditor_infra.md"].includes(`Confira ${link}`));
+  }
+  assert.ok(v2["core/workflows/infra-intervention.md"].includes(`Siga ${link}.`));
+  assert.ok(v8["core/governance/CONTEXT.md"].includes("](infra-squad.md)"));
+  assert.ok(v8["core/roles/sre_infra.md"].includes("Confira leitura/escrita/recuo/retirada com PM Global."));
+  assert.ok(v8["core/roles/auditor_infra.md"].includes(`Confira ${link}, ambiente, recursos compartilhados, escopo, acessos/recuo/permissões e eventos.`));
+});
+
 test("translateJornadaToIcm(v2): Core 100% agnóstico (:AIH), memória por papel e overlays só no blueprint", () => {
   const v2 = loadWorkflowV2();
   const res = translateJornadaToIcm(v2);
