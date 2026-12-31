@@ -15,7 +15,6 @@
     "worker_wait_minutes": 30,
     "max_worktrees": 12,
     "ram_budget": { "worktrees": 70, "tests": 20, "reserve": 10 },
-    "resume_percent": 75,
     "cpu_window_seconds": 60,
     "heavy_cost": { "cpu": 20, "ram": 10 },
     "worker_cost": { "cpu": 5, "ram": 4 },

@@ -1,7 +1,8 @@
-import { spawn, spawnSync } from "node:child_process";
+import { fork, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { constants, tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:net";
+import { constants } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -16,34 +17,66 @@ function head(cwd) {
   return result.status === 0 ? result.stdout.trim() : "";
 }
 
-function startTree(command, cwd, env, dir) {
+async function startTree(command, cwd, env) {
   const options = { cwd, stdio: "inherit", env };
   if (process.platform !== "win32") {
-    const helper = fileURLToPath(new URL("./command-group.mjs", import.meta.url));
-    return spawn(process.execPath, [helper, dir, command], { ...options, detached: true });
+    const child = fork(new URL("./command-group.mjs", import.meta.url), [command],
+      { ...options, execArgv: [], detached: true });
+    let report;
+    child.on("message", (message) => { report = message; });
+    return { child, stop: (signal) => child.connected && child.send(signal, () => {}), result: () => report };
   }
+
+  // Canal privado fora da pasta temporária. Os fluxos do comando continuam herdados.
+  const name = "aihaus-" + randomUUID();
+  let socket, pending = false, report = "";
+  const stop = () => {
+    pending = true;
+    socket?.write("!");
+  };
+  const server = createServer((connection) => {
+    socket = connection;
+    socket.on("error", () => {}); // A morte do auxiliar é tratada na saída.
+    socket.on("data", (data) => { report += data; });
+    if (pending) stop();
+  });
+  server.listen("\\\\.\\pipe\\" + name);
+  await once(server, "listening");
   const source = fileURLToPath(new URL("./CommandJob.cs", import.meta.url));
   const script = [
     "$ErrorActionPreference='Stop'",
     "Add-Type -TypeDefinition ([IO.File]::ReadAllText($env:AIHAUS_JOB_SOURCE))",
-    "$cmd=$env:AIHAUS_JOB_COMMAND", "$dir=$env:AIHAUS_JOB_DIR",
-    "Remove-Item Env:AIHAUS_JOB_SOURCE,Env:AIHAUS_JOB_COMMAND,Env:AIHAUS_JOB_DIR",
-    "exit [CommandJob]::Run($cmd, $dir)",
+    "$cmd=$env:AIHAUS_JOB_COMMAND", "$pipe=$env:AIHAUS_JOB_PIPE",
+    "Remove-Item Env:AIHAUS_JOB_SOURCE,Env:AIHAUS_JOB_COMMAND,Env:AIHAUS_JOB_PIPE",
+    "exit [CommandJob]::Run($cmd, $pipe)",
   ].join("; ");
-  return spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+  const powershell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const child = spawn(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], {
     ...options, windowsHide: true,
-    env: { ...env, AIHAUS_JOB_COMMAND: command, AIHAUS_JOB_SOURCE: source, AIHAUS_JOB_DIR: dir },
+    env: { ...env, AIHAUS_JOB_COMMAND: command, AIHAUS_JOB_SOURCE: source, AIHAUS_JOB_PIPE: name },
   });
+  child.on("error", () => server.close());
+  return { child, stop, result: async () => {
+    await new Promise((resolve) => server.close(resolve));
+    if (!/^\d+ [01]$/.test(report)) return;
+    return { code: child.exitCode, peak_bytes: Number(report.split(" ")[0]), leftovers: report.endsWith("1") };
+  } };
 }
 
 export async function heavyRun(options) {
-  const { command, cwd = process.cwd(), priority = "card-dev", waitMinutes = 30,
+  const { command, cwd = process.cwd(), priority = "card-dev", waitMinutes = 120,
     memoryMb, container = false, limits = hostLimits(), sample = sampleHost,
     now = Date.now, stderr = process.stderr, env = process.env, delay = sleep } = options;
   if (typeof command !== "string" || !command.trim()) throw new Error("Informe --command.");
   if (!Number.isFinite(waitMinutes) || waitMinutes < 0) throw new Error("--wait-minutes inválido.");
   if (memoryMb !== undefined && !(Number.isSafeInteger(memoryMb) && memoryMb > 0)) throw new Error("--memory-mb inválido.");
-  const small = !container && memoryMb <= limits.small_max_mb;
+  const inferred = !container && /\b(?:docker|podman)\b/i.test(command);
+  if (inferred) stderr.write(JSON.stringify({ warning: "container_inferred" }) + "\n");
+  if (waitMinutes <= limits.worker_wait_minutes) {
+    stderr.write(JSON.stringify({ warning: "worker_preference_unreachable", wait_minutes: waitMinutes,
+      worker_wait_minutes: limits.worker_wait_minutes }) + "\n");
+  }
+  const small = !container && !inferred && memoryMb <= limits.small_max_mb;
   const refuse = (reason, extra = {}) => {
     stderr.write(JSON.stringify({ ...extra, ok: false, status: "hold", reason }) + "\n");
     return 75;
@@ -54,7 +87,7 @@ export async function heavyRun(options) {
   const deadline = now() + waitMinutes * 60_000;
   const controller = new AbortController();
   const pause = (ms) => delay(ms, undefined, { signal: controller.signal });
-  let seq, child, dir, timer, monitor, interrupted, heartbeatError;
+  let seq, tree, timer, monitor, interrupted, heartbeatError;
   let aborted = false;
   const queue = (operation, input) => testQueue({
     ...options, operation, input: { lane: "heavy", seq, ...input },
@@ -62,7 +95,7 @@ export async function heavyRun(options) {
   function interrupt(signal) {
     interrupted = signal;
     controller.abort();
-    if (child?.pid) writeFileSync(path.join(dir, "stop"), "");
+    tree?.stop(signal);
   }
   const onInt = () => interrupt("SIGINT");
   const onTerm = () => interrupt("SIGTERM");
@@ -110,12 +143,13 @@ export async function heavyRun(options) {
       await pause(Math.min(5000, deadline - now()));
     }
     status = "failed";
-    dir = mkdtempSync(path.join(tmpdir(), "command-"));
-    child = startTree(command, cwd, { ...env, AIHAUS_HEAVY_SLOT: String(seq ?? env.AIHAUS_HEAVY_SLOT) }, dir);
+    tree = await startTree(command, cwd, { ...env, AIHAUS_HEAVY_SLOT: String(seq ?? env.AIHAUS_HEAVY_SLOT) });
+    const { child } = tree;
+    if (interrupted) tree.stop(interrupted);
     if (small) {
       monitor = setInterval(() => {
         if (sample(options).ram > limits.abort_ram_percent) {
-          writeFileSync(path.join(dir, "stop"), "");
+          tree.stop("abort");
           aborted = true;
           clearInterval(monitor);
         }
@@ -124,13 +158,14 @@ export async function heavyRun(options) {
     if (seq && child.pid) {
       try { queue("heartbeat", { child_pid: child.pid }); } catch (err) { heartbeatError = err; }
     }
-    const [code, signal] = await once(child, "exit");
+    await once(child, "close");
     clearInterval(monitor);
-    let peak_bytes = null;
-    try { peak_bytes = Number(readFileSync(path.join(dir, "peak"), "utf8")); } catch { /* sem amostra */ }
+    const result = await tree.result();
+    const { code, peak_bytes = null, leftovers } = result ?? {};
     const warning = small && peak_bytes > memoryMb * 1024 ** 2 ? "memory_exceeded" : undefined;
+    const reason = aborted ? "small_ram_abort" : !result ? "helper_failed" : leftovers ? "descendants_terminated" : undefined;
     stderr.write(JSON.stringify({ status: aborted ? "aborted" : code === 0 ? "completed" : "failed",
-      reason: aborted ? "small_ram_abort" : undefined, peak_bytes, warning }) + "\n");
+      reason, peak_bytes, warning }) + "\n");
     if (aborted) {
       try { manageHold({ ...options, limits, operation: "set", reason: "capacity_high", metric: "ram" }); }
       catch (err) { stderr.write(JSON.stringify({ error: err.message }) + "\n"); }
@@ -138,17 +173,14 @@ export async function heavyRun(options) {
     }
     status = code === 0 ? "completed" : "failed";
     if (heartbeatError) stderr.write(JSON.stringify({ error: heartbeatError.message }) + "\n");
-    return interrupted ? 128 + constants.signals[interrupted] : code ?? 128 + constants.signals[signal];
+    return interrupted ? 128 + constants.signals[interrupted] : code ?? 75;
   } catch (err) {
     if (interrupted) return 128 + constants.signals[interrupted];
+    if (status === "failed" && !tree?.child.pid) return refuse("helper_failed");
     throw err;
   } finally {
     clearInterval(timer);
     clearInterval(monitor);
-    if (dir) {
-      try { rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); }
-      catch (err) { stderr.write(JSON.stringify({ error: err.message }) + "\n"); }
-    }
     process.off("SIGINT", onInt);
     process.off("SIGTERM", onTerm);
     if (process.platform !== "win32") process.off("SIGHUP", onTerm);

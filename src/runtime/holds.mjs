@@ -42,11 +42,12 @@ function resourceFor({ reason, worktreePath, repo, config = {}, metric, scope = 
   throw new Error("Motivo, escopo, limite ou métrica de hold inválido.");
 }
 
-function wait(hold, { session, task }, now) {
+function wait(hold, { session, task, kind }, now) {
   if (typeof session !== "string" || !session.trim()) throw new Error("Informe --session.");
-  if (!hold.waiting.some((w) => w.session === session)) {
-    hold.waiting.push({ session, task: task ?? null, since: iso(now) });
-  }
+  if (kind !== undefined && !["heavy", "small", "worker"].includes(kind)) throw new Error("--kind inválido.");
+  const existing = hold.waiting.find((w) => w.session === session);
+  if (!existing) hold.waiting.push({ session, task: task ?? null, since: iso(now), kind: kind ?? "heavy" });
+  else if (kind) existing.kind = kind;
 }
 
 export function setHold(state, input, now, limits) {
@@ -105,12 +106,16 @@ export function manageHold({ operation, limits, ...input }) {
 }
 
 // Git e statfs podem demorar. Só aplique resultados ao mesmo ID na transação.
-export function checkResources({ stateFile, statfs }) {
+export function checkResources({ stateFile, statfs, repo, config = {}, projects = [], limits }) {
   const results = new Map();
   for (const { id, status, resource } of readJson(stateFile, {}).holds ?? []) {
     if (!["active", "recovered"].includes(status)) continue;
     if (resource.kind === "worktree") {
-      try { results.set(id, listLinkedWorktrees(resource.repo).length < resource.max_worktrees); }
+      const target = repo ?? config.repo_path;
+      const project = config.max_worktrees !== undefined && target && path.relative(target, resource.repo) === "" ? config :
+        projects.find((p) => p.repo_path && path.relative(p.repo_path, resource.repo) === "");
+      const max = project?.max_worktrees ?? limits.max_worktrees;
+      try { results.set(id, { clean: listLinkedWorktrees(resource.repo).length < max, max }); }
       catch { results.set(id, false); }
     } else if (resource.kind === "disk") {
       results.set(id, checkWorktreeCapacity({ worktreePath: resource.path, config: resource, statfs }).ok);
@@ -153,6 +158,10 @@ export function recheckHolds(state, now, { limits, usage, counts, resources, wor
     if (working.length) h.waiting = h.waiting.filter((w) => !working.includes(w.session));
     if (!["active", "recovered"].includes(h.status) || h.reason === "manual") continue;
     let clean = resources?.get(h.id);
+    if (h.resource?.kind === "worktree" && clean?.max) {
+      h.resource.max_worktrees = clean.max;
+      clean = clean.clean;
+    }
     if (h.reason === "capacity_high") {
       if (h.resource?.metric === "ram") {
         trackRam(h, limits, usage, state.samples);

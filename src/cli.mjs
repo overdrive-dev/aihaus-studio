@@ -24,7 +24,7 @@ import { resolveModel, validateModelHierarchy } from "./runtime/model-resolver.m
 import { validateObservabilityConfig } from "./runtime/observability.mjs";
 import { scanMemory } from "./runtime/memory-prune.mjs";
 import { checkWorktreeCapacity, runWatchdog } from "./runtime/watchdog.mjs";
-import { collectTelemetry } from "./runtime/telemetry.mjs";
+import { collectTelemetry, profileProjects } from "./runtime/telemetry.mjs";
 import { optimizerReport } from "./runtime/optimizer-report.mjs";
 import { checkHostCapacity, hostLimits } from "./runtime/host-limits.mjs";
 import { manageHold } from "./runtime/holds.mjs";
@@ -99,9 +99,10 @@ function readProjectConfig(file, option = "--config") {
 
 function hostOptions(flags, profile = readProjectConfig(flags.profile, "--profile")) {
   const limits = hostLimits(profile);
+  for (const warning of limits.warnings ?? []) process.stderr.write(JSON.stringify({ warning }) + "\n");
   const stateFile = path.resolve(path.dirname(flags.profile), limits.state_file);
   if (stateFile === path.resolve(flags.profile)) throw new Error("state_file deve ser separado do perfil.");
-  return { stateFile, limits };
+  return { stateFile, limits, projects: profileProjects(profile).projects };
 }
 
 function reportDestination(out, inputs) {
@@ -550,7 +551,7 @@ export async function main(argv) {
 
     if (cmd === "heavy-run" || cmd === "hold") {
       const allowed = cmd === "heavy-run" ? ["command", "wait-minutes", "priority", "memory-mb", "container"] :
-        ["operation", "reason", "id", "session", "task", "expires-minutes", "scope", "metric", "worktree", "repo"];
+        ["operation", "reason", "id", "session", "task", "expires-minutes", "scope", "metric", "worktree", "repo", "kind"];
       const invalid = Object.keys(flags).find((key) => ![...allowed, "profile", "config"].includes(key) ||
         (cmd === "heavy-run" && key === "container" ? flags[key] !== true : typeof flags[key] !== "string" || !flags[key].trim()));
       if (subcmd || invalid !== undefined) throw new Error(`Opção inválida de ${cmd}: ${subcmd ?? "--" + invalid}`);
@@ -558,15 +559,15 @@ export async function main(argv) {
       if (cmd === "heavy-run") {
         return await heavyRun({ ...options, command: flags.command, priority: flags.priority,
           memoryMb: flags["memory-mb"] === undefined ? undefined : Number(flags["memory-mb"]), container: flags.container,
-          waitMinutes: Number(flags["wait-minutes"] ?? 30) });
+          waitMinutes: flags["wait-minutes"] === undefined ? undefined : Number(flags["wait-minutes"]) });
       }
-      if (flags.operation === "recheck") print(await checkHostCapacity({ ...options, recheck: true }));
+      if (flags.operation === "recheck") print(await checkHostCapacity({ ...options, repo: flags.repo, recheck: true }));
       else {
         const minutes = Number(flags["expires-minutes"] ?? 120);
         if (!Number.isFinite(minutes) || minutes <= 0) throw new Error("--expires-minutes inválido.");
         print(manageHold({
           ...options, operation: flags.operation, reason: flags.reason, id: flags.id, session: flags.session,
-          task: flags.task, scope: flags.scope, metric: flags.metric, worktreePath: flags.worktree, repo: flags.repo,
+          task: flags.task, kind: flags.kind, scope: flags.scope, metric: flags.metric, worktreePath: flags.worktree, repo: flags.repo,
           expiresAt: new Date(Date.now() + minutes * 60_000).toISOString(),
         }));
       }
@@ -779,8 +780,8 @@ export async function main(argv) {
         "watchdog (--state-file <file.json> [--profile <perfil.json>] | --input <snapshot.json>) [--dry-run] [--cooldown-minutes 60] [--precheck]",
         "watchdog --collect --profile <perfil.json> --state-file <estado.json> [--collect-input <bruto.json>] [--dry-run] [--precheck]",
         "watchdog --worktree <diretório existente> [--repo <repo>] [--config <project-config.json>] [--profile <perfil.json> [--reserve worker]]",
-        "heavy-run --profile <perfil.json> --command <comando> [--config <ficha>] [--wait-minutes 30] [--priority card-dev|card-return|dev-int|staging|prod] [--memory-mb 1024] [--container]",
-        "hold --profile <perfil.json> --operation <set|wait|recheck|release|status> [--reason <motivo>] [--id <id>] [--session <sessão>] [--task <tarefa>] [--expires-minutes 120] [--scope all|heavy|worker] [--metric cpu|ram] [--worktree <dir>] [--repo <repo>] [--config <ficha>]",
+        "heavy-run --profile <perfil.json> --command <comando> [--config <ficha>] [--wait-minutes 120] [--priority card-dev|card-return|dev-int|staging|prod] [--memory-mb 1024] [--container]",
+        "hold --profile <perfil.json> --operation <set|wait|recheck|release|status> [--reason <motivo>] [--id <id>] [--session <sessão>] [--task <tarefa>] [--expires-minutes 120] [--kind heavy|small|worker] [--scope all|heavy|worker] [--metric cpu|ram] [--worktree <dir>] [--repo <repo>] [--config <ficha>]",
         "verify-gate --input <gate.json> [--repo <dir>]",
         "plan-bundle --input <bundle.json>",
         "verify-bundle --repo <dir> --base <ref> --input <manifest.json> [--candidate HEAD]",

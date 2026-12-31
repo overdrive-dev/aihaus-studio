@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import childProcess, { spawn, spawnSync } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import os from "node:os";
 import path from "node:path";
@@ -43,7 +44,7 @@ test("perfil opcional, validação pelo schema e campos inválidos identificados
   assert.equal(limits.max_heavy_tests, 1);
   assert.deepEqual(hostLimits({ host_limits: { heavy_cost: { cpu: 8 } } }).heavy_cost, { cpu: 8, ram: 10 });
   for (const [key, value] of Object.entries({
-    max_cpu_percent: 101, max_ram_percent: "80", resume_percent: 80, worker_cost: { ram: 0 },
+    max_cpu_percent: 101, max_ram_percent: "80", resume_percent: 101, worker_cost: { ram: 0 },
     max_workers: 0, max_heavy_tests: 1.1, cpu_window_seconds: 181, state_file: "", extra: true,
   })) assert.throws(() => hostLimits({ host_limits: { [key]: value } }), new RegExp(key));
 });
@@ -193,8 +194,9 @@ test("recupera fila e execução, respeita filho, plataforma, legado e EPERM", a
   assert.equal(job(child).status, "running");
   advance(660_000);
   queue("status", {}, { isAlive: () => true });
-  for (const seq of [child, foreign, live]) assert.equal(job(seq).cancelled_reason, "owner_dead");
-  assert.equal(job(legacy).status, "queued");
+  for (const seq of [foreign, legacy]) assert.equal(job(seq).cancelled_reason, "owner_dead");
+  assert.equal(job(child).status, "running");
+  assert.equal(job(live).status, "queued");
 });
 
 test("hold persiste sessões únicas, recupera no limiar e reativa ao piorar", async (t) => {
@@ -458,35 +460,31 @@ test("G2 janela máxima tolera atraso sem ultrapassar o descarte de 180 s", asyn
   assert.throws(() => hostLimits({ host_limits: { cpu_window_seconds: 121 } }), /cpu_window_seconds/);
 });
 
-test("60 s a 78% ainda não liberam um hold de capacidade", async (t) => {
-  const { opts, hold } = fixture(t);
-  hold("set", { reason: "capacity_high", metric: "cpu" });
-  const result = await checkHostCapacity({ ...opts, recheck: true, sample: () => counter(opts.now(), 78) });
-  assert.equal(result.cpu_window_seconds, 60);
-  assert.equal(result.cpu_percent, 78);
-  assert.equal(result.holds[0].status, "active");
+test("CPU só recupera com a janela inteira abaixo do teto, ignorando o antigo resume_percent", async (t) => {
+  for (const cpu of [78, 79.99, 80, 80.01]) {
+    const { opts, hold } = fixture(t, { limits: hostLimits({ host_limits: { resume_percent: 70 } }) });
+    assert.deepEqual(opts.limits.warnings, ["resume_percent_ignored"]);
+    hold("set", { reason: "capacity_high", metric: "cpu" });
+    const result = await checkHostCapacity({ ...opts, recheck: true, sample: () => counter(opts.now(), cpu) });
+    assert.equal(result.cpu_window_seconds, 60);
+    assert.equal(result.holds[0].status, cpu < 80 ? "released" : "active");
+  }
+  const samples = [counter(0), counter(30_000, 90)];
+  assert.equal(hostUsage(samples, counter(60_000, 70), limits, true).recovered, false);
+  for (const at of [59_999, 60_000, 60_001]) {
+    assert.equal(hostUsage([counter(0)], counter(at, 79), limits, true).recovered, at >= 60_000);
+  }
 });
 
-for (const missing of ["cpu", "ram"]) {
-  test("G2 só admite com leitura de RAM, falta de " + missing, async (t) => {
-    const { opts, hold, queue, advance } = fixture(t);
+test("hold medido não libera sem a métrica bloqueada", async (t) => {
+  for (const missing of ["cpu", "ram"]) {
+    const { opts, hold } = fixture(t);
     hold("set", { reason: "capacity_high", metric: missing, session: "one" });
     opts.sample = () => ({ ...counter(opts.now(), 75, 75), [missing]: null });
-    await measureHost(opts);
-    advance(60_000);
-    const result = await checkHostCapacity({ ...opts, recheck: true });
-    if (missing === "ram") {
-      assert.equal(result.holds[0].status, "active");
-      assert.equal((await checkHostCapacity(opts)).ok, false);
-      return;
-    }
-    assert.equal(result.holds[0].status, "recovered");
-    assert.equal(result.capacity, "unmeasured");
-    const claim = () => checkHostCapacity({ ...opts, seq: queue("enqueue").job.seq });
-    assert.equal((await claim()).job.status, "running");
-    assert.equal((await claim()).reason, "test_running");
-  });
-}
+    assert.equal((await checkHostCapacity({ ...opts, recheck: true })).holds[0].status, "active");
+    assert.equal((await checkHostCapacity(opts)).ok, false);
+  }
+});
 
 test("G3 Windows preserva a vaga do comando após morte forçada do heavy-run", { skip: process.platform !== "win32" }, async (t) => {
   const { cwd, read, args, options, run } = cliFixture(t);
@@ -508,12 +506,19 @@ test("G3 Windows preserva a vaga do comando após morte forçada do heavy-run", 
     wrapper.kill("SIGKILL");
     await done;
     await sleep(300);
-    assert.ok(pidAlive(pid));
+    // Se o Windows matou também o auxiliar, o fechamento do Job não deixa órfãos.
+    assert.equal(pidAlive(pid), pidAlive(job.owner.child_pid));
     run(75, "heavy-run", "--command", nodeVersion, "--wait-minutes", "0.005");
     assert.equal(read().jobs[0].status, "running");
     const state = read();
     state.jobs[0].heartbeat_at = iso(Date.now() - 601_000);
     writeJsonAtomic(path.join(cwd, "state.json"), state);
+    if (pidAlive(job.owner.child_pid)) {
+      run(75, "heavy-run", "--command", nodeVersion, "--wait-minutes", "0.005");
+      assert.equal(read().jobs[0].status, "running");
+      writeFileSync(path.join(cwd, "stop"), "");
+    }
+    for (let n = 0; n < 100 && pidAlive(job.owner.child_pid); n++) await sleep(50);
     assert.equal(run(0, "heavy-run", "--command", nodeVersion), process.version);
   } finally {
     if (wrapper.exitCode === null && !wrapper.signalCode) wrapper.kill();
@@ -650,7 +655,13 @@ test("perfil antigo, tetos ordenados, orçamento e parâmetros da guarda", () =>
   for (const max_heavy_tests of [null, 1, 4]) {
     assert.equal(profile({ max_heavy_tests }).max_heavy_tests, 1);
   }
-  assert.equal(profile({ max_ram_percent: 95 }).small_ram_percent, 95);
+  const old = profile({ max_ram_percent: 95 });
+  assert.deepEqual([old.max_ram_percent, old.small_ram_percent, old.worker_ram_percent, old.abort_ram_percent], [80, 88, 90, 92]);
+  assert.deepEqual(old.warnings, ["legacy_max_ram_reset"]);
+  for (const [key, max] of [["abort_ram_percent", 95], ["small_max_mb", 1024], ["worker_wait_minutes", 240]]) {
+    for (const n of [max - 1, max]) assert.equal(profile({ [key]: n })[key], n);
+    assert.throws(() => profile({ [key]: max + 1 }), new RegExp(key));
+  }
   assert.equal(limits.max_worktrees, 12);
   assert.equal(limits.small_max_mb, 1024);
   assert.equal(limits.worker_wait_minutes, 30);
@@ -736,7 +747,7 @@ test("worker cede ao pedido mais antigo aos 30 min, inclusive com outros pedidos
 
 test("retorno ocupa a vez do projeto e mantém a cota de três integrações", (t) => {
   const { queue, advance } = fixture(t);
-  const add = (project, priority = "card-dev") => queue("enqueue", { project, priority }).job.seq;
+  const add = (project, priority = "card-dev") => queue("enqueue", { project, priority, owner: localOwner }).job.seq;
   const take = () => {
     const { job } = queue("claim");
     queue("complete", { seq: job.seq });
@@ -794,7 +805,7 @@ test("pico acima da declaração avisa sem abortar a 91,99% e 92%", async (t) =>
   assert.equal(message.warning, "memory_exceeded");
 });
 
-test("92,01% encerra só o grupo próprio, inclusive filho e neto, sem confiar no PID salvo", async (t) => {
+test("92,01% encerra só o grupo próprio, inclusive filho e neto, sem confiar no PID salvo", { timeout: 8000 }, async (t) => {
   const { opts, read } = fixture(t);
   const outsider = spawn(process.execPath, ["-e", "console.log('ready');setTimeout(()=>{},20000)"]);
   t.after(() => { if (outsider.exitCode === null && !outsider.signalCode) outsider.kill(); });
@@ -803,14 +814,16 @@ test("92,01% encerra só o grupo próprio, inclusive filho e neto, sem confiar n
   writeFileSync(file("family.cjs"), [
     'const n = Number(process.argv[2])',
     'require("node:fs").writeFileSync("pid" + n, String(process.pid))',
-    'if (n) require("node:child_process").spawn(process.execPath, [__filename, n - 1], { stdio: "ignore" })',
-    'setTimeout(() => {}, 10000)',
+    'if (n) require("node:child_process").spawn(process.execPath, [__filename, n - 1], {',
+    '  stdio: "ignore", windowsHide: true, detached: process.platform === "win32" })',
+    'setTimeout(() => {}, 30000)',
   ].join("\n"));
-  let message;
+  let message, pressureAt;
   const code = await heavyRun({ ...opts, memoryMb: 1024, env: { ...process.env, AIHAUS_HEAVY_SLOT: "" },
     command: '"' + process.execPath + '" family.cjs 2',
     sample: () => {
       if (!existsSync(file("pid0"))) return counter(opts.now());
+      pressureAt = Date.now();
       // Simula PID reaproveitado no estado, apontando para processo alheio vivo.
       withQueueState(opts, (state) => { state.jobs[0].owner.child_pid = outsider.pid; });
       return counter(opts.now(), 40, 92.01);
@@ -818,6 +831,7 @@ test("92,01% encerra só o grupo próprio, inclusive filho e neto, sem confiar n
     stderr: { write: (s) => { message = JSON.parse(s); } } });
   assert.equal(code, 75);
   assert.equal(message.reason, "small_ram_abort");
+  assert.ok(Date.now() - pressureAt < 3000);
   assert.ok(message.peak_bytes > 0);
   assert.equal(read().jobs[0].status, "failed");
   assert.equal(read().holds[0].resource.metric, "ram");
@@ -901,3 +915,225 @@ test("pequeno respeita disco, pausa de testes e execução em curso", async (t) 
   assert.equal(await run(), 75);
   assert.equal(message.last_reason, "test_running");
 });
+
+test("heavy-run padrão dá preferência à fila aos 30 minutos e expira em 120", async (t) => {
+  const { opts, advance, read } = fixture(t);
+  const start = opts.now();
+  const messages = [];
+  const steps = [1_799_999, 1_800_000, 1_800_001, 7_199_999, 7_200_000];
+  opts.sample = () => ({ at: opts.now(), ram: 85, cpu: null });
+  const result = await heavyRun({ ...opts, command: nodeVersion, env: { ...process.env, AIHAUS_HEAVY_SLOT: "" },
+    stderr: { write: (s) => messages.push(JSON.parse(s)) },
+    delay: async () => {
+      const elapsed = steps.shift();
+      assert.ok(elapsed);
+      advance(start + elapsed - opts.now());
+      const guard = await checkHostCapacity(opts);
+      assert.equal(guard.reason, elapsed >= 1_800_000 ? "test_waiting" : undefined);
+    } });
+  assert.equal(result, 75);
+  assert.equal(opts.now() - start, 7_200_000);
+  assert.equal(read().jobs[0].status, "cancelled");
+  assert.deepEqual(messages.map((m) => m.reason), ["timeout"]);
+  assert.equal(messages[0].metric, "ram");
+});
+
+test("prazo curto avisa e Docker ou Podman no comando força a classe pesada", async (t) => {
+  const { opts, read, hold } = fixture(t);
+  hold("set", { reason: "manual", expiresAt: iso(opts.now() + 3600000) });
+  for (const [waitMinutes, command, container, inferred] of [
+    [29, "echo docker compose version", false, true], [30, "echo Podman.exe info", false, true],
+    [31, "echo docker version", true, false], [31, "node test.cjs", false, false],
+  ]) {
+    const messages = [];
+    assert.equal(await heavyRun({ ...opts, env: { ...process.env, AIHAUS_HEAVY_SLOT: "" },
+      command, waitMinutes, memoryMb: 1, container, stderr: { write: (s) => messages.push(JSON.parse(s)) } }), 75);
+    assert.equal(messages.some((m) => m.warning === "worker_preference_unreachable"), waitMinutes <= 30);
+    assert.equal(messages.some((m) => m.warning === "container_inferred"), inferred);
+    assert.equal(read().jobs.at(-1).small, !container && !inferred);
+    assert.equal(messages.at(-1).hold_reason, "manual");
+  }
+});
+
+test("retornos contínuos só trocam uma posição, sem furar projetos, urgências nem cota", (t) => {
+  const { queue, advance } = fixture(t);
+  const add = (project, priority = "card-dev") => queue("enqueue", { project, priority, owner: localOwner }).job.seq;
+  const take = (seq) => {
+    assert.equal(queue("status").next.seq, seq);
+    assert.equal(queue("claim").job.seq, seq);
+    queue("complete", { seq });
+  };
+  add("a");
+  const other = add("b");
+  const first = add("a", "card-return");
+  const staging = add("a", "staging");
+  const prod = add("a", "prod");
+  const integrations = Array.from({ length: 4 }, () => add("a", "dev-int"));
+  advance(30 * 60_000);
+  for (const seq of [prod, staging, ...integrations.slice(0, 3), first, integrations[3], other]) {
+    add("a", "card-return");
+    take(seq);
+  }
+});
+
+test("estado malformado vence só depois de dez minutos e preserva dono ou filho vivo", (t) => {
+  const { opts, read, advance, queue } = fixture(t);
+  const base = { lane: "heavy", created_at: iso(opts.now()), heartbeat_at: "inválido", priority: "card-dev" };
+  const owner = { ...localOwner, pid: 11 };
+  const jobs = [{}, { owner: {} }, { owner }, { owner: { ...owner, pid: 12, child_pid: 11 } },
+    { created_at: "inválido" }].flatMap((fields) => ["queued", "running"].map((status) => ({ ...base, ...fields, status })));
+  withQueueState(opts, (state) => { state.jobs = jobs; });
+  const refresh = () => queue("status", {}, { isAlive: (pid) => pid === 11 });
+  refresh();
+  advance(600_000);
+  refresh();
+  assert.equal(read().jobs.filter((j) => j.status === "cancelled").length, 0);
+  advance(1);
+  refresh();
+  assert.deepEqual(read().jobs.filter((j) => j.status !== "cancelled").map((j) => j.owner.pid), [11, 11, 12, 12]);
+});
+
+test("lacuna acima de 180 s reinicia recuperação e teste em curso não conta como base alta", () => {
+  for (const gap of [179_999, 180_000, 180_001]) {
+    const state = { jobs: [] };
+    const check = (at, ram) => admitHost(state, at, { limits, current: counter(at, 20, ram) });
+    check(0, 80);
+    check(1, 79);
+    assert.equal(check(1 + gap, 79).ok, gap <= 180_000);
+    state.jobs.push({ lane: "heavy", status: "running", small: true });
+    assert.equal(check(2 + gap, 79).high_baseline, false);
+  }
+});
+
+test("hold de worktree legado é medido com a ficha atual ou o padrão", async (t) => {
+  const { opts, hold } = fixture(t);
+  const repo = opts.cwd;
+  assert.equal(spawnSync("git", ["init", repo]).status, 0);
+  hold("set", { reason: "worktree_limit", repo, config: { max_worktrees: 4 } });
+  for (const [config, expected] of [[{ max_worktrees: 8 }, 8], [{}, 12]]) {
+    const result = await checkHostCapacity({ ...opts, repo, config, recheck: true });
+    assert.equal(result.holds[0].resource.max_worktrees, expected);
+    assert.equal(result.holds[0].status, "recovered");
+  }
+});
+
+test("hold wait aceita a classe pela CLI e recusa classe inválida", (t) => {
+  const { hold, run } = cliFixture(t);
+  const { id } = hold("set", "--reason", "capacity_high", "--metric", "ram");
+  assert.equal(hold("wait", "--id", id, "--session", "one", "--kind", "worker").waiting[0].kind, "worker");
+  assert.equal(hold("wait", "--id", id, "--session", "two").waiting[1].kind, "heavy");
+  run(2, "hold", "--operation", "wait", "--id", id, "--session", "three", "--kind", "unknown");
+});
+
+test("comando que deixa filho vivo conserva o código, avisa e libera após 5 s", { timeout: 15000 }, async (t) => {
+  const { opts, read } = fixture(t);
+  const file = path.join(opts.cwd, "left.cjs");
+  writeFileSync(file, [
+    'const child = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(()=>{},30000)"], { stdio: "ignore", detached: process.platform === "win32", windowsHide: true })',
+    'require("node:fs").writeFileSync("left.pid", String(child.pid))',
+    'child.unref()',
+    'process.exitCode = 7',
+  ].join("\n"));
+  let message;
+  const start = Date.now();
+  const code = await heavyRun({ ...opts, command: '"' + process.execPath + '" left.cjs',
+    env: { ...process.env, AIHAUS_HEAVY_SLOT: "" }, stderr: { write: (s) => { message = JSON.parse(s); } } });
+  assert.ok(Date.now() - start >= 5000, JSON.stringify({ code, message }));
+  assert.equal(code, 7);
+  assert.equal(message.reason, "descendants_terminated");
+  assert.equal(read().jobs[0].status, "failed");
+  const pid = Number(readFileSync(path.join(opts.cwd, "left.pid")));
+  for (let n = 0; n < 20 && pidAlive(pid); n++) await sleep(50);
+  assert.equal(pidAlive(pid), false);
+  assert.ok((await checkHostCapacity({ ...opts, reserve: "worker" })).ok);
+});
+
+test("Windows ignora powershell.exe da worktree sem proteção de busca no diretório atual",
+  { skip: process.platform !== "win32" }, async (t) => {
+    const { opts } = fixture(t);
+    copyFileSync(process.execPath, path.join(opts.cwd, "powershell.exe"));
+    const search = process.env.NoDefaultCurrentDirectoryInExePath;
+    delete process.env.NoDefaultCurrentDirectoryInExePath;
+    t.after(() => { if (search !== undefined) process.env.NoDefaultCurrentDirectoryInExePath = search; });
+    const env = { ...process.env, AIHAUS_HEAVY_SLOT: "" };
+    const code = await heavyRun({ ...opts, env, command: '"' + process.execPath + '" -e "process.exit(7)"' });
+    assert.equal(code, 7);
+  });
+
+test("Windows fecha o Job e sinaliza falha quando só o auxiliar morre",
+  { skip: process.platform !== "win32", timeout: 12000 }, async (t) => {
+    const { opts, read } = fixture(t);
+    const ready = path.join(opts.cwd, "alive");
+    let helper, message;
+    const start = childProcess.spawn;
+    const mock = t.mock.method(childProcess, "spawn", (...args) => {
+      const child = start(...args);
+      if (/powershell\.exe$/i.test(args[0])) helper = child;
+      return child;
+    });
+    syncBuiltinESMExports();
+    t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+    writeFileSync(path.join(opts.cwd, "long.cjs"),
+      'require("node:fs").writeFileSync("alive", String(process.pid));setTimeout(()=>{},30000)');
+    const run = heavyRun({ ...opts, env: { ...process.env, AIHAUS_HEAVY_SLOT: "" },
+      command: '"' + process.execPath + '" long.cjs', stderr: { write: (s) => { message = JSON.parse(s); } } });
+    for (let i = 0; i < 100 && !existsSync(ready); i++) await sleep(50);
+    const pid = Number(readFileSync(ready));
+    assert.equal(helper.pid, read().jobs[0].owner.child_pid);
+    helper.kill("SIGKILL");
+    assert.equal(await run, 75);
+    assert.equal(message.reason, "helper_failed");
+    for (let i = 0; i < 20 && pidAlive(pid); i++) await sleep(50);
+    assert.equal(pidAlive(pid), false);
+    assert.equal(read().jobs[0].status, "failed");
+  });
+
+test("apagar a pasta temporária preserva o sucesso do pesado e o aborto do pequeno",
+  { timeout: 15000 }, async (t) => {
+    const { opts } = fixture(t);
+    const scratch = path.join(opts.cwd, "scratch");
+    const ready = path.join(opts.cwd, "ready");
+    const mock = t.mock.method(os, "tmpdir", () => scratch);
+    syncBuiltinESMExports();
+    t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+    writeFileSync(path.join(opts.cwd, "temp.cjs"), [
+      'const fs = require("node:fs")',
+      'fs.rmSync("scratch", { recursive: true, force: true })',
+      'fs.writeFileSync("ready", String(process.pid))',
+      'setTimeout(()=>{}, Number(process.argv[2]))',
+    ].join("\n"));
+    for (const small of [false, true]) {
+      mkdirSync(scratch);
+      rmSync(ready, { force: true });
+      let message;
+      const code = await heavyRun({ ...opts, memoryMb: small ? 128 : 1025, env: { ...process.env, AIHAUS_HEAVY_SLOT: "" },
+        command: '"' + process.execPath + '" temp.cjs ' + (small ? 30000 : 900),
+        sample: () => counter(opts.now(), 40, existsSync(ready) ? 99 : 40),
+        stderr: { write: (s) => { message = JSON.parse(s); } } });
+      assert.equal(code, small ? 75 : 0);
+      assert.equal(message.reason, small ? "small_ram_abort" : undefined);
+      assert.ok(message.peak_bytes > 0);
+      assert.equal(pidAlive(Number(readFileSync(ready))), false);
+    }
+  });
+
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  test("POSIX repassa " + signal + " e permite limpeza antes do encerramento",
+    { skip: process.platform === "win32", timeout: 12000 }, async (t) => {
+      const { opts } = fixture(t);
+      const ready = path.join(opts.cwd, "ready");
+      const cleaned = path.join(opts.cwd, "cleaned");
+      writeFileSync(path.join(opts.cwd, "wait.cjs"), [
+        'const fs = require("node:fs")',
+        'process.on("' + signal + '", () => setTimeout(()=>{ fs.writeFileSync("cleaned","");process.exit() }, 300))',
+        'fs.writeFileSync("ready", "")',
+        'setTimeout(()=>{},30000)',
+      ].join("\n"));
+      const run = heavyRun({ ...opts, command: '"' + process.execPath + '" wait.cjs', env: { ...process.env, AIHAUS_HEAVY_SLOT: "" } });
+      for (let i = 0; i < 100 && !existsSync(ready); i++) await sleep(50);
+      assert.ok(existsSync(ready));
+      process.emit(signal);
+      assert.equal(await run, signal === "SIGINT" ? 130 : 143);
+      assert.ok(existsSync(cleaned));
+    });
+}

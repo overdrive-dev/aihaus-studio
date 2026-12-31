@@ -11,6 +11,7 @@ function fields(input, rules, defaults = {}, name = "host_limits") {
   for (const [key, rule] of Object.entries(rules)) {
     const field = name + "." + key;
     const value = input[key] === undefined ? defaults[key] ?? rule.default : input[key];
+    if (rule.deprecated && value === undefined) continue;
     if (rule.$ref) {
       result[key] = fields(value, schema.$defs[rule.$ref.split("/").at(-1)].properties, rule.default, field);
       continue;
@@ -40,15 +41,19 @@ export function hostLimits(profile = {}) {
       (!/[\\/]/.test(command) && /\s/.test(command)))) {
     throw new Error("host_limits.orca_command exige um único executável sem argumentos.");
   }
-  if (limits.resume_percent >= limits.max_cpu_percent) {
-    throw new Error("resume_percent deve ser menor que max_cpu_percent.");
+  if (limits.resume_percent !== undefined) {
+    limits.warnings = ["resume_percent_ignored"];
+    delete limits.resume_percent;
   }
   // Perfis antigos podiam elevar o teto de RAM até 100.
   const keys = ["small_ram_percent", "worker_ram_percent", "abort_ram_percent"];
   const legacy = keys.every((key) => profile.host_limits?.[key] === undefined);
+  if (legacy && limits.max_ram_percent > limits.small_ram_percent) {
+    limits.max_ram_percent = schema.properties.max_ram_percent.default;
+    (limits.warnings ??= []).push("legacy_max_ram_reset");
+  }
   let previous = limits.max_ram_percent;
   for (const key of keys) {
-    if (legacy) limits[key] = Math.max(previous, limits[key]);
     if (limits[key] < previous) throw new Error("host_limits." + key + " abaixo do limite anterior de RAM.");
     previous = limits[key];
   }

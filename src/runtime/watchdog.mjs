@@ -373,12 +373,16 @@ function observedAlerts(observed, previous, now, invalid, idleHistory) {
     if (disk.reason === "disk_low") alert("disk_low", disk.project_id, { free_bytes: disk.free_bytes, min_free_gb: disk.min_free_gb });
   }
   for (const h of host.holds ?? []) {
+    const blocked = (w) => !h.blocked || h.blocked.includes(w.kind ?? "heavy");
     if (h.status === "active" && h.reason === "capacity_high" && now - Date.parse(h.created_at) >= 3600000 &&
-        (host.queue_wait_minutes >= 60 || h.waiting.some((w) => now - Date.parse(w.since) >= 3600000))) {
+        ((h.queue_stuck ?? host.queue_wait_minutes >= 60) || h.waiting?.some((w) => blocked(w) && now - Date.parse(w.since) >= 3600000))) {
       alert("capacity_stuck", h.id, { baseline: host.heavy_running === 0 }, [h.created_at]);
     }
-    if (["recovered", "expired"].includes(h.status)) {
-      for (const w of h.waiting) alert("hold_" + h.status, h.id + "/" + w.id, { hold_id: h.id, session: w.id }, [h.created_at]);
+    for (const w of h.waiting ?? []) {
+      const status = h.status === "active" && !blocked(w) ? "recovered" : h.status;
+      if (["recovered", "expired"].includes(status)) {
+        alert("hold_" + status, h.id + "/" + w.id, { hold_id: h.id, session: w.id }, [h.created_at]);
+      }
     }
   }
   const collected = Date.parse(observed.collected_at);

@@ -66,10 +66,12 @@ export function hostUsage(samples, current, limits, held = false) {
   const ram = current.ram;
   const high = cpu > limits.max_cpu_percent && elapsed >= window ? "cpu" :
     ram >= limits.max_ram_percent ? "ram" : null;
-  // resume_percent é a histerese da CPU. A RAM tem uma janela por classe.
-  const recovered = Number.isFinite(ram) && (cpu === null ?
-    history.some((s) => age(s) >= window && Number.isFinite(s.ram)) :
-    elapsed >= window && cpu <= limits.resume_percent);
+  const series = [...history.filter((s) => age(s) <= elapsed), current];
+  const recovered = Number.isFinite(ram) && elapsed >= window && series.every((s, i) => {
+    if (!i) return true;
+    const delta = cpuDelta(series[i - 1], s);
+    return delta !== null && delta < limits.max_cpu_percent;
+  });
   return { at: current.at, cpu, ram, elapsed, high, recovered };
 }
 

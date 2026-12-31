@@ -1,6 +1,9 @@
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
+using System.IO.Pipes;
+using System.Text;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -24,7 +27,17 @@ public static class CommandJob {
     [DllImport("kernel32", SetLastError=true)] static extern bool GetExitCodeProcess(IntPtr process, out int code);
     [DllImport("kernel32")] static extern bool CloseHandle(IntPtr handle);
 
-    public static int Run(string command, string dir) {
+    [DllImport("kernel32", SetLastError=true)] static extern bool SetInformationJobObject(IntPtr job, int type, byte[] data, int length);
+    [DllImport("kernel32")] static extern uint WaitForSingleObject(IntPtr handle, uint timeout);
+
+    public static int Run(string command, string name) {
+        using (var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous)) {
+            pipe.Connect(5000);
+            return RunJob(command, pipe);
+        }
+    }
+
+    static int RunJob(string command, NamedPipeClientStream pipe) {
         IntPtr job = CreateJobObject(IntPtr.Zero, null);
         if (job == IntPtr.Zero) throw new Win32Exception();
         // STARTUPINFO sem opções, com cb definido para a arquitetura local.
@@ -32,7 +45,12 @@ public static class CommandJob {
         startup[0] = (byte)startup.Length;
         ProcessInfo child = new ProcessInfo();
         try {
-            string shell = Environment.GetEnvironmentVariable("ComSpec");
+            // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE pertence ao único handle, mantido pelo auxiliar.
+            byte[] data = new byte[IntPtr.Size == 8 ? 144 : 112];
+            BitConverter.GetBytes(0x2000).CopyTo(data, 16);
+            if (!SetInformationJobObject(job, 9, data, data.Length)) throw new Win32Exception();
+            var stop = pipe.ReadAsync(new byte[1], 0, 1);
+            string shell = Path.Combine(Environment.SystemDirectory, "cmd.exe");
             string line = "\"" + shell + "\" /d /s /c \"" + command + "\"";
             const uint CREATE_SUSPENDED = 4;
             if (!CreateProcess(shell, line, IntPtr.Zero, IntPtr.Zero, true, CREATE_SUSPENDED,
@@ -42,24 +60,28 @@ public static class CommandJob {
                 TerminateProcess(child.process, 1);
                 throw error;
             }
-            byte[] data = new byte[256];
             int size, code;
-            bool aborted = false;
+            Stopwatch grace = null;
+            bool killed = false, leftovers = false;
             for (;;) {
                 // ActiveProcesses em JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, inclusive após a saída do shell.
                 if (!QueryInformationJobObject(job, 1, data, 48, out size)) throw new Win32Exception();
                 if (BitConverter.ToUInt32(data, 40) == 0) break;
-                if (!aborted && File.Exists(Path.Combine(dir, "stop"))) {
+                if (grace == null && WaitForSingleObject(child.process, 0) == 0) grace = Stopwatch.StartNew();
+                bool cancel = stop.Status == System.Threading.Tasks.TaskStatus.RanToCompletion && stop.Result > 0;
+                if (!killed && (cancel || (grace != null && grace.ElapsedMilliseconds >= 5000))) {
+                    leftovers = !cancel;
                     if (!TerminateJobObject(job, 75)) throw new Win32Exception();
-                    aborted = true;
+                    killed = true;
                 }
                 Thread.Sleep(50);
             }
             if (!GetExitCodeProcess(child.process, out code)) throw new Win32Exception();
             // Último SIZE_T de JOBOBJECT_EXTENDED_LIMIT_INFORMATION: PeakJobMemoryUsed.
-            if (!QueryInformationJobObject(job, 9, data, IntPtr.Size == 8 ? 144 : 112, out size)) throw new Win32Exception();
+            if (!QueryInformationJobObject(job, 9, data, data.Length, out size)) throw new Win32Exception();
             long peak = IntPtr.Size == 8 ? BitConverter.ToInt64(data, size - 8) : BitConverter.ToUInt32(data, size - 4);
-            File.WriteAllText(Path.Combine(dir, "peak"), peak.ToString());
+            byte[] result = Encoding.ASCII.GetBytes(peak + " " + (leftovers ? 1 : 0));
+            pipe.Write(result, 0, result.Length);
             return code;
         } finally {
             CloseHandle(child.thread);

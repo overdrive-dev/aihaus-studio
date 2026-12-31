@@ -320,7 +320,7 @@ function collectOrca({ input, read, command, sources, now, projects, limits, pen
   return result;
 }
 
-function collectHost({ input, stateFile, dryRun, limits, sources, orca, first, current, now, statfs, isAlive, delay, sample }) {
+function collectHost({ input, projects, stateFile, dryRun, limits, sources, orca, first, current, now, statfs, isAlive, delay, sample }) {
   const host = { heavy_running: null, heavy_queued: null, queue_wait_minutes: null, holds: null, capacity: "unmeasured",
     cpu_percent: null, cpu_window_seconds: null, ram_percent: current.ram };
   const working = new Map((orca.agents ?? []).filter((a) => a.state === "working" && a.state_started_at !== null)
@@ -336,14 +336,14 @@ function collectHost({ input, stateFile, dryRun, limits, sources, orca, first, c
       Object.keys(h.ram_since ?? thresholds).some((kind) => current.ram < thresholds[kind]))
       ? limits.ram_recovery_seconds * 1000 - (current.at - first.at) : 0;
     const cpuWait = active && active.some((h) => h.resource?.metric !== "ram") &&
-      (cpu === null || cpu <= limits.resume_percent) ? remaining : 0;
+      cpu !== null && cpu < limits.max_cpu_percent ? remaining : 0;
     if (current.at >= first.at && current.ram !== null && Math.max(cpuWait, ramWait) > 0) {
       delay(Math.max(cpuWait, ramWait));
       current = sample();
       readings.push(current);
       host.ram_percent = current.ram;
     }
-    const resources = input ? new Map(Object.entries(input.resources ?? {})) : checkResources({ stateFile, statfs });
+    const resources = input ? new Map(Object.entries(input.resources ?? {})) : checkResources({ stateFile, statfs, limits, projects });
     const update = (state, ms) => {
       const heavy = state.jobs.filter((j) => j.lane === "heavy");
       const queued = heavy.filter((j) => j.status === "queued");
@@ -360,7 +360,12 @@ function collectHost({ input, stateFile, dryRun, limits, sources, orca, first, c
       state.samples = samples.slice(-20);
       const holds = usage.holds.filter((h) => h.status !== "released").map((h) => ({
         id: h.id, reason: h.reason, status: h.status, created_at: h.created_at,
-        waiting: h.waiting.filter((w) => stopped.has(session(w.session))).map((w) => ({ id: session(w.session), since: w.since })),
+        ...(h.ram_since && { blocked: Object.keys(h.ram_since),
+          queue_stuck: queued.some((j) => Object.hasOwn(h.ram_since, j.small ? "small" : "heavy") &&
+            ms - Date.parse(j.created_at) >= 3600_000) }),
+        waiting: h.waiting.filter((w) => stopped.has(session(w.session))).map((w) => ({
+          id: session(w.session), since: w.since, kind: w.kind === "worker" || w.kind === "small" ? w.kind : "heavy",
+        })),
       }));
       const oldest = queued.reduce((age, j) => Math.max(age, ms - Date.parse(j.created_at)), 0);
       Object.assign(host, { heavy_running: heavy.filter((j) => j.status === "running").length,
@@ -464,7 +469,7 @@ export function collectTelemetry({
   const orca = collectOrca({ input, read, command, sources, now: now(), projects, limits, pending, reminders });
   orca.pending_reads ??= pending;
   const current = sample(1);
-  const host = collectHost({ input, stateFile, dryRun, limits, sources, orca, first, current, now, statfs, isAlive, delay, sample });
+  const host = collectHost({ input, projects, stateFile, dryRun, limits, sources, orca, first, current, now, statfs, isAlive, delay, sample });
   const ram_total_gb = metric("ram", () => {
     const total = input ? input.ram_total_gb : system.totalmem() / gb;
     return host.ram_percent !== null && Number.isFinite(total) && total > 0 ? total : null;

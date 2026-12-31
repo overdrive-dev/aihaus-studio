@@ -1,31 +1,45 @@
-// Líder de uma sessão POSIX privada. Só o próprio líder sinaliza o grupo,
-// portanto o ID do grupo não pode ter sido reutilizado.
+// Líder de sessão privada. Só ele sinaliza o grupo, enquanto seu PID ainda está em uso.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
 import { constants } from "node:os";
-import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const [dir, command] = process.argv.slice(2);
-const child = spawn(command, { shell: true, stdio: "inherit" });
-let done = false;
-child.on("exit", (code, signal) => {
-  process.exitCode = code ?? 128 + constants.signals[signal];
-  done = true;
+const child = spawn(process.argv[2], { shell: true, stdio: "inherit" });
+let code, deadline = Infinity, peak = 0, abort = false;
+child.on("exit", (status, signal) => {
+  code = status ?? 128 + constants.signals[signal];
+  deadline = Math.min(deadline, Date.now() + 5000);
 });
-let peak = 0;
-for (;;) {
+const signalGroup = (signal) => process.kill(-process.pid, signal);
+process.on("SIGINT", () => {});
+process.on("SIGTERM", () => {});
+process.on("message", (signal) => {
+  if (signal === "abort") {
+    abort = true;
+    finish(true);
+  } else if (signal === "SIGINT" || signal === "SIGTERM") {
+    deadline = Math.min(deadline, Date.now() + 5000);
+    signalGroup(signal);
+  }
+});
+
+function finish(kill) {
+  const end = () => {
+    if (kill) signalGroup("SIGKILL");
+    process.exit(code);
+  };
+  if (process.connected) process.send({ code, peak_bytes: peak || null, leftovers: kill && !abort }, end);
+  else end();
+}
+
+while (!abort) {
   const ps = spawnSync("ps", ["-axo", "pgid=,pid=,rss="], { encoding: "utf8", timeout: 2000 });
   let bytes = 0;
   for (const row of (ps.stdout ?? "").trim().split("\n")) {
     const [group, pid, rss] = row.trim().split(/\s+/).map(Number);
     if (group === process.pid && pid !== process.pid && pid !== ps.pid) bytes += rss * 1024;
   }
-  if (bytes > peak) {
-    peak = bytes;
-    writeFileSync(path.join(dir, "peak"), String(peak));
-  }
-  if (done && !bytes) break;
-  if (existsSync(path.join(dir, "stop"))) process.kill(-process.pid, "SIGKILL");
-  await sleep(250);
+  peak = Math.max(peak, bytes);
+  if (code !== undefined && ps.status === 0 && !bytes) { finish(false); break; }
+  if (Date.now() >= deadline) { finish(true); break; }
+  await sleep(Math.min(250, deadline - Date.now()));
 }

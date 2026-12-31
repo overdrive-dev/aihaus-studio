@@ -308,6 +308,8 @@ export function verifyBundle({ repo, baseRef, candidateRef = "HEAD", manifest } 
   };
 }
 
+const validPid = (pid) => Number.isSafeInteger(pid) && pid > 0 && pid <= 0x7fffffff;
+
 export function withQueueState({ stateFile, now = Date.now, isAlive = pidAlive, operation }, fn) {
   const abs = path.resolve(stateFile);
   mkdirSync(path.dirname(abs), { recursive: true });
@@ -321,15 +323,19 @@ export function withQueueState({ stateFile, now = Date.now, isAlive = pidAlive, 
         dirty = true;
       }
       const owner = job.owner;
-      if (!owner || !["running", "queued"].includes(job.status)) continue;
-      if (Date.parse(job.heartbeat_at) > nowMs) {
-        job.heartbeat_at = new Date(nowMs).toISOString();
+      if (!["running", "queued"].includes(job.status) || (!owner && job.lane !== "heavy")) continue;
+      let heartbeat = Date.parse(job.heartbeat_at);
+      if (!Number.isFinite(heartbeat) || heartbeat > nowMs) {
+        const fallback = Date.parse(job.admitted_at ?? job.created_at);
+        heartbeat = !Number.isFinite(heartbeat) && fallback <= nowMs ? fallback : nowMs;
+        job.heartbeat_at = new Date(heartbeat).toISOString();
         dirty = true;
       }
-      const local = owner.host === localOwner.host && owner.platform === localOwner.platform;
-      // No Windows o cmd.exe pode morrer com o invólucro e deixar o comando em execução.
-      if (nowMs - Date.parse(job.heartbeat_at) > 600_000 ||
-          (local && !isAlive(owner.pid) && !(owner.child_pid && (owner.platform === "win32" || isAlive(owner.child_pid))))) {
+      const local = owner?.host === localOwner.host && owner.platform === localOwner.platform;
+      const expired = nowMs - heartbeat > 600_000;
+      const alive = local && validPid(owner.pid) && isAlive(owner.pid);
+      const child = local && validPid(owner.child_pid) && ((!expired && owner.platform === "win32") || isAlive(owner.child_pid));
+      if (!alive && !child && (expired || (local && validPid(owner.pid)))) {
         job.status = "cancelled";
         job.cancelled_reason = "owner_dead";
         delete job.reserve;
@@ -346,6 +352,11 @@ export function withQueueState({ stateFile, now = Date.now, isAlive = pidAlive, 
     if (dirty) writeJsonAtomic(abs, state);
     return result;
   });
+}
+
+function queueOrder(a, b) {
+  return Date.parse(a.position_at ?? a.created_at) - Date.parse(b.position_at ?? b.created_at) ||
+    (a.position ?? a.seq) - (b.position ?? b.seq);
 }
 
 export function testQueue({ stateFile, operation, input = {}, now, isAlive, admit } = {}) {
@@ -385,7 +396,19 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
       if (lane === "heavy") {
         job.small = input.small === true;
         job.project = input.project || cwd;
-        if (input.priority === "card-return") job.returning = true;
+        if (input.priority === "card-return") {
+          job.returning = true;
+          const first = state.jobs.filter((j) => j.lane === lane && j.status === "queued" &&
+            j.priority === "card-dev" && !j.returning && (j.project ?? j.cwd) === job.project)
+            .sort(queueOrder)[0];
+          // Só a posição muda. A idade real continua valendo para a guarda de workers.
+          if (first) {
+            job.position = first.position ?? first.seq;
+            job.position_at = first.position_at ?? first.created_at;
+            first.position = job.seq;
+            first.position_at = job.created_at;
+          }
+        }
       }
       if (input.owner) Object.assign(job, { owner: input.owner, heartbeat_at: nowIso });
       state.jobs.push(job);
@@ -413,18 +436,15 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
       }
       const queued = state.jobs.filter((j) => j.lane === lane && j.status === "queued" &&
           (!result?.heavy_blocked || j.small))
-        .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.seq - b.seq);
+        .sort(queueOrder);
       const urgent = queued.find((j) => j.priority === "prod") ?? queued.find((j) => j.priority === "staging");
       let picked = urgent ?? null;
       if (!picked && queued.length) {
-        const waitS = (j) => (nowMs - Date.parse(j.created_at)) / 1000;
+        const waitS = (j) => (nowMs - Date.parse(j.position_at ?? j.created_at)) / 1000;
         const cfg = laneCfg.lane_config;
         const escalatedCard = queued.find((j) => j.priority === "card-dev" && waitS(j) >= cfg.escalate_wait_s);
         const quotaCard = queued.find((j) => j.priority === "card-dev" && laneCfg.dev_int_streak >= cfg.quota_dev_int_limit && waitS(j) >= cfg.quota_min_wait_s);
         picked = quotaCard ?? escalatedCard ?? queued.find((j) => j.priority === "dev-int") ?? queued[0];
-      }
-      if (picked?.priority === "card-dev") {
-        picked = queued.find((j) => j.returning && j.project === (picked.project ?? picked.cwd)) ?? picked;
       }
       if (result) {
         if (picked !== job) return save({ job: null, reason: "not_next" });
