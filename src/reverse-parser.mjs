@@ -146,8 +146,8 @@ const DEFAULT_LANES = [
 ];
 
 const ORCA_ROLE_DEFAULTS = {
-  pm_global: { runtime_kind: "bot", agent_cli: "claude", questions_mode: "needs-you", code_work: "self", purpose: "Despacha prioridades do portfólio ao PO do projeto e escala decisões §4 ao titular." },
-  po: { runtime_kind: "bot", agent_cli: "claude", questions_mode: "needs-you", code_work: "self", purpose: "Conduz Peneira 1, fecha escopo e devolve resultado consolidado ao PM Global." },
+  pm_global: { runtime_kind: "bot", agent_cli: "claude", questions_mode: "needs-you", code_work: "self", purpose: "Decide fora de §4 e centraliza as perguntas ao titular. Repassa respostas com referência ao PO ou SRE." },
+  po: { runtime_kind: "bot", agent_cli: "claude", questions_mode: "chat", code_work: "self", purpose: "Conduz a Peneira 1 e leva dúvidas e reservas ao PM Global." },
   scrum_master: { runtime_kind: "bot", agent_cli: "codex", questions_mode: "chat", code_work: "self", purpose: "Opera fila e estado administrativo (nunca toca Git, worktrees ou código)." },
   tech_lead: { runtime_kind: "bot", agent_cli: "antigravity", questions_mode: "chat", code_work: "workers", purpose: "Mantém chat leve, refina, despacha workers efêmeros e fecha o gate técnico e P0.2." },
   dev: { runtime_kind: "worker", agent_cli: "codex", questions_mode: null, code_work: "self", purpose: "Implementa e valida o diff em worktree isolada." },
@@ -464,19 +464,19 @@ export function importFactoryGraph(factoryDir) {
       id: "gate_peneira_1",
       kind: "gate",
       layer: "runtime",
-      label: "Peneira 1 — PO",
+      label: "Peneira 1 — PO ou SRE",
       lane: "refinement",
-      icm: { gate_kind: "approval", decision_rule: "Clarifica requisitos já pedidos e critérios técnicos; proibido alterar regra de negócio." },
-      orca: { runtime_kind: "trigger", purpose: "Decisão de produto com PO." },
+      icm: { gate_kind: "approval", decision_rule: "Decida e registre questões técnicas, operacionais ou de processo fora de §4. Envie dúvidas restantes, negócio e §4 ao PM Global com contexto, opções e recomendação." },
+      orca: { runtime_kind: "trigger", purpose: "Decisão local dentro do escopo." },
     },
     {
       id: "gate_peneira_2",
       kind: "gate",
       layer: "runtime",
-      label: "Peneira 2 — Titular (§4)",
+      label: "PM Global → Needs you",
       lane: "refinement",
       icm: { gate_kind: "escalation_owner", decision_rule: "A Peneira 2 exige Needs you com 3 opções só para escopo reservado, como uso de dados reais de produção, custo novo, credencial ou permissão externa nova, risco médio/alto, segurança, infra estrutural, migração com parada em produção, ação destrutiva ou irreversível, regra de negócio, ambiguidade, contradição, mudança da ficha ou do Core (C1)." },
-      orca: { runtime_kind: "gate_needs_you", questions_mode: "needs-you", purpose: "Card interativo em Needs you no Orca antes de liberar Dev/Infra." },
+      orca: { runtime_kind: "gate_needs_you", questions_mode: "needs-you", purpose: "O titular responde ao card único com 3 opções. Só sem PM Global configurado, PO ou SRE assume o contato." },
     },
     {
       id: "gate_tribunal_3_3",
@@ -592,9 +592,9 @@ export function importFactoryGraph(factoryDir) {
     ["gate_faixa", "reviewer", "flow", "Faixa 2/3 pré-voo", "faixa>=2"],
     ["gate_faixa", "qa", "flow", "Faixa 2/3 pré-voo", "faixa>=2"],
     ["gate_faixa", "cybersec", "flow", "Faixa 2/3 pré-voo", "faixa>=2"],
-    ["gate_peneira_1", "gate_peneira_2", "flow", "item §4 / negócio?", "section4"],
+    ["gate_peneira_1", "pm_global", "flow", "dúvida, negócio ou §4", "escalate"],
     ["gate_peneira_1", "worktree", "flow", "escopo fechado", "approved"],
-    ["gate_peneira_2", "worktree", "flow", "aval Titular", "owner_approved"],
+    ["gate_peneira_2", "pm_global", "flow", "resposta do titular + referência", "owner_answered"],
     ["worktree", "dev", "flow", "briefing isolado", null],
     ["dev", "tool_test_queue", "uses_tool", "reserva lane", null],
     ["dev", "tribunal", "flow", "candidate_sha limpo", null],
@@ -623,6 +623,15 @@ export function importFactoryGraph(factoryDir) {
     ["watcher", "scrum_master", "flow", "vaga livre / pipeline", null],
     ["flow-sync", "onboarding-brownfield", "flow", "migração segura", null],
     ["onboarding-greenfield", "preflight", "flow", "novo projeto", null],
+    ["sre_infra", "pm_global", "flow", "dúvida ou pacote §4", "escalate"],
+    ["pm_global", "gate_peneira_2", "flow", "decisão do titular", "owner_required"],
+    ["pm_global", "gate_peneira_1", "flow", "decisão interna ou resposta com referência", "return_to_po"],
+    ["pm_global", "sre_infra", "flow", "decisão interna ou resposta com referência", "return_to_sre"],
+    ["auditor_infra", "sre_infra", "flow", "dúvida do Auditor", "question"],
+    ["gate_peneira_1", "gate_peneira_2", "flow", "Só sem PM Global", "no_pm_global"],
+    ["gate_peneira_2", "gate_peneira_1", "flow", "Só sem PM Global · resposta com referência", "no_pm_global_return_to_po"],
+    ["sre_infra", "gate_peneira_2", "flow", "Só sem PM Global", "no_pm_global"],
+    ["gate_peneira_2", "sre_infra", "flow", "Só sem PM Global · resposta com referência", "no_pm_global_return_to_sre"],
   ];
 
   const validIds = new Set(nodes.map((n) => n.id));

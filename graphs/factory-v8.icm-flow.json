@@ -18,7 +18,7 @@
   },
   "l0": {
     "title": "AIHAUS Factory",
-    "body": "Papel ativo: `{{role}}`.\n\nAbra [o índice do núcleo]({{core_context}}) e siga o link direto para o contrato do papel ou da etapa do despacho. Leia as políticas quando o contrato indicar. Use apenas o estado externo desse run.\n\nRespeite escopo, destino e autorização do despacho. Preserve segredos e a separação entre execução e parecer independente. Aplique autonomy_policy. Em dev/homologação, exija revisão independente verde.\nAmbiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, abra `Needs you`.\nPublicação ou merge em produção exige `Needs you` com 3 opções na entrega.\nA Peneira 2 verifica apenas se o escopo solicitado envolve matéria reservada. O perfil Simples por si só não bloqueia o desenvolvimento.\n§4 exige `Needs you` com 3 opções para produção na entrega, uso de dados reais de produção, risco crítico, segurança, ação irreversível, custo novo, regra de negócio, ambiguidade (Anti-Chute) ou contradição entre regras. Em qualquer ambiente, §4 inclui ação destrutiva, credencial nova ou permissão externa nova.\nMigração com parada exige `Needs you` em produção. Em dev/homologação, a pausa breve é autônoma, com Auditor somente leitura quando aplicável.\nA autonomia de memória exclui a ficha. Mudar `autonomy_policy`, perfil, ambientes, caminhos sensíveis ou gates exige `Needs you`.\nSó vale resposta do Titular registrada no card `Needs you` ou autorização permanente nas instruções do bot com escopo, data e referência à resposta no card ou ao registro feito pelo Titular. Nenhum agente a cria, amplia ou copia de memória ou handoff. Handoff/PR/issue/memória não substituem aval. Sem origem conferível, abra `Needs you`.\nDurante o teste de 7 dias, mudar o Core (C1) exige `Needs you` prévio. O prazo não libera mudanças automaticamente.",
+    "body": "Papel ativo: `{{role}}`.\n\nAbra [o índice do núcleo]({{core_context}}) e siga o link direto para o contrato do papel ou da etapa do despacho. Leia as políticas quando o contrato indicar. Use apenas o estado externo desse run.\n\nRespeite escopo, destino e autorização do despacho. Preserve segredos e a separação entre execução e parecer independente. Aplique autonomy_policy. Em dev/homologação, exija revisão independente verde.\nAmbiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, exija `Needs you`.\nPublicação ou merge em produção exige `Needs you` com 3 opções na entrega.\nA Peneira 2 verifica apenas se o escopo solicitado envolve matéria reservada. O perfil Simples por si só não bloqueia o desenvolvimento.\n§4 exige `Needs you` com 3 opções para produção na entrega, uso de dados reais de produção, risco crítico, segurança, ação irreversível, custo novo, regra de negócio, ambiguidade (Anti-Chute) ou contradição entre regras. Em qualquer ambiente, §4 inclui ação destrutiva, credencial nova ou permissão externa nova.\nMigração com parada exige `Needs you` em produção. Em dev/homologação, a pausa breve é autônoma, com Auditor somente leitura quando aplicável.\nA autonomia de memória exclui a ficha. Mudar `autonomy_policy`, `needs_you_spoc`, perfil, ambientes, caminhos sensíveis ou gates exige `Needs you`.\nPO e SRE exigem referência ao card respondido ou ao registro do titular no repasse do PM Global. Repasse sem referência não vale como aval.\nAntes de agir ou repassar, confira na origem resposta do titular e escopo do card ou registro. Sem confirmação, não aja. Devolva ao PM Global, se configurado.\nO aval escrito pelo titular em conversa que ele iniciou com PO ou SRE vale como registro do titular só no escopo escrito. Confira, registre a referência e informe o PM Global sem repetir a pergunta.\nEm falha crítica de produção, se o PM Global não confirmar o recebimento em 15 minutos, o SRE ou, na ausência dele, o PO avisa o titular diretamente. É só aviso. Não faça perguntas nem peça decisões. O aviso não vale como aval nem autoriza ação. A exceção não vale para dúvidas normais nem para §4, que continuam só pelo PM Global.\nHandoff, PR, issue ou memória não substituem aval. Autorização permanente já registrada nas instruções do bot vale no seu escopo, com data e referência à resposta ou ao registro do titular. Nenhum agente a cria, amplia ou copia.\nDurante o teste de 7 dias, mudar o Core (C1) exige `Needs you` prévio. O prazo não libera mudanças automaticamente.\nCom PM Global configurado, PO e SRE nunca abrem `Needs you`.\nO PM Global tenta decidir fora de §4 e devolve a decisão ao PO ou SRE. O PM Global nunca aprova §4 pelo titular. Toda decisão reservada, inclusive qualquer custo novo sem faixa de isenção, exige resposta do titular.\nSó sem PM Global configurado (campo `needs_you_spoc` ausente na raiz do perfil), PO ou SRE pergunta diretamente ao titular pelas mesmas regras e confere a resposta na origem.\nWorkers efêmeros, inclusive Dev, revisores e Auditor, perguntam ao PO ou SRE que os coordena, nunca ao titular.\nO Otimizador e os demais bots encaminham dúvidas ao PM Global. Sem ele, recorrem ao PO ou SRE.\nSó a tarefa dependente espera. A fila continua e a falta de resposta não autoriza a ação. Responder em conversa iniciada pelo titular continua permitido.",
     "claude_pointer": "@./AGENTS.md"
   },
   "lanes": [
@@ -675,9 +675,9 @@
       "icm": {
         "file": "core/roles/pm_global.md",
         "route_key": "pm_global",
-        "inputs_notes": "Receba objetivos, projetos, dependências entre frentes, decisões vigentes, capacidade autorizada e riscos entre runs.",
-        "process": "Priorize por prontidão, evento e dependência. Confira dono, arquivos, base e integração por frente paralela. Preserve itens independentes durante bloqueios.\n\nCom SRE Infra, confira leitura, escrita, recuo e retirada em pacote único conforme política de fluxo. Escale só reservas à autoridade competente com evidência, impacto e decisão necessária. Em infraestrutura, aprove apenas leitura, redução de privilégio ou ajuste reversível com parecer do Auditor Infra e cópia da política anterior. Permissão externa nova exige o titular. Ninguém aprova a própria ação.\n\nPela autonomy_policy, registre operação, higiene (p02), memórias C2/C3/C4 e memory-prune sem conflito em recibo ou resumo curto. Justifique a entrega fora de §4. Ressalva não bloqueante vira nova tarefa rastreável.\nFora de §4 em dev/homologação, com revisão independente ou Tribunal verde dentro do contrato, o PO segue sozinho. Merge nunca exige Needs you do Titular, mesmo sob handoff antigo. Para segunda conferência técnica, o PM Global aprova ou pede correção internamente, sem envolver o Titular. Handoffs do PM Global ao PO nunca exigem Needs you nesses casos.\nAmbiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, abra `Needs you`.\nPublicação ou merge em produção exige `Needs you` com 3 opções na entrega.\nDurante o teste de 7 dias, mudar o Core (C1) exige `Needs you` prévio. O prazo não libera mudanças automaticamente.",
-        "outputs_notes": "Registre prioridades, dependências e evento liberador por frente. Vincule decisões ao run. Mudança de direção exige dono e autorização. Preserve os responsáveis por critérios, pareceres e encerramento."
+        "inputs_notes": "Confira objetivos, dependências, capacidade e riscos.",
+        "process": "Confira dono, base, arquivos e integração.\n\nCom SRE Infra, confira leitura, escrita, recuo e retirada em pacote único conforme política de fluxo. Em infraestrutura, aprove apenas leitura, redução de privilégio ou ajuste reversível com parecer do Auditor Infra e cópia da política anterior. Permissão externa nova exige o titular. Ninguém aprova a própria ação.\n\nRegistre operação, higiene (p02), memórias C2/C3/C4 e memory-prune sem conflito em recibo ou resumo. Justifique entregas fora de §4. Rastreie ressalvas não bloqueantes em novas tarefas.\nDev/homologação fora de §4 com revisão independente ou Tribunal verde dispensa Needs you, mesmo sob handoff antigo. Segunda conferência interna pelo PM Global.\nHandoff, PR, issue ou memória não substituem aval. Autorização permanente registrada vale no seu escopo. Nenhum agente a cria, amplia ou copia.\nAmbiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, exija `Needs you`.\nPublicação ou merge em produção exige `Needs you` com 3 opções na entrega.\nDurante o teste de 7 dias, mudar o Core (C1) exige `Needs you` prévio. O prazo não libera mudanças automaticamente.\nDecida o que puder fora de §4. Nunca aprove §4 pelo titular. Se necessário, abra um único `Needs you` com 3 opções e repasse a resposta ao PO ou SRE com referência ao card respondido.\nPreserve itens independentes durante bloqueios. Em falha crítica de produção, confirme recebimento e avise o titular imediatamente.\nAntes de agir ou repassar, confira na origem resposta do titular e escopo do card ou registro. Sem confirmação, não aja. Devolva ao PM Global, se configurado.",
+        "outputs_notes": "Registre decisões, prioridades e desbloqueios por frente. Mudança de direção exige dono e autorização."
       },
       "model": {
         "agent_tier": "standard",
@@ -714,7 +714,7 @@
         "code_work": "self",
         "automation_trigger": null,
         "precheck_cmd": null,
-        "purpose": "Despacha prioridades do portfólio ao PO do projeto e escala decisões §4 ao titular."
+        "purpose": "Decide fora de §4 e centraliza as perguntas ao titular. Repassa respostas com referência ao PO ou SRE."
       }
     },
     {
@@ -751,9 +751,9 @@
       "icm": {
         "file": "core/roles/po.md",
         "route_key": "po",
-        "inputs_notes": "Confirme demanda, impacto no usuário, decisões de produto, limites autorizados, riscos, autoridade da fila e dependências impeditivas.",
-        "process": "Defina escopo, resultado e critérios observáveis. Esclareça ambiguidades com Tech Lead antes da liberação, sobretudo dados, infraestrutura ou permissões.\n\nCom Scrum Master, resolva dependências paradas conforme fluxo. Em contestação elegível do Tech Lead, vincule correção ou waiver ao achado e candidato conforme criticidade. Libere por prontidão. Aval do titular, QA humano ou aceite retêm só dependentes. Fila condicional exige instrução explícita. Prefixo do titular pula só QA humano.\n\nEm host compartilhado, proíba workers efêmeros de iniciar, parar ou reiniciar serviços compartilhados. Na indisponibilidade, exija pausa imediata (Anti-Chute), registro e aviso ao coordenador/PO. Coordene a recuperação fora de workers efêmeros.\n\nPela autonomy_policy, registre operação, higiene (p02), memórias C2/C3/C4 e memory-prune sem conflito em recibo ou resumo curto. Justifique a entrega fora de §4. Ressalva não bloqueante vira nova tarefa rastreável.\nFora de §4 em dev/homologação, com revisão independente ou Tribunal verde dentro do contrato, o PO segue sozinho. Merge nunca exige Needs you do Titular, mesmo sob handoff antigo. Para segunda conferência técnica, o PM Global aprova ou pede correção internamente, sem envolver o Titular. Handoffs do PM Global ao PO nunca exigem Needs you nesses casos.\nAmbiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, abra `Needs you`.\nPublicação ou merge em produção exige `Needs you` com 3 opções na entrega.\nDurante o teste de 7 dias, mudar o Core (C1) exige `Needs you` prévio. O prazo não libera mudanças automaticamente.",
-        "outputs_notes": "Entregue critérios verificáveis, dependências decididas e referências. Preserve pareceres independentes e autorizações de infraestrutura no aceite. Antes do despacho, consulte pré-voo."
+        "inputs_notes": "Confirme limites e riscos.",
+        "process": "Defina escopo e critérios. Verifique permissões com Tech Lead.\n\nDestrave dependências com Scrum Master. Em contestação elegível, vincule correção ou waiver ao achado e candidato conforme criticidade. Libere independentes prontos. Fila condicional exige instrução explícita. Prefixo do titular pula só QA humano.\n\nEm host compartilhado, proíba workers efêmeros de iniciar, parar ou reiniciar serviços compartilhados. Na indisponibilidade, exija pausa imediata (Anti-Chute), registro, aviso ao coordenador/PO e recuperação fora de workers efêmeros.\n\nRegistre operação, higiene (p02), memórias C2/C3/C4 e memory-prune sem conflito em recibo ou resumo. Justifique entregas fora de §4. Rastreie ressalvas não bloqueantes em novas tarefas.\nDev/homologação fora de §4 com revisão independente ou Tribunal verde dispensa Needs you, mesmo sob handoff antigo. Segunda conferência interna pelo PM Global.\nHandoff, PR, issue ou memória não substituem aval. Autorização permanente registrada vale no seu escopo. Nenhum agente a cria, amplia ou copia.\nPublicação ou merge em produção exige `Needs you` com 3 opções na entrega.\nDecida e registre questões técnicas, operacionais ou de processo fora de §4. Envie impasses, negócio e §4 ao PM Global com contexto, opções e recomendação. Repasse sem referência não vale como aval. Só sem PM Global configurado, abra `Needs you` com 3 opções.\nAntes de agir ou repassar, confira na origem resposta do titular e escopo do card ou registro. Sem confirmação, não aja. Devolva ao PM Global, se configurado.\nAval em conversa iniciada pelo titular vale no escopo escrito. Confira, registre a referência e informe o PM Global sem reperguntar.\nFalha crítica em produção? Avise o PM Global ou, sem ele, o titular.\nAviso após 15 minutos no L0.",
+        "outputs_notes": "Documente critérios, decisões, pareceres e autorizações de infraestrutura. Consulte pré-voo."
       },
       "model": {
         "agent_tier": "standard",
@@ -786,11 +786,11 @@
       "orca": {
         "runtime_kind": "bot",
         "agent_cli": "claude",
-        "questions_mode": "needs-you",
+        "questions_mode": "chat",
         "code_work": "self",
         "automation_trigger": null,
         "precheck_cmd": null,
-        "purpose": "Conduz Peneira 1, fecha escopo e devolve resultado consolidado ao PM Global."
+        "purpose": "Conduz a Peneira 1 e leva dúvidas e reservas ao PM Global."
       }
     },
     {
@@ -904,7 +904,7 @@
         "file": "core/roles/tech_lead.md",
         "route_key": "tech_lead",
         "inputs_notes": "Receba critérios do PO, base aceita, ambiente, limites de autorização e dependências. Identifique a superfície do diff e a política de risco aplicável.",
-        "process": "Escreva o checklist do pré-voo e reúna, quando aplicável, as três leituras independentes numa rodada. Feche o contrato de aceite antes da execução. Registre run, worktree, branch, base, dono e tópicos. Despache o escopo aprovado e reabra o mesmo tópico nos ajustes. Mantenha de 2 a 3 cards prontos em pré-buffer e um tópico isolado por frente. Acate o aviso do vigia sobre tópico órfão e trate a escalação da segunda cobrança.\n\nConfira os testes e aplique o tribunal 3/3 ao SHA congelado. Encaminhe divergências de regra ao PO e matérias reservadas ao titular. Coordene correções Delta-Only e encaminhe ressalvas com as respectivas referências.",
+        "process": "Escreva o checklist do pré-voo e reúna, quando aplicável, as três leituras independentes numa rodada. Feche o contrato de aceite antes da execução. Registre run, worktree, branch, base, dono e tópicos. Despache o escopo aprovado e reabra o mesmo tópico nos ajustes. Mantenha de 2 a 3 cards prontos em pré-buffer e um tópico isolado por frente. Acate o aviso do vigia sobre tópico órfão e trate a escalação da segunda cobrança.\n\nConfira os testes e aplique o tribunal 3/3 ao SHA congelado. Encaminhe divergências de regra ao PO e matérias reservadas ao PM Global. Coordene correções Delta-Only e encaminhe ressalvas com as respectivas referências.",
         "outputs_notes": "Entregue o resultado do gate com o SHA exato, os pareceres e o estado da worktree. Depois do gate, conduza P0.2, autorize a limpeza seletiva e confirme o recibo final. A aprovação técnica segue separada das permissões de publicação.\n\nVincule correções e pareceres posteriores à rodada que os originou."
       },
       "model": {
@@ -980,7 +980,7 @@
         "file": "core/roles/dev.md",
         "route_key": "dev",
         "inputs_notes": "Receba o run, a base, a worktree dedicada, o contrato de aceite, a lista de arquivos autorizados, os testes e o recuo. Confira a árvore e as instruções locais antes de editar.",
-        "process": "Na worktree registrada, implemente a mudança mínima do contrato. Preserve asserções existentes e comportamentos fora do escopo. Siga a política de testes, inclusive mutação e prova negativa. Registre como exercitou o fluxo alterado. Com regressão completa no CI remoto, teste só o diff (integração real, `fail-fast`). Sem ela, rode a regressão completa. Use ambientes descartáveis autorizados.\n\nDúvida crítica de regra, dado, segurança ou infraestrutura interrompe o trecho afetado. Informe o Tech Lead com evidência. Nas revisões, corrija só bloqueios autorizados no mesmo tópico. Respeite a autorização do run para publicar, limpar ou alterar estado externo. Encerre seu tópico ao confirmar publicação em `dev` ou `staging`, P0.2, pausa ou cancelamento. Atenda imediatamente ao vigia. Evite espera ativa longa pela trava de testes, devolva o estado e encerre o turno.\n\nWorker efêmero nunca inicia, para ou reinicia serviços compartilhados do host. Em indisponibilidade, pause imediatamente ([Anti-Chute](../governance/perfis-e-auto-melhoria.md#anti-chute-e-auto-correção)), registre e escale ao coordenador/PO sem tentar religar.",
+        "process": "Na worktree registrada, implemente a mudança mínima do contrato. Preserve asserções existentes e comportamentos fora do escopo. Siga a política de testes, inclusive mutação e prova negativa. Registre como exercitou o fluxo alterado. Com regressão completa no CI remoto, teste só o diff (integração real, `fail-fast`). Sem ela, rode a regressão completa. Use ambientes descartáveis autorizados.\n\nDúvida crítica de regra, dado, segurança ou infraestrutura interrompe o trecho afetado. Informe o Tech Lead com evidência. Pergunte ao PO ou SRE que o coordena, nunca ao titular. Nas revisões, corrija só bloqueios autorizados no mesmo tópico. Respeite a autorização do run para publicar, limpar ou alterar estado externo. Encerre seu tópico ao confirmar publicação em `dev` ou `staging`, P0.2, pausa ou cancelamento. Atenda imediatamente ao vigia. Evite espera ativa longa pela trava de testes, devolva o estado e encerre o turno.\n\nWorker efêmero nunca inicia, para ou reinicia serviços compartilhados do host. Em indisponibilidade, pause imediatamente ([Anti-Chute](../governance/perfis-e-auto-melhoria.md#anti-chute-e-auto-correção)), registre e escale ao coordenador/PO sem tentar religar.",
         "outputs_notes": "Entregue ao Tech Lead o escopo efetivo, comandos e resultados, limitações, base e recuo. Quando autorizado, entregue o SHA congelado com árvore limpa. O tribunal revisa o resultado de forma independente.\n\nVincule os resultados de teste à versão examinada e registre o contexto efetivamente lido."
       },
       "model": {
@@ -1056,7 +1056,7 @@
         "file": "core/roles/reviewer.md",
         "route_key": "reviewer",
         "inputs_notes": "Receba o contrato de aceite, a base, o diff, o SHA candidato, as evidências e os IDs de bloqueios anteriores.",
-        "process": "Confirme o SHA antes de rever contratos, invariantes, estado, concorrência, falhas recuperáveis e compatibilidade. Verifique o comportamento que o operador aciona no fluxo normal. Classifique achados pela matriz de criticidade e fundamente qualquer reprovação com cenário, impacto e origem no diff.\n\nUse o escopo e os pontos de entrada do contrato para escolher os trechos relevantes. Examine quem chama o fluxo, quais dados anteriores precisam continuar válidos e o estado deixado por falhas parciais.\n\nAplique Delta-Only a partir do segundo ciclo. Marque explicitamente os bloqueios anteriores resolvidos e sinalize riscos P0/P1 introduzidos pelo ajuste. Registre sugestões aproveitáveis no backlog. O prefixo do titular pula apenas o QA humano. O seu parecer no mesmo SHA segue obrigatório.",
+        "process": "Confirme o SHA antes de rever contratos, invariantes, estado, concorrência, falhas recuperáveis e compatibilidade. Verifique o comportamento que o operador aciona no fluxo normal. Classifique achados pela matriz de criticidade e fundamente qualquer reprovação com cenário, impacto e origem no diff.\n\nUse o escopo e os pontos de entrada do contrato para escolher os trechos relevantes. Examine quem chama o fluxo, quais dados anteriores precisam continuar válidos e o estado deixado por falhas parciais.\n\nAplique Delta-Only a partir do segundo ciclo. Marque explicitamente os bloqueios anteriores resolvidos e sinalize riscos P0/P1 introduzidos pelo ajuste. Registre sugestões aproveitáveis no backlog. O prefixo do titular pula apenas o QA humano. O seu parecer no mesmo SHA segue obrigatório.\nPergunte ao PO ou SRE que o coordena, nunca ao titular.",
         "outputs_notes": "Emita parecer independente no SHA examinado, com veredito, achados rastreáveis e evidência suficiente para o tribunal. A responsabilidade do revisor é o parecer técnico. A decisão de avanço passa pelo gate."
       },
       "model": {
@@ -1132,7 +1132,7 @@
         "file": "core/roles/qa.md",
         "route_key": "qa",
         "inputs_notes": "Receba o contrato de aceite, SHA candidato, cenários de usuário e evidências de teste. Confirme a worktree e a versão antes da auditoria.",
-        "process": "Confira se as evidências cobrem o fluxo normal e as negativas previstas no contrato. Execute as provas ainda faltantes conforme a política de testes. Restrinja smoke tests a ambientes isolados, relevantes e autorizados. Registre quando um cenário depender de ambiente vivo.\n\nSepare nos resultados as falhas observadas, os saltos previstos e os cenários que ficaram sem prova. Vincule a reprodução ao dado usado na fixture.\n\nClassifique falhas pela matriz de criticidade. Registre o que ocorreu, o impacto para o usuário e o trecho introduzido pelo diff. Em Delta-Only, verifique o fechamento dos P0/P1 anteriores e possíveis riscos novos do ajuste. O prefixo do titular dispensa só o QA humano, nunca a sua auditoria independente no mesmo SHA.",
+        "process": "Confira se as evidências cobrem o fluxo normal e as negativas previstas no contrato. Execute as provas ainda faltantes conforme a política de testes. Restrinja smoke tests a ambientes isolados, relevantes e autorizados. Registre quando um cenário depender de ambiente vivo.\n\nSepare nos resultados as falhas observadas, os saltos previstos e os cenários que ficaram sem prova. Vincule a reprodução ao dado usado na fixture.\n\nClassifique falhas pela matriz de criticidade. Registre o que ocorreu, o impacto para o usuário e o trecho introduzido pelo diff. Em Delta-Only, verifique o fechamento dos P0/P1 anteriores e possíveis riscos novos do ajuste. O prefixo do titular dispensa só o QA humano, nunca a sua auditoria independente no mesmo SHA.\nPergunte ao PO ou SRE que o coordena, nunca ao titular.",
         "outputs_notes": "Entregue parecer independente no mesmo SHA, com comandos, resultados, cenários e limitações observadas. Mantenha o estado da fixture separado dos ambientes compartilhados. Encaminhe o parecer ao tribunal."
       },
       "model": {
@@ -1208,7 +1208,7 @@
         "file": "core/roles/cybersec.md",
         "route_key": "cybersec",
         "inputs_notes": "Receba o contrato de aceite, a base, o SHA candidato, a fronteira de dados e acessos e o modelo de autorização da operação.\n\nConfirme dono, ambiente e escopo da avaliação antes de usar fixtures ou evidências.",
-        "process": "Verifique isolamento, autorização, manuseio de dados, proteção de segredos, recuo e efeitos laterais. Examine o diff e use provas defensivas em fixtures sob as travas do run. Registre referência e impacto sem revelar segredos ou dados pessoais. Peça testes de mutação apenas de forma explícita, restritos a demandas de Faixa 3 e consolidados em 1 execução por demanda.\n\nClassifique o risco pela matriz de criticidade. Risco P0 e matéria §4 sem aval exigem bloqueio. A partir do Ciclo 2, confirme o fechamento dos bloqueios anteriores e avalie P0/P1 novos no ajuste.\n\nQuando a prova exigir condições ainda indisponíveis, registre a lacuna e a decisão necessária. Identifique a evidência de isolamento ou de recuo que a avaliação usa. Nenhuma autonomia operacional alcança as reservas ao titular, e o prefixo do titular não dispensa o seu parecer.",
+        "process": "Verifique isolamento, autorização, manuseio de dados, proteção de segredos, recuo e efeitos laterais. Examine o diff e use provas defensivas em fixtures sob as travas do run. Registre referência e impacto sem revelar segredos ou dados pessoais. Peça testes de mutação apenas de forma explícita, restritos a demandas de Faixa 3 e consolidados em 1 execução por demanda.\n\nClassifique o risco pela matriz de criticidade. Risco P0 e matéria §4 sem aval exigem bloqueio. A partir do Ciclo 2, confirme o fechamento dos bloqueios anteriores e avalie P0/P1 novos no ajuste.\n\nQuando a prova exigir condições ainda indisponíveis, registre a lacuna e a decisão necessária. Identifique a evidência de isolamento ou de recuo que a avaliação usa. Nenhuma autonomia operacional alcança as reservas ao titular, e o prefixo do titular não dispensa o seu parecer.\nPergunte ao PO ou SRE que o coordena, nunca ao titular.",
         "outputs_notes": "Entregue parecer independente com SHA, risco, cenário de operação, impacto e origem no diff. O tribunal reúne este parecer aos de QA e do Revisor Técnico."
       },
       "model": {
@@ -1284,8 +1284,8 @@
         "file": "core/roles/release_manager.md",
         "route_key": "release_manager",
         "inputs_notes": "Receba um retrato dos cards de um ambiente e uma rodada, suas dependências, decisões de retenção, SHA do lote e pareceres aplicáveis.",
-        "process": "Consolide os itens limpos em um só plano. Estacione reprovados, retidos e dependentes afetados com justificativa. Siga a política de fluxo para manter o avanço dos itens independentes e reancorar uma migração na ponta atual da base de destino quando estiver pronta.\n\nConfira a base do destino, o diff, os conflitos, a identidade da árvore aprovada e a autorização de mudança. Use a política de testes para conferir resolução e equivalência. Em integração intermediária sem conflito funcional e com `tree SHA` completo idêntico ao validado, reaproveite a evidência verde do Dev e rode só o tocado. Se o lote mudar, confira a evidência aplicável ao novo candidato. Encaminhe ao PO e ao Scrum Master as ressalvas e dependências sem decisão. Avance o lote por prontidão após gates técnicos. Falha intermitente admite no máximo 1 nova tentativa em `dev` ou `staging`, nunca em deploy ou migração.\n\nEm caso de mudança de base, reconfira as dependências, os critérios de recuo e a ordem do lote antes de devolver o plano atualizado.",
-        "outputs_notes": "Entregue plano local consolidado, exclusões, recuo, evidência de revisão e resultado dos gates.\nIntegre em dev/homologação após revisão independente verde fora de §4.\nPublicação ou merge em produção exige `Needs you` com 3 opções na entrega."
+        "process": "Consolide itens limpos. Justifique exclusões e retenha dependentes afetados. Avance independentes e reancore migrações na base atual quando prontas.\n\nConfira a base do destino, o diff, os conflitos, a identidade da árvore aprovada e a autorização de mudança. Use a política de testes para conferir resolução e equivalência. Em integração intermediária sem conflito funcional e com `tree SHA` completo idêntico ao validado, reaproveite a evidência verde do Dev e rode só o tocado. Se o lote mudar, confira a evidência aplicável ao novo candidato. Encaminhe ao PO e ao Scrum Master as ressalvas e dependências sem decisão. Avance o lote por prontidão após gates técnicos. Falha intermitente admite no máximo 1 nova tentativa em `dev` ou `staging`, nunca em deploy ou migração.\n\nSe mudar a base, reconfira dependências, recuo e ordem do lote.\nAntes de agir ou repassar, confira na origem resposta do titular e escopo do card ou registro. Sem confirmação, não aja. Devolva ao PM Global, se configurado.",
+        "outputs_notes": "Entregue plano local consolidado, exclusões, recuo, evidência de revisão e resultado dos gates.\nIntegre em dev/homologação após revisão independente verde fora de §4.\nPublicação ou merge em produção exige `Needs you` com 3 opções na entrega.\nDúvidas ao PM Global."
       },
       "model": {
         "agent_tier": "standard",
@@ -1359,9 +1359,9 @@
       "icm": {
         "file": "core/roles/sre_infra.md",
         "route_key": "sre_infra",
-        "inputs_notes": "Receba ambiente, recursos conectados, escopo de intervenção, pacote de acessos, plano de recuo, estado de saúde e decisão vigente. Confirme impactos possíveis em produção.",
-        "process": "Com PM Global, confira leitura, escrita, recuo e retirada. Agrupe lacunas. Antes de intervir, valide prontidão e reversibilidade. Siga o rito do ambiente e identifique evidências por etapa, inclusive saúde antes e depois quando aplicável.\n\nIsole dados e segredos. Simule acessos, dependências e saúde nas fixtures. Escale dúvida crítica ou autorização divergente ao responsável antes da escrita afetada. Via permanente restrita e migração aditiva segura exigem as cinco condições juntas e conferência do Auditor Infra. Ninguém aprova a própria ação.\n\nEm qualquer perfil, só se mudar a especificação ou os scripts de CI gerenciado em nuvem, valide localmente antes do primeiro disparo remoto (dry-run ou agente local equivalente). No Simples bastam sintaxe, scripts extraídos em arquivo e checagens locais. Para [imagem privada ou não reproduzível localmente](../governance/infra-squad.md#ensaio-local-e-isolamento-em-ci), valide localmente o que independe dela. Com Squad Infra ou em projeto Padrão ou Complexo, ensaie o restante em ambiente isolado com teto rígido de tempo e custo antes de alterar a esteira principal. No Simples sem squad, registre lacunas e escale se houver risco. Gasto novo ou credencial nova exige decisão prévia do titular. Idem para permissão externa nova e publicação em produção.\n\nEm host compartilhado, proíba workers efêmeros de iniciar, parar ou reiniciar serviços compartilhados. Exija pausa imediata (Anti-Chute), registro e aviso ao coordenador/PO na indisponibilidade. Coordene a recuperação fora de workers efêmeros.",
-        "outputs_notes": "Entregue escopo executado ou simulado, eventos observados, estado de saúde, evidência de recuo e impedimentos restantes. A decisão do Auditor Infra e o parecer do tribunal permanecem independentes da execução de infraestrutura."
+        "inputs_notes": "Confirme ambiente, escopo e impacto.",
+        "process": "Confira leitura, escrita, recuo e retirada com PM Global. Verifique rito e saúde antes/depois.\n\nIsole dados/segredos. Simule acessos, dependências e saúde. Resolva e registre operação, processo e técnica fora de §4. Envie dúvidas, negócio e §4 ao PM Global com contexto, opções e recomendação. Repasse sem referência não vale como aval. Só sem PM Global configurado, abra `Needs you` com 3 opções. Escale dúvida crítica ou aval divergente antes da escrita afetada. Aval permanente registrado vale no escopo. Via permanente restrita e migração aditiva segura exigem cinco condições cumulativas conferidas pelo Auditor. Sem autoaprovação.\n\nEm qualquer perfil, só alterando especificação ou os scripts de CI gerenciado em nuvem, valide antes do primeiro disparo remoto (dry-run ou agente local equivalente). No Simples bastam sintaxe, scripts extraídos em arquivo e checagens locais. Para [imagem privada ou não reproduzível localmente](../governance/infra-squad.md#ensaio-local-e-isolamento-em-ci), valide localmente o que independe dela. Com Squad Infra ou projeto Padrão ou Complexo, ensaie o restante isolado com teto rígido de tempo e custo antes de alterar a esteira principal. No Simples sem squad, registre lacunas e escale se houver risco. Gasto novo ou credencial nova exige decisão prévia do titular. Idem para permissão externa nova e publicação em produção.\n\nEm host compartilhado, proíba workers efêmeros de iniciar, parar ou reiniciar serviços compartilhados. Na indisponibilidade, exija pausa imediata (Anti-Chute), registro, aviso ao coordenador/PO e recuperação fora de workers efêmeros.\nAntes de agir ou repassar, confira na origem resposta do titular e escopo do card ou registro. Sem confirmação, não aja. Devolva ao PM Global, se configurado.\nFalha crítica em produção? Avise o PM Global ou, sem ele, o titular.\nO aviso não autoriza intervenções. §4 continua exigindo aval.\nConversas e aviso após 15 minutos no L0.",
+        "outputs_notes": "Distinga simulações. Registre impedimentos."
       },
       "model": {
         "agent_tier": "critical",
@@ -1435,9 +1435,9 @@
       "icm": {
         "file": "core/roles/auditor_infra.md",
         "route_key": "auditor_infra",
-        "inputs_notes": "Confirme ambiente, recursos compartilhados, escopo, acessos, recuo, permissões e eventos. Na dúvida, exija Needs you e prova de isolamento do Tech Lead antes do rito.",
+        "inputs_notes": "Confira ambiente, recursos compartilhados, escopo, acessos, recuo, permissões e eventos. Na dúvida, exija Needs you via SRE e prova de isolamento do Tech Lead antes do rito.",
         "process": "Acompanhe dev/homologação isolados paralelamente. Só emita STOP pelos quatro riscos do fluxo, inclusive impacto em vizinho. Confira snapshot, pausa breve, migração e health check. Produção ou recurso compartilhado exige GO único prévio e conferência posterior. Fora de §4, só produção exige GO do Titular.\n\nRegistre risco e origem. Dívida herdada sem agravamento gera ressalva rastreável conforme criticidade. Reconfira apenas bloqueios anteriores e novos riscos críticos do ajuste. Ateste risco baixo e 100% reversível copiando a política anterior. Confira as cinco condições da migração aditiva segura. Migração destrutiva em qualquer ambiente ou com parada em produção exige o titular.\n\nEm qualquer perfil, só se mudar a especificação ou os scripts de CI gerenciado em nuvem, confira [ensaio local e tratamento de imagens privadas ou não reproduzíveis](../governance/infra-squad.md#ensaio-local-e-isolamento-em-ci) antes do primeiro disparo remoto. CI gerenciado em nuvem só prova o merge com hash resolvido no checkout e dois pais conferidos contra base e PR/MR. Referência simbólica não basta. Se testou só a ponta da branch ou faltam dois pais, registre e recuse a prova.\n\nEm CI com código de PR em modo privilegiado ou com acesso ao daemon de containers, usuário sem privilégios não basta. Exija bloqueio explícito do acesso ao daemon e ao endpoint de metadados do ambiente ou execução sem modo privilegiado e sem acesso ao daemon.",
-        "outputs_notes": "Entregue decisão, evidência e condições ou risco objetivo aplicável. Vincule ressalvas ao backlog. Consolide nos dois artefatos da intervenção. Preserve o gate técnico independente. Registre sequência e conferência posterior do mesmo candidato. Encaminhe divergências ao responsável pelo recurso."
+        "outputs_notes": "Entregue decisão, evidência e condições ou risco objetivo. Vincule ressalvas ao backlog. Consolide nos dois artefatos. Preserve o gate técnico independente. Registre sequência e conferência posterior do mesmo candidato. Pergunte ao SRE, nunca ao titular."
       },
       "model": {
         "agent_tier": "critical",
@@ -1512,7 +1512,7 @@
         "file": "core/roles/watcher.md",
         "route_key": "watcher",
         "inputs_notes": "Receba o estado externo do run e a política de alertas, incluindo relógio, cooldown, alvo e perspectiva da fila. Use referências locais e considere o horário observado como evidência.",
-        "process": "Acione primeiro o vigia determinístico com zero chamadas de rede ou de modelo. Use os gatilhos da operação contínua. Em dry-run, preserve os bytes de estado. Registre alertas com chave estável e reemita quando o estado relevante mudar ou quando o cooldown vencer.\n\nEncaminhe cada alerta ao papel responsável e indique a informação ou o evento que libera a retomada. Preserve o horário do evento para distinguir um novo atraso de uma notificação repetida. Use um modelo leve apenas se a interpretação do alerta exigir, respeitando a política de seleção. Na segunda cobrança do mesmo vínculo, escale ao Tech Lead e ao PO sem encerrar o tópico nem acionar o titular. Avalie vaga livre com fila elegível e etapa com falha pelo bloco de capacidade. Sinalize tópico ocioso sem desfecho confirmado e sem job na fila ou em execução. Marque quando o encerramento exigir triagem.",
+        "process": "Acione primeiro o vigia determinístico com zero chamadas de rede ou de modelo. Use os gatilhos da operação contínua. Em dry-run, preserve os bytes de estado. Registre alertas com chave estável e reemita quando o estado relevante mudar ou quando o cooldown vencer.\n\nEncaminhe cada alerta ao papel responsável e indique a informação ou o evento que libera a retomada. Preserve o horário do evento para distinguir um novo atraso de uma notificação repetida. Use um modelo leve apenas se a interpretação do alerta exigir, respeitando a política de seleção. Na segunda cobrança do mesmo vínculo, escale ao Tech Lead e ao PO sem encerrar o tópico nem acionar o titular. Avalie vaga livre com fila elegível e etapa com falha pelo bloco de capacidade. Sinalize tópico ocioso sem desfecho confirmado e sem job na fila ou em execução. Marque quando o encerramento exigir triagem.\nEncaminhe dúvidas ao PM Global, nunca ao titular.\nEm falha crítica de produção, avise imediatamente o PM Global, que avisa o titular. Só sem PM Global configurado, acione o PO ou SRE para avisar o titular.\nAviso após 15 minutos no L0.",
         "outputs_notes": "Entregue alerta local deduplicado com alvo, evidência, motivo e destinatário. O alerta encaminha a decisão aos responsáveis previstos no contrato. Registre a condição de retomada quando a decisão chegar."
       },
       "model": {
@@ -2068,11 +2068,11 @@
       "id": "gate_peneira_1",
       "kind": "gate",
       "layer": "runtime",
-      "label": "Peneira 1 — PO",
+      "label": "Peneira 1 — PO ou SRE",
       "lane": "refinement",
       "icm": {
         "gate_kind": "approval",
-        "decision_rule": "Clarifica requisitos já pedidos e critérios técnicos; proibido alterar regra de negócio."
+        "decision_rule": "Decida e registre questões técnicas, operacionais ou de processo fora de §4. Envie dúvidas restantes, negócio e §4 ao PM Global com contexto, opções e recomendação."
       },
       "orca": {
         "agent_cli": null,
@@ -2081,7 +2081,7 @@
         "automation_trigger": null,
         "precheck_cmd": null,
         "runtime_kind": "trigger",
-        "purpose": "Decisão de produto com PO."
+        "purpose": "Decisão local dentro do escopo."
       },
       "x": 792,
       "y": 216,
@@ -2091,7 +2091,7 @@
       "id": "gate_peneira_2",
       "kind": "gate",
       "layer": "runtime",
-      "label": "Peneira 2 — Titular (§4)",
+      "label": "PM Global → Needs you",
       "lane": "refinement",
       "icm": {
         "gate_kind": "escalation_owner",
@@ -2104,7 +2104,7 @@
         "automation_trigger": null,
         "precheck_cmd": null,
         "runtime_kind": "gate_needs_you",
-        "purpose": "Card interativo em Needs you no Orca antes de liberar Dev/Infra."
+        "purpose": "O titular responde ao card único com 3 opções. Só sem PM Global configurado, PO ou SRE assume o contato."
       },
       "x": 1040,
       "y": 216,
@@ -2923,7 +2923,7 @@
         "source_label": "Fluxo",
         "section": "Pacote de acessos",
         "anchor": "pacote-de-acessos",
-        "why": "Conferir acessos e recuo."
+        "why": "Recuo."
       }
     },
     {
@@ -2937,7 +2937,7 @@
         "source_label": "Fluxo",
         "section": "Regimes de auditoria",
         "anchor": "regimes-de-auditoria",
-        "why": "Aplicar o rito do ambiente."
+        "why": "Independência."
       }
     },
     {
@@ -2951,7 +2951,7 @@
         "source_label": "Testes",
         "section": "Alçada e autonomia operacional",
         "anchor": "alçada-e-autonomia-operacional",
-        "why": "Aplicar a via permanente e a migração aditiva segura."
+        "why": "Autonomia."
       }
     },
     {
@@ -3517,10 +3517,10 @@
     {
       "id": "e_flow_093",
       "from": "gate_peneira_1",
-      "to": "gate_peneira_2",
+      "to": "pm_global",
       "kind": "flow",
-      "label": "item §4 / negócio?",
-      "condition": "section4"
+      "label": "dúvida, negócio ou §4",
+      "condition": "escalate"
     },
     {
       "id": "e_flow_094",
@@ -3533,10 +3533,10 @@
     {
       "id": "e_flow_095",
       "from": "gate_peneira_2",
-      "to": "worktree",
+      "to": "pm_global",
       "kind": "flow",
-      "label": "aval Titular",
-      "condition": "owner_approved"
+      "label": "resposta do titular + referência",
+      "condition": "owner_answered"
     },
     {
       "id": "e_flow_096",
@@ -3761,6 +3761,78 @@
       "kind": "flow",
       "label": "novo projeto",
       "condition": null
+    },
+    {
+      "id": "e_flow_124",
+      "from": "sre_infra",
+      "to": "pm_global",
+      "kind": "flow",
+      "label": "dúvida ou pacote §4",
+      "condition": "escalate"
+    },
+    {
+      "id": "e_flow_125",
+      "from": "pm_global",
+      "to": "gate_peneira_2",
+      "kind": "flow",
+      "label": "decisão do titular",
+      "condition": "owner_required"
+    },
+    {
+      "id": "e_flow_126",
+      "from": "pm_global",
+      "to": "gate_peneira_1",
+      "kind": "flow",
+      "label": "decisão interna ou resposta com referência",
+      "condition": "return_to_po"
+    },
+    {
+      "id": "e_flow_127",
+      "from": "pm_global",
+      "to": "sre_infra",
+      "kind": "flow",
+      "label": "decisão interna ou resposta com referência",
+      "condition": "return_to_sre"
+    },
+    {
+      "id": "e_flow_128",
+      "from": "auditor_infra",
+      "to": "sre_infra",
+      "kind": "flow",
+      "label": "dúvida do Auditor",
+      "condition": "question"
+    },
+    {
+      "id": "e_flow_129",
+      "from": "gate_peneira_1",
+      "to": "gate_peneira_2",
+      "kind": "flow",
+      "label": "Só sem PM Global",
+      "condition": "no_pm_global"
+    },
+    {
+      "id": "e_flow_130",
+      "from": "gate_peneira_2",
+      "to": "gate_peneira_1",
+      "kind": "flow",
+      "label": "Só sem PM Global · resposta com referência",
+      "condition": "no_pm_global_return_to_po"
+    },
+    {
+      "id": "e_flow_131",
+      "from": "sre_infra",
+      "to": "gate_peneira_2",
+      "kind": "flow",
+      "label": "Só sem PM Global",
+      "condition": "no_pm_global"
+    },
+    {
+      "id": "e_flow_132",
+      "from": "gate_peneira_2",
+      "to": "sre_infra",
+      "kind": "flow",
+      "label": "Só sem PM Global · resposta com referência",
+      "condition": "no_pm_global_return_to_sre"
     }
   ],
   "_meta_policy_texts_hint": {

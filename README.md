@@ -79,7 +79,7 @@ node bin/aihaus-studio.mjs model-validate --hierarchy ~/.aihaus-agency/model-hie
 node bin/aihaus-studio.mjs observability-validate --config config.json # Watcher opcional, desligado por padrão
 node bin/aihaus-studio.mjs model-resolve --hierarchy ~/.aihaus-agency/model-hierarchy.json --role dev --input state.json
 node bin/aihaus-studio.mjs memory-prune --repo <repo> [--org-dir <org>] [--core-dir <core>]
-node bin/aihaus-studio.mjs watchdog --state-file state.json --dry-run [--precheck] # --precheck: exit 0 = acordar LLM, 1 = silêncio
+node bin/aihaus-studio.mjs watchdog --profile <perfil.json> --state-file state.json --precheck # --precheck: exit 0 = acordar LLM, 1 = silêncio
 node bin/aihaus-studio.mjs watchdog --collect --profile "<perfil.json>" --state-file "<privado>/watchdog-state.json" --precheck
 node bin/aihaus-studio.mjs optimizer-report --profile "<perfil.json>" --state-file "<privado>/watchdog-state.json" --summary
 node bin/aihaus-studio.mjs watchdog --worktree "<pasta-pai>" --repo "<repo>" --config config.json # antes de criar
@@ -101,7 +101,11 @@ node --run test
 
 Agende a [coleta do Vigia](docs/ROUTINES-AND-GOVERNANCE.md#coleta-do-vigia) uma vez por host. Ela mede o host e consulta o Orca local sem IA. Use `--dry-run` para inspecionar as fontes sem alterar os estados. O agente acordado lê `last_alerts`. Os Vigias de projeto continuam sem `--collect`.
 
-O pacote traz os três modelos em `adapters/orca/blueprint.json`. A instalação não agenda nada. Com aval do Titular, siga o [guia do Orca](setup/harnesses/orca.md#5-iniciar-o-piloto). O Otimizador mede a carga e propõe ajustes em `Needs you`. O relatório não muda os limites.
+O pacote traz os três modelos em `adapters/orca/blueprint.json`. A instalação não agenda nada. Com aval do Titular, siga o [guia do Orca](setup/harnesses/orca.md#5-iniciar-o-piloto). O Otimizador mede a carga e propõe ajustes ao PM Global. O relatório não muda os limites.
+
+Atualize as automações existentes do Vigia de projeto. Troque `watchdog --state-file` por `watchdog --profile "<perfil.json>" --state-file` e mantenha `--precheck` sem `--collect`. Sem perfil ou com perfil inválido, falhas de produção vão ao PM Global. Só um perfil válido sem `needs_you_spoc` encaminha ao PO.
+
+No [fluxo de dúvidas](docs/ROUTINES-AND-GOVERNANCE.md#fluxo-de-dúvidas), PO e SRE resolvem o que puderem e consultam o PM Global. Com `needs_you_spoc` definido como `pm_global`, só ele abre `Needs you` e devolve a resposta com referência. Sem o campo, PO ou SRE assume o contato. §4 continua exigindo decisão do titular.
 
 > Os testes opcionais de paridade com o antigo `aihaus-factory` em `tests/studio.test.mjs` são ignorados automaticamente em clones standalone.
 

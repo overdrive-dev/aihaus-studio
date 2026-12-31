@@ -1,5 +1,6 @@
 {
   "schema_version": 1,
+  "needs_you_spoc": "pm_global",
   "owner_display_name": "Titular",
   "default_owner_prefix": ":AIH",
   "primary_harness": "orca",

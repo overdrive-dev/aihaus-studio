@@ -101,6 +101,7 @@ const silent = new Set(["queue_deadlock", "queue_freeze", "ghost_doing", "idle_c
   "worker_exited", "decision_candidate", "waiting_item", "hold_expired", "hold_recovered"]);
 
 function finding({ rule_id, target_id, elapsed_minutes, since, updated_at, failed_at, count, code, autonomy_action }, projects) {
+  if (rule_id === "invalid_profile" && /^[\w.\[\]$-]+$/.test(target_id)) return { rule_id, target_id };
   const pattern = rule_id === "hold_recovered" || rule_id === "hold_expired" ? /^[\w:.-]+\/[\w:.-]+$/ : /^[\w:.-]+$/;
   const id = rule_id === "disk_low" ? projectId(target_id) ?? projects.find((p) => p.id === target_id)?.report_id ?? null :
     typeof target_id === "string" && pattern.test(target_id) ? target_id : null;
@@ -164,7 +165,7 @@ export function optimizerReport({ profile, stateFile, watchdogFile, specDir, now
   // A análise inclui problemas em cooldown sem consumir a próxima notificação.
   try {
     const snapshot = { ...state, alert_history: {}, capacity_alert_history: {}, idle_worktree_history: {} };
-    const watch = runWatchdog({ snapshot, observed, now: generated_at, dryRun: true });
+    const watch = runWatchdog({ snapshot, observed, profile, now: generated_at, dryRun: true });
     for (const alert of watch.alerts) {
       if (alert.rule_id === "state_corrupt") sources.watchdog.status = "error";
       (silent.has(alert.rule_id) ? silent_waits : bottlenecks).push(finding(alert, inventory.projects));

@@ -593,14 +593,14 @@ export async function main(argv) {
       const options = ["worktree", "repo", "config", "profile", "reserve", "precheck", "input", "state-file", "cooldown-minutes", "now", "dry-run", "hygiene", "collect", "collect-input"];
       const unknown = Object.keys(flags).find((key) => !options.includes(key));
       if (subcmd || unknown !== undefined) throw new Error(`Opção desconhecida do watchdog: ${subcmd ?? "--" + unknown}`);
-      let observed;
+      let observed, profile;
       if (flags["collect-input"] !== undefined && !flags.collect) throw new Error("--collect-input exige --collect.");
       if (flags.collect) {
         if (["worktree", "repo", "config", "reserve", "input", "hygiene"].some((key) => flags[key] !== undefined) ||
             typeof flags["state-file"] !== "string" || !flags["state-file"].trim()) {
           throw new Error("Uso: watchdog --collect --profile <perfil.json> --state-file <estado.json> [--collect-input <bruto.json>]");
         }
-        const profile = readProjectConfig(flags.profile, "--profile");
+        profile = readProjectConfig(flags.profile, "--profile");
         const { stateFile } = hostOptions(flags, profile);
         const input = flags["collect-input"] === undefined ? undefined : readProjectConfig(flags["collect-input"], "--collect-input");
         if (input !== undefined && (!input || typeof input !== "object" || Array.isArray(input))) throw new Error("--collect-input inválido.");
@@ -610,6 +610,13 @@ export async function main(argv) {
         if (flags.now && !Number.isFinite(Date.parse(flags.now))) throw new Error("--now inválido.");
         observed = collectTelemetry({ profile, stateFile, watchdogFile: flags["state-file"], input, dryRun: Boolean(flags["dry-run"]),
           now: flags.now ? () => Date.parse(flags.now) : Date.now });
+      } else if (flags.profile !== undefined && typeof flags["state-file"] === "string" &&
+                 ["worktree", "repo", "config", "reserve"].every((key) => flags[key] === undefined)) {
+        // O Vigia do projeto usa o perfil só para encaminhamento, sem coletar o host.
+        profile = readProjectConfig(flags.profile, "--profile");
+        if (!flags["state-file"].trim() || path.relative(flags.profile, flags["state-file"]) === "") {
+          throw new Error("Use arquivos separados para perfil e estado do Vigia.");
+        }
       } else if (["worktree", "repo", "config", "profile", "reserve"].some((key) => flags[key] !== undefined)) {
         if (flags.precheck || flags.input || flags["state-file"] || (flags.profile !== undefined && flags["dry-run"])) {
           throw new Error("Use a guarda de worktree separadamente do Vigia periódico.");
@@ -629,7 +636,7 @@ export async function main(argv) {
       const snapshot = flags.input ? readGraph(flags.input) : null;
       const res = runWatchdog({
         stateFile: flags["state-file"] || null,
-        snapshot, observed,
+        snapshot, observed, profile,
         cooldownMinutes: flags["cooldown-minutes"] ? Number(flags["cooldown-minutes"]) : 60,
         now: flags.now || observed?.collected_at || new Date().toISOString(),
         dryRun: Boolean(flags["dry-run"]),
@@ -768,7 +775,7 @@ export async function main(argv) {
         "model-resolve --hierarchy <file.json> --role <role> --input <state.json>",
         "memory-prune --repo <dir> [--org-dir <dir>] [--core-dir <dir>] [--precheck]",
         "optimizer-report --profile <perfil.json> --state-file <estado.json> [--spec-dir <dir>] [--out <novo.json>] [--summary]",
-        "watchdog (--state-file <file.json> | --input <snapshot.json>) [--dry-run] [--cooldown-minutes 60] [--precheck]",
+        "watchdog (--state-file <file.json> [--profile <perfil.json>] | --input <snapshot.json>) [--dry-run] [--cooldown-minutes 60] [--precheck]",
         "watchdog --collect --profile <perfil.json> --state-file <estado.json> [--collect-input <bruto.json>] [--dry-run] [--precheck]",
         "watchdog --worktree <diretório existente> [--repo <repo>] [--config <project-config.json>] [--profile <perfil.json> [--reserve worker]]",
         "heavy-run --profile <perfil.json> --command <comando> [--config <ficha>] [--wait-minutes 30] [--priority card-dev]",

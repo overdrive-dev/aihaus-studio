@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, renameSync, statfsSync } from "node:fs";
 import { readJson, withFileLock, writeJsonAtomic } from "./state-file.mjs";
 import path from "node:path";
+import { validateAutonomyConfig } from "./autonomy-policy.mjs";
 import { listLinkedWorktrees } from "./gates.mjs";
 
 // A autorização é pontual. O cooldown de notificações nunca libera uma operação.
@@ -178,7 +179,7 @@ function evaluateHygiene(hygiene) {
   return alerts;
 }
 
-function evaluateCapacity(cap, nowMs, prevHistory) {
+function evaluateCapacity(cap, nowMs, prevHistory, productionRoute) {
   if (!cap) return { alerts: [], nextHistory: {} };
   const alerts = [];
   const nextHistory = {};
@@ -233,9 +234,9 @@ function evaluateCapacity(cap, nowMs, prevHistory) {
           rule_id: "pipeline_stage_failed",
           target_id: pipe.pipeline_id,
           stage: pipe.stage,
+          environment: pipe.environment,
           execution_id: pipe.execution_id ?? null,
-          autonomy_action: pipe.environment === "prod" ? "escalate_needs_you" : "notify_po_sm",
-          owner: pipe.environment === "prod" ? "Titular (Needs you)" : "Tech Lead + PO",
+          ...(pipe.environment === "prod" ? productionRoute : { autonomy_action: "notify_po_sm", owner: "Tech Lead + PO" }),
           fingerprint: fp,
         });
         nextHistory[key] = { fingerprint: fp, count: 1, emitted_at: new Date(nowMs).toISOString() };
@@ -410,10 +411,10 @@ function observedAlerts(observed, previous, now, invalid, idleHistory) {
 const once = (rule) => rule === "agent_failed" || rule === "decision_candidate";
 const dailyDocker = (key) => key === "collector_degraded/docker" || key === "containers_stopped/docker" ||
   key.startsWith("container_restart/") || key.startsWith("container_unlimited/");
-const owners = new Set(["Tech Lead", "Scrum Master", "PO + Scrum Master", "Scrum Master + PO", "Titular (Needs you)", "Tech Lead + PO"]);
+const owners = new Set(["PM Global", "Tech Lead", "Scrum Master", "PO + Scrum Master", "Scrum Master + PO", "Tech Lead + PO"]);
 
 // O precheck não sabe se houve entrega. Preserve a hora original até a leitura do agente.
-function recentAlerts(state, alerts, nowMs, checked_at, scheduled) {
+function recentAlerts(state, alerts, nowMs, checked_at, productionRoute, scheduled) {
   const recent = [];
   for (const a of Array.isArray(state.last_alerts) ? state.last_alerts : []) {
     if (!record(a)) continue;
@@ -426,6 +427,11 @@ function recentAlerts(state, alerts, nowMs, checked_at, scheduled) {
   }
   for (const { path, stage, reanchor_head, ...a } of alerts) recent.push({ ...a, emitted_at: checked_at });
   for (const a of recent) {
+    // A entrega pode estar pendente desde outra versão ou configuração.
+    if (a.rule_id === "pipeline_stage_failed" && (a.environment === "prod" || a.owner === "Titular (Needs you)" ||
+        ["escalate_needs_you", "notify_pm_global", "notify_po"].includes(a.autonomy_action))) {
+      Object.assign(a, productionRoute, { environment: "prod" });
+    }
     if (!owners.has(a.owner) && !(typeof a.owner === "string" && /^[\w:.-]{1,256}$/.test(a.owner))) delete a.owner;
   }
   return recent;
@@ -440,10 +446,15 @@ function compact({ collected_at, host, orca }) {
 }
 
 export function runWatchdog({
-  stateFile = null, snapshot = null, observed = null, cooldownMinutes = 60,
+  stateFile = null, snapshot = null, observed = null, profile, cooldownMinutes = 60,
   now = observed?.collected_at ?? new Date().toISOString(), dryRun = false,
 } = {}) {
   const nowMs = parseMs(now);
+  const issues = profile === undefined ? [] : validateAutonomyConfig(profile).issues;
+  // Sem perfil confirmado, não deduza que a agência opera sem PM Global.
+  const productionRoute = profile !== undefined && !issues.length && !Object.hasOwn(profile, "needs_you_spoc")
+    ? { owner: "PO", autonomy_action: "notify_po" }
+    : { owner: "PM Global", autonomy_action: "notify_pm_global" };
   const absState = stateFile ? path.resolve(stateFile) : null;
   const persist = !dryRun && absState !== null;
   const evaluate = () => {
@@ -466,6 +477,10 @@ export function runWatchdog({
       ...evaluateHygiene(state.hygiene_watch),
       ...(observed ? observedAlerts(observed, state.observed, nowMs, invalid, idleHistory) : []),
     ];
+    for (const { path: field } of issues) {
+      rawAlerts.push({ domain: "watchdog", rule_id: "invalid_profile", target_id: field,
+        owner: "PM Global", autonomy_action: "notify_pm_global", fingerprint: sha256(["invalid_profile", field]) });
+    }
     if (corrupt) rawAlerts.push({ domain: "watchdog", rule_id: "state_corrupt", target_id: "watchdog",
       autonomy_action: "notify_po_sm", fingerprint: sha256(["state_corrupt"]) });
 
@@ -496,7 +511,7 @@ export function runWatchdog({
         nextHistory[key] = { fingerprint: a.fingerprint, emitted_at: new Date(nowMs).toISOString() };
       }
     }
-    const capRes = evaluateCapacity(state.capacity_watch, nowMs, state.capacity_alert_history ?? {});
+    const capRes = evaluateCapacity(state.capacity_watch, nowMs, state.capacity_alert_history ?? {}, productionRoute);
     alerts.push(...capRes.alerts);
     const checked_at = new Date(nowMs).toISOString();
     if (persist) {
@@ -510,7 +525,8 @@ export function runWatchdog({
         data.observed = observed;
         data.observed_history = [...(state.observed_history ?? []).slice(-95), compact(observed)];
       }
-      const last_alerts = recentAlerts(state, alerts, nowMs, checked_at, new Set(observed?.orca.scheduled_item_ids));
+      const scheduled = new Set(observed?.orca.scheduled_item_ids);
+      const last_alerts = recentAlerts(state, alerts, nowMs, checked_at, productionRoute, scheduled);
       writeJsonAtomic(absState, { ...data, last_alerts, alert_history: nextHistory, capacity_alert_history: capRes.nextHistory,
         last_checked_at: checked_at });
     }

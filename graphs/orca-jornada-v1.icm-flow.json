@@ -256,7 +256,7 @@
             "why": "Aplicar tratamento {{owner_prefix}} somente para pular QA humano mantendo Tribunal 3/3."
           }
         ],
-        "process_step": "Eventos externos e vigia determinístico (--precheck) só acordam o PO/Tech Lead quando há alerta real.",
+        "process_step": "Eventos externos e Vigia (--precheck) só acordam o PO/Tech Lead quando há alerta real. Em falha crítica de produção, avise imediatamente o PM Global, que avisa o titular. Só sem PM Global configurado, acione o PO ou SRE para avisar o titular. O aviso não autoriza intervenções. §4 continua exigindo aval. A fila independente continua. Preserve o horário do alerta e confira o recibo antes de reenviar.",
         "output_artifact": {
           "artifact": "Alerta deduplicado",
           "location": "Estado externo L4",
@@ -382,15 +382,15 @@
     },
     {
       "id": "n_peneira_1",
-      "shape": "action",
-      "label": "Peneira 1 (PO)",
-      "sublabel": "Clarifica requisitos já pedidos; proibido alterar regra de negócio",
-      "actor": "PO do Projeto · Bot",
+      "shape": "decision",
+      "label": "PO ou SRE pode decidir?",
+      "sublabel": "Nível 1 · Técnica, operação ou processo fora de §4",
+      "actor": "PO ou SRE · Bot",
       "actor_color": "#3b82f6",
       "branch_tags": ["all", "new_task"],
       "x": 760,
       "y": 1080,
-      "orca_action": "Bot PO resolve dúvidas técnicas/UX dentro do pedido original",
+      "orca_action": "Resolver e registrar ou consultar o PM Global",
       "open_question": null,
       "icm_binding": {
         "role": "po",
@@ -399,36 +399,36 @@
           {
             "file": "core/governance/POLICY.md",
             "section": "Reservas ao titular",
-            "why": "Impedir decisão ou sugestão unilateral em regra de negócio ou §4."
+            "why": "Encaminhar regra de negócio e §4 ao PM Global."
           }
         ],
-        "process_step": "Esclarece apenas requisitos já pedidos por humano/produto; dúvidas de regra de negócio sobem como pergunta aberta.",
+        "process_step": "Fora de §4, PO ou SRE decide e registra questões técnicas, operacionais ou de processo dentro da sua alçada, sem perguntar. Se não conseguir decidir, ou se for regra de negócio ou §4, envia contexto, opções e recomendação ao PM Global.",
         "output_artifact": null
       }
     },
     {
       "id": "n_dec_peneira_2",
       "shape": "decision",
-      "label": "Envolve §4 ou Regra de Negócio?",
-      "sublabel": "Só escopo reservado · Risco, acesso, custo, negócio, conflito ou Core",
-      "actor": "PO / PM Global",
+      "label": "PM Global pode decidir?",
+      "sublabel": "Nível 2 · §4 exige resposta do titular",
+      "actor": "PM Global · Bot",
       "actor_color": "#f59e0b",
-      "branch_tags": ["all", "new_task", "discuss"],
-      "x": 760,
-      "y": 1215,
-      "orca_action": "Filtro anti-ruído antes de incomodar o Titular",
-      "open_question": "DISCUSSÃO 3: No Orca, toda Peneira 2 sobe automaticamente como card 'Needs you' com 3 opções (recomendada marcada)?",
+      "branch_tags": ["all", "new_task"],
+      "x": 1100,
+      "y": 1080,
+      "orca_action": "Decidir fora de §4 ou abrir um único card",
+      "open_question": null,
       "icm_binding": {
-        "role": "po",
+        "role": "pm_global",
         "workflow": null,
         "policies": [
           {
             "file": "core/governance/POLICY.md",
             "section": "Reservas ao titular",
-            "why": "Subir ao titular apenas matérias exclusivas §4 ou regra de negócio."
+            "why": "O PM Global nunca aprova §4 pelo titular."
           }
         ],
-        "process_step": "A Peneira 2 verifica apenas se o escopo solicitado envolve matéria reservada. O perfil Simples por si só não bloqueia o desenvolvimento.",
+        "process_step": "O PM Global tenta decidir fora de §4. Se a decisão couber ao titular, abre um único card. O perfil Simples por si só não bloqueia o desenvolvimento.",
         "output_artifact": null
       }
     },
@@ -436,13 +436,13 @@
       "id": "n_needs_you",
       "shape": "action",
       "label": "Peneira 2 — Card 'Needs you'",
-      "sublabel": "Titular decide matérias reservadas pela política de autonomia",
-      "actor": "Titular · Orca Needs you",
+      "sublabel": "1 card · 3 opções · só a tarefa dependente espera",
+      "actor": "PM Global → titular · Needs you",
       "actor_color": "#ec4899",
       "branch_tags": ["all", "new_task"],
       "x": 1100,
       "y": 1215,
-      "orca_action": "orca bot set --questions needs-you (3 opções, recomendada primeiro)",
+      "orca_action": "PM Global abre Needs you com a recomendada primeiro",
       "open_question": null,
       "icm_binding": {
         "role": "pm_global",
@@ -454,12 +454,32 @@
             "why": "Registrar aprovação explícita do titular antes de liberar Dev/Infra."
           }
         ],
-        "process_step": "Envia 1 bloco consolidado com 3 opções (recomendada marcada) e segura apenas o item dependente até aprovação.",
+        "process_step": "Só o PM Global abre um único `Needs you` com 3 opções, a recomendada primeiro, e repassa a resposta ao PO ou SRE com referência ao card respondido.",
         "output_artifact": {
           "artifact": "Decisão do titular",
           "location": "Needs you / Estado L4",
           "format": "JSON (decisao_ref)"
         }
+      }
+    },
+    {
+      "id": "n_retorno",
+      "shape": "action",
+      "label": "Decisão volta ao PO ou SRE",
+      "sublabel": "Aval do titular só com referência",
+      "actor": "PO ou SRE",
+      "actor_color": "#3b82f6",
+      "branch_tags": ["all", "new_task"],
+      "x": 760,
+      "y": 1215,
+      "orca_action": "Conferir origem e escopo antes de retomar",
+      "open_question": null,
+      "icm_binding": {
+        "role": "po",
+        "workflow": null,
+        "policies": [],
+        "process_step": "Registre a decisão na tarefa de origem. Repasse sem referência ao card respondido ou ao registro do titular não vale como aval. Retome apenas o que foi autorizado.",
+        "output_artifact": null
       }
     },
     {
@@ -610,7 +630,7 @@
             "why": "Promover assim que gates estiverem verdes sem janelas artificiais."
           }
         ],
-        "process_step": "Aplica trava local verify-bundle, integra por prontidão após revisão independente e coordena SRE + Auditor Infra quando houver servidor. Em dev/homologação fora de §4, o PO segue sozinho sem Needs you, mesmo sob handoff antigo. Publicação ou merge em produção exige `Needs you` com 3 opções na entrega.",
+        "process_step": "Aplica trava local verify-bundle, integra por prontidão após revisão independente e coordena SRE + Auditor Infra quando houver servidor. Em dev/homologação fora de §4, o PO segue sozinho sem Needs you, mesmo sob handoff antigo. Publicação ou merge em produção exige `Needs you` com 3 opções na entrega. Encaminhe ao PM Global.",
         "output_artifact": {
           "artifact": "Plano e recibo de lote",
           "location": "Estado externo L4",
@@ -658,13 +678,13 @@
       "branch_tags": ["all", "new_task"],
       "x": 760,
       "y": 1995,
-      "orca_action": "PO consolida e devolve resultado final ao PM Global/Titular",
+      "orca_action": "PM Global entrega o resultado consolidado ao titular",
       "open_question": null,
       "icm_binding": {
         "role": "po",
         "workflow": null,
         "policies": [],
-        "process_step": "Devolve entrega consolidada ao PM Global e a Titular com SHA, evidências e backlog sugerido.",
+        "process_step": "Devolve ao PM Global a entrega consolidada com SHA, evidências e backlog sugerido.",
         "output_artifact": {
           "artifact": "Entrega consolidada",
           "location": "Chat PM Global / L4",
@@ -690,10 +710,13 @@
     { "id": "e14", "from": "n_dec_faixa", "to": "n_peneira_1", "label": "Faixa 1 (direto)", "tone": "yes", "branch_tags": ["all", "new_task"] },
     { "id": "e15", "from": "n_dec_faixa", "to": "n_prevoo_3", "label": "Faixa 2 / 3", "tone": "warn", "branch_tags": ["all", "new_task"] },
     { "id": "e16", "from": "n_prevoo_3", "to": "n_peneira_1", "label": "Contrato de Aceite", "tone": "parallel", "branch_tags": ["all", "new_task"] },
-    { "id": "e17", "from": "n_peneira_1", "to": "n_dec_peneira_2", "label": "Dúvidas filtradas", "tone": "default", "branch_tags": ["all", "new_task"] },
-    { "id": "e18", "from": "n_dec_peneira_2", "to": "n_needs_you", "label": "Sim (§4 / Negócio)", "tone": "warn", "branch_tags": ["all", "new_task", "discuss"] },
-    { "id": "e19", "from": "n_needs_you", "to": "n_open_wt_dev", "label": "Titular aprovou", "tone": "yes", "branch_tags": ["all", "new_task"] },
-    { "id": "e20", "from": "n_dec_peneira_2", "to": "n_open_wt_dev", "label": "Não (autônomo)", "tone": "yes", "branch_tags": ["all", "new_task"] },
+    { "id": "e17", "from": "n_peneira_1", "to": "n_dec_peneira_2", "label": "Não · contexto e opções", "tone": "default", "branch_tags": ["all", "new_task"] },
+    { "id": "e18", "from": "n_dec_peneira_2", "to": "n_needs_you", "label": "Não · decisão do titular", "tone": "warn", "branch_tags": ["all", "new_task"] },
+    { "id": "e19", "from": "n_needs_you", "to": "n_retorno", "label": "Resposta + referência", "tone": "yes", "branch_tags": ["all", "new_task"] },
+    { "id": "e20", "from": "n_dec_peneira_2", "to": "n_retorno", "label": "Sim · decisão interna", "tone": "yes", "branch_tags": ["all", "new_task"] },
+    { "id": "e_local", "from": "n_peneira_1", "to": "n_retorno", "label": "Sim · registra", "tone": "yes", "branch_tags": ["all", "new_task"] },
+    { "id": "e_retorno", "from": "n_retorno", "to": "n_open_wt_dev", "label": "Escopo liberado", "tone": "yes", "branch_tags": ["all", "new_task"] },
+    { "id": "e_direto", "from": "n_peneira_1", "to": "n_needs_you", "label": "Só sem PM Global", "tone": "warn", "branch_tags": ["all", "new_task"] },
     { "id": "e21", "from": "n_open_wt_dev", "to": "n_tribunal", "label": "SHA limpo + testes", "tone": "default", "branch_tags": ["all", "new_task"] },
     { "id": "e22", "from": "n_tribunal", "to": "n_dec_tribunal", "label": "3 pareceres", "tone": "parallel", "branch_tags": ["all", "new_task"] },
     { "id": "e23", "from": "n_dec_tribunal", "to": "n_dec_ciclo3", "label": "Fail (P0/P1)", "tone": "no", "branch_tags": ["all", "new_task"] },

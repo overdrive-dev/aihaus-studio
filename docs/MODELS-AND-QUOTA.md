@@ -18,7 +18,7 @@ Cada papel configura 1 modelo primário e de 1 até **10 reservas** em `model-hi
 
 1. **Prefira diversidade de provedor:** colocar um provedor diferente em `backup_1` evita parar quando uma conta/API inteira cai ou bate limite.
 2. **Ordem determinística:** em `quota_exhausted`, `initial_error` ou `unavailable`, o roteador percorre as reservas configuradas em ordem, pulando opções não autorizadas ou com custo extra (`extraCost: true`).
-3. **Piso crítico inviolável:** o esforço configurado em `min_effort` (ou o padrão do papel) nunca é rebaixado — se um papel `critical` ficar sem nenhuma opção elegível dentro do piso, retorna `critical_floor_blocked` (ou `no_eligible_backup`) e abre card **`Needs you`**.
+3. **Piso crítico inviolável:** o esforço configurado em `min_effort` (ou o padrão do papel) nunca é rebaixado — se um papel `critical` ficar sem nenhuma opção elegível dentro do piso, retorna `critical_floor_blocked` (ou `no_eligible_backup`) e encaminha o bloqueio pelo [fluxo de dúvidas](ROUTINES-AND-GOVERNANCE.md#fluxo-de-dúvidas) ao PM Global.
 4. **Independência preservada:** nenhuma troca pode colocar o mesmo agente/execução revisando o próprio código.
 5. **Retorno automático:** quando o primário normaliza, o papel volta à posição `1` (de qualquer reserva `2..N`) com motivo `primary_normalized` registrado em L4.
 

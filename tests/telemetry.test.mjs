@@ -539,6 +539,40 @@ test("waiting_item retira só o aviso agendado após leitura completa e conta 60
   assert.deepEqual(run(150).alerts.map((a) => a.target_id), ["item"]);
 });
 
+test("deduplicação preserva o destino de produção sem redirecionar waiting_item e idle_worktrees", (t) => {
+  for (const [profile, owner, autonomy_action] of [
+    [{ needs_you_spoc: "pm_global" }, "PM Global", "notify_pm_global"],
+    [{}, "PO", "notify_po"],
+  ]) {
+    const { stateFile, input } = idleRounds(t);
+    const item = { ...waitingItem };
+    bot(input, "sample", [], [item]);
+    const pipeline = { pipeline_id: "deploy", stage: "deploy", status: "Failed", environment: "prod" };
+    writeJsonAtomic(stateFile, { capacity_watch: { pipelines: [pipeline] } });
+    const run = (elapsed) => runWatchdog({ stateFile, profile,
+      observed: collectTelemetry({ input, profile, now: () => ago(-elapsed) }) });
+    assert.deepEqual(rules(run(0)), ["idle_worktrees", "waiting_item", "pipeline_stage_failed"]);
+    const saved = readJson(stateFile);
+    const [idle, waiting, prod] = saved.last_alerts;
+    assert.deepEqual([idle.owner, idle.autonomy_action], ["Tech Lead", "p02"]);
+    assert.deepEqual([waiting.bot, waiting.autonomy_action], ["sample", "notify_po_sm"]);
+    assert.deepEqual([prod.owner, prod.autonomy_action], [owner, autonomy_action]);
+
+    // Simule um aviso pendente de uma versão anterior durante o cooldown da etapa.
+    const legacy = { ...prod, owner: "Titular (Needs you)", autonomy_action: "escalate_needs_you" };
+    writeJsonAtomic(stateFile, { ...saved, last_alerts: [idle, waiting, legacy] });
+    item.links = [{ ...reminder, wakesAt: ago(-65) }];
+    assert.deepEqual(rules(run(5)), []);
+    const pending = readJson(stateFile);
+    assert.deepEqual(pending.last_alerts, [idle, prod]);
+    pending.capacity_watch.pipelines[0].status = "Succeeded";
+    writeJsonAtomic(stateFile, pending);
+    assert.deepEqual(rules(run(60)), []);
+    assert.deepEqual(rules(run(65)), ["waiting_item"]);
+    assert.deepEqual(readJson(stateFile).idle_worktree_history, saved.idle_worktree_history);
+  }
+});
+
 test("processos nos três sistemas contam só a raiz e excluem MCP, shells e o coletor", () => {
   const rows = [[1, 0, "node vitest"], ...Array.from({ length: 8 }, (_, i) => [i + 2, 1, "node vitest worker"]),
     [10, 0, "node playwright-mcp"], [11, 0, "node cli watchdog --collect --profile vitest"],
@@ -1035,6 +1069,33 @@ function dockerInput(rows) {
 const stopped = { state: "exited", age: 1440 + 1 / 60000 };
 const risky = { marked: 1, policy: "unless-stopped", cpus: 0 };
 
+test("Docker mantém os três avisos com o Tech Lead quando o destino de produção muda", (t) => {
+  const { stateFile } = files(t);
+  const input = dockerInput([risky, ...Array(5).fill(stopped)]);
+  const pipeline = { pipeline_id: "deploy", stage: "deploy", status: "Failed", environment: "prod" };
+  writeJsonAtomic(stateFile, { capacity_watch: { pipelines: [pipeline] } });
+  const run = (elapsed, profile) => runWatchdog({ stateFile, profile,
+    observed: collectTelemetry({ input, profile, now: () => ago(-elapsed) }) });
+  const expected = [
+    ["containers_stopped", "Tech Lead", "p02"],
+    ["container_restart", "Tech Lead", "p02"],
+    ["container_unlimited", "Tech Lead", "p02"],
+  ];
+  const destinations = (alerts) => alerts.map((a) => [a.rule_id, a.owner, a.autonomy_action]);
+  const pm = { needs_you_spoc: "pm_global" };
+  for (const [elapsed, profile, owner, action] of [
+    [0, pm, "PM Global", "notify_pm_global"],
+    [5, {}, "PO", "notify_po"],
+    [1440, {}, "PO", "notify_po"],
+    [1445, pm, "PM Global", "notify_pm_global"],
+  ]) {
+    const result = run(elapsed, profile);
+    const all = [...expected, ["pipeline_stage_failed", owner, action]];
+    assert.deepEqual(destinations(result.alerts), elapsed % 1440 === 0 ? all : []);
+    assert.deepEqual(destinations(readJson(stateFile).last_alerts), all);
+  }
+});
+
 test("Docker conta exited e dead só após 24 h, emite um alerta a partir de cinco, mesmo sem label", () => {
   const rows = [...Array(4).fill(stopped), { ...stopped, age: 1440 }, { state: "created", age: 2000 }];
   assert.deepEqual(rules(check(dockerInput(rows))), []);
@@ -1516,6 +1577,22 @@ test("teto de 256 KiB por memória ou spec mantém os demais arquivos", (t) => {
     assert.doesNotMatch(JSON.stringify(result), /SENTINELA|watch test/);
     rmSync(path.join(folder, "SENTINELA.md"));
   }
+});
+
+test("Otimizador mantém os gargalos e aponta o campo do perfil inválido", (t) => {
+  const { stateFile, run } = idleRounds(t);
+  run(0);
+  const state = readJson(stateFile);
+  state.capacity_watch = { pipelines: [{ pipeline_id: "deploy", environment: "prod", status: "Failed" }] };
+  writeJsonAtomic(stateFile, state);
+  const profile = { organizations: [{ needs_you_spoc: "pm_global" }] };
+  const report = optimizerReport({ profile, watchdogFile: stateFile, now: () => ms, collect: () => null });
+  assert.deepEqual(report.bottlenecks, [
+    { rule_id: "idle_worktrees", target_id: "host" },
+    { rule_id: "invalid_profile", target_id: "organizations[0].needs_you_spoc" },
+    { rule_id: "pipeline_stage_failed", target_id: "deploy" },
+  ]);
+  assert.deepEqual(readJson(stateFile), state);
 });
 
 test("Otimizador inclui idle_worktrees logo após o aviso sem consumir o histórico", (t) => {

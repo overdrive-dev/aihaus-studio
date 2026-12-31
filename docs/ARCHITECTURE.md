@@ -19,7 +19,7 @@ O **AIHAUS Studio** usa a **Organização** como unidade principal de agrupament
 
 ### Pacote obrigatório de contexto (4 camadas) em workers efêmeros
 
-Como workers efêmeros (`Dev`, `Revisor`, `QA`, `CyberSec`, `Release`, `Auditor Infra RO`) nascem com sessão limpa por tarefa, o `PO` ou `SRE` responsável deve exigir no topo do prompt de **todo** worker a leitura explícita de:
+Como workers efêmeros (`Dev`, `Revisor`, `QA`, `CyberSec`, `Auditor Infra RO`) nascem com sessão limpa por tarefa, o `PO` ou `SRE` responsável deve exigir no topo do prompt de **todo** worker a leitura explícita de:
 
 1. **C1 — Core do Papel:** `core/roles/<papel>.md` (+ política de governança aplicável, ex.: `core/governance/perfis-e-auto-melhoria.md` ou `core/governance/infra-squad.md`);
 2. **C2 — Organização:** `.aihaus/orgs/<org>/README.md`;
@@ -56,9 +56,11 @@ A [guarda do host](ROUTINES-AND-GOVERNANCE.md#capacidade-do-host) reaproveita a 
 | **Padrão** | Homologação + Produção | Só comum vs. sensível | Comum: 1 · Sensível: 3 | ~5 bots | Homologação obrigatória |
 | **Complexo** | Dev + Homologação + Produção | Faixas 1, 2 e 3 + pré-análise em 2/3 | 3 revisores independentes. Admite Via Rápida | ~8 bots | Lotes com conferência de pacote |
 
-Ambiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, abra `Needs you`.
+Ambiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, exija `Needs you`.
 
-A autonomia de memória exclui a ficha. Mudar `autonomy_policy`, perfil, ambientes, caminhos sensíveis ou gates exige `Needs you`.
+Siga o [fluxo de dúvidas](ROUTINES-AND-GOVERNANCE.md#fluxo-de-dúvidas) também nas rotinas e no Squad Infra. O Auditor consulta o SRE. O PM Global centraliza as perguntas ao titular e repassa a resposta com referência.
+
+A autonomia de memória exclui a ficha. Mudar `autonomy_policy`, `needs_you_spoc`, perfil, ambientes, caminhos sensíveis ou gates exige `Needs you`.
 
 ## Precedência, Prune e Regras Sobrescritas
 
@@ -68,7 +70,7 @@ A autonomia de memória exclui a ficha. Mudar `autonomy_policy`, perfil, ambient
 - **Substituição no lugar:** quando uma regra muda, edita-se o item existente (o Git guarda o histórico) em vez de empilhar contradições datadas.
 - **Prune em 2 tempos (`aihaus-studio memory-prune`):**
   1. Checagem sem IA aponta arquivo **>150 linhas**, referências **`stale`** (arquivo mudou ou sumiu), exceções vencidas e duplicatas já promovidas para Org ou Core.
-  2. O **Otimizador** faz a poda em C2/C3/C4 sem conflito, registra o resultado e ressincroniza o espelho do bot. Contradição real entre regras exige **`Needs you`** com 3 opções.
+  2. O **Otimizador** faz a poda em C2/C3/C4 sem conflito, registra o resultado e ressincroniza o espelho do bot. Encaminhe contradições reais ao PM Global para decisão do titular.
 
 ## Squad de Infraestrutura (SRE + Auditor) — Como os projetos acionam
 
@@ -78,9 +80,10 @@ Além das rotinas periódicas da Fase 2, projetos podem acionar o **Squad Infra*
   - **Ativo + Sob Demanda (`active_plus_on_demand`):** indicado para VPS compartilhada (rotinas diárias de saúde/SSL/backup cifrado + atendimento imediato a projetos).
   - **100% Sob Demanda em repouso (`on_demand_sleep`):** indicado para Cloud gerenciada — custo ocioso zero, acordando apenas quando um projeto solicita execução ou auditoria.
 - **Separação estrita e cofres isolados:** **SRE Infra** executa e reverte (`vault://org/<org>/sre-*`); **Auditor Infra** atua somente leitura (`vault://org/<org>/auditor-ro`). Nenhum dos dois edita código de produto, e uma Organização nunca acessa recursos ou credenciais de outra.
+- O Release Manager encaminha dúvidas ao PM Global em todos os perfis.
 - **Topologia enxuta (bots fixos × workers efêmeros):**
   - **Bots fixos:** apenas coordenação (`PM Global`, `Otimizador`, `PO` por projeto ativo) e **`SRE Infra`** nas organizações com infra compartilhada (VPS/Cloud).
-  - **Workers efêmeros (sessão limpa por tarefa/intervenção):** `Tech Lead`, `Dev`, `Revisor`, `QA`, `CyberSec`, `Release` e **sempre o `Auditor Infra (RO)`** (que nasce limpo sob demanda com `orgs/<org>/README.md` + `infra-squad.md` + `vault://org/<org>/auditor-ro`, garantindo independência máxima sem bot fixo ocioso).
+  - **Workers efêmeros (sessão limpa por tarefa/intervenção):** `Tech Lead`, `Dev`, `Revisor`, `QA`, `CyberSec` e **sempre o `Auditor Infra (RO)`** (que nasce limpo sob demanda com `orgs/<org>/README.md` + `infra-squad.md` + `vault://org/<org>/auditor-ro`, garantindo independência máxima sem bot fixo ocioso).
 - **Deploy contínuo sem congelar a fila:** mudanças sobem por prontidão (sem janelas fixas), e nenhuma migração ou dependência congela branch/fila por mais de **2 horas**.
 - **[Ensaio local e isolamento em CI](ROUTINES-AND-GOVERNANCE.md#ensaio-local-e-isolamento-em-ci).** O SRE valida as mudanças antes do primeiro disparo remoto. O Auditor confere a validação e o isolamento do código de PR.
 - **Gradação por ambiente (anti-deadlock):**
