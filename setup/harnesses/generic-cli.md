@@ -7,7 +7,7 @@
    git worktree add ../wt-<run-id> -b aihaus/<run-id> origin/main
    ```
    Use uma worktree por frente, compartilhada em leitura pelos revisores. Ao fim de cada rodada, encerre os terminais concluídos do alvo antes de seguir `core/workflows/p02.md` para limpar as auxiliares ociosas com recibo.
-3. **Portão humano:** antes de gastar dinheiro, mexer em credencial, regra de negócio ou resolver conflito de memória, pare e apresente 3 opções claras ao Titular.
+3. **Portão humano** — siga a [política de autonomia](../../docs/ROUTINES-AND-GOVERNANCE.md#autonomia-e-evolução-do-core). Em decisões reservadas, inclusive produção e Core (C1), pare a tarefa e apresente 3 opções claras ao Titular.
 4. **Rotinas (Piloto Ativo):** configure `cron` ou Task Scheduler:
    - Vigia (10–30 min): script zero-IA primeiro; só acorda a CLI se houver anomalia.
    - PM Global diário (18h) e Otimizador diário (incluindo prune 0-IA).

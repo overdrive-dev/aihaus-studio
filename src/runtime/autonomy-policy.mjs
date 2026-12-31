@@ -1,0 +1,45 @@
+import { readFileSync } from "node:fs";
+
+const schema = JSON.parse(readFileSync(new URL("../../schema/agency-profile.schema.json", import.meta.url), "utf8"));
+const { autonomy_policy, mode } = schema.$defs;
+const fields = autonomy_policy.properties;
+const defaults = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.default ?? mode.default]));
+
+// Valida o perfil para o setup. Não autoriza ações nem altera a configuração.
+export function validateAutonomyConfig(config) {
+  const issues = [];
+  const blocks = [];
+  function issue(path, message) {
+    issues.push({ code: "invalid_autonomy_policy", path, message });
+  }
+
+  function check(scope, rule, path = "") {
+    if (!scope || typeof scope !== "object" || Array.isArray(scope)) {
+      return issue(path || "$", "Esperado um objeto.");
+    }
+    const prefix = path ? path + "." : "";
+    if (Object.hasOwn(scope, "autonomy_policy")) {
+      const block = scope.autonomy_policy;
+      const location = prefix + "autonomy_policy";
+      if (!rule.properties.autonomy_policy || !block || typeof block !== "object" || Array.isArray(block)) {
+        issue(location, "Use um objeto na raiz ou no projeto.");
+      } else {
+        for (const [key, value] of Object.entries(block)) {
+          if (!Object.hasOwn(fields, key) || (fields[key].const ? value !== fields[key].const : !mode.enum.includes(value))) {
+            issue(location + "." + key, "Categoria ou modo de autonomia inválido.");
+          }
+        }
+        blocks.push(location);
+      }
+    }
+    for (const key of ["organizations", "projects"]) {
+      if (!rule.properties[key] || !Object.hasOwn(scope, key)) continue;
+      const items = key === "projects" ? schema.$defs.projects.items : schema.properties.organizations.items;
+      if (!Array.isArray(scope[key])) issue(prefix + key, "Esperada uma lista.");
+      else scope[key].forEach((item, i) => check(item, items, `${prefix}${key}[${i}]`));
+    }
+  }
+
+  check(config, schema);
+  return { ok: !issues.length, issues, blocks, autonomy_policy: issues.length ? null : { ...defaults, ...config.autonomy_policy } };
+}

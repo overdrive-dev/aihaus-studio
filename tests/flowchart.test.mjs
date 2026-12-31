@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { compileGraph, estimateTokens, headingKey } from "../src/icm-core.mjs";
 import { translateJornadaToIcm } from "../src/jornada-to-icm.mjs";
 import { buildFlowchartHtml } from "../src/build-flowchart-html.mjs";
+import { validateAutonomyConfig } from "../src/runtime/autonomy-policy.mjs";
 
 const STUDIO_ROOT = path.resolve(import.meta.dirname, "..");
 const JORNADA_PATH = path.join(STUDIO_ROOT, "graphs/orca-jornada-v1.icm-flow.json");
@@ -17,6 +18,123 @@ function loadJornada() {
 function loadWorkflowV2() {
   return JSON.parse(readFileSync(WORKFLOW_V2_PATH, "utf8"));
 }
+
+test("autonomy_policy: exemplo, padrão legado e substituição do bloco pelo projeto", () => {
+  const read = (file) => JSON.parse(readFileSync(path.join(STUDIO_ROOT, file), "utf8"));
+  const schema = read("schema/agency-profile.schema.json");
+  const { projects, autonomy_policy, mode } = schema.$defs;
+  assert.equal(schema.properties.autonomy_policy.$ref, "#/$defs/autonomy_policy");
+  assert.equal(schema.properties.organizations.items.properties.projects.$ref, "#/$defs/projects");
+  assert.deepEqual(projects.items.properties.autonomy_policy, schema.properties.autonomy_policy);
+  assert.equal(autonomy_policy.additionalProperties, false);
+  assert.deepEqual(mode.enum, ["autonomous", "needs_you"]);
+  for (const key of ["memory", "operations", "hygiene"]) assert.equal(autonomy_policy.properties[key].$ref, "#/$defs/mode");
+  assert.equal(autonomy_policy.properties.dev_staging.const, "autonomous");
+  const profile = read("setup/templates/agency-profile.example.json");
+  const defaults = { operations: "autonomous", hygiene: "autonomous", memory: "autonomous", dev_staging: "autonomous" };
+  const project = profile.organizations[0].projects[0];
+  assert.deepEqual(profile.autonomy_policy, defaults);
+  assert.equal(validateAutonomyConfig(profile).ok, true);
+  profile.autonomy_policy.operations = "needs_you";
+  assert.deepEqual(validateAutonomyConfig(project).autonomy_policy, { ...defaults, memory: "needs_you" });
+  delete profile.autonomy_policy;
+  delete project.autonomy_policy;
+  assert.deepEqual(validateAutonomyConfig(profile).autonomy_policy, defaults);
+});
+
+test("autonomy_policy: rejeita modos inválidos e tentativas de liberar decisões reservadas", () => {
+  for (const block of [false, null, [], { memory: "auto" }, { hygiene: true }, { operations: null },
+    { production: "autonomous" }, { core: "autonomous" }, { security: "autonomous" }, { needs_you: [] },
+    { dev_staging: "needs_you" }]) {
+    const project = { autonomy_policy: block };
+    for (const input of [project, { projects: [project] }, { organizations: [{ projects: [project] }] }]) {
+      const result = validateAutonomyConfig(input);
+      assert.equal(result.ok, false);
+      assert.equal(result.autonomy_policy, null);
+      assert.match(result.issues[0].path, /autonomy_policy/);
+    }
+  }
+  for (const input of [null, [], { organizations: {} }, { organizations: [{ autonomy_policy: {} }] },
+    { projects: [null] }, { organizations: [{ projects: false }] }]) {
+    assert.equal(validateAutonomyConfig(input).ok, false);
+  }
+});
+
+test("autonomia: contratos, SOUL, limites e etapas editáveis preservadas", () => {
+  const template = (name) => readFileSync(path.join(STUDIO_ROOT, "setup/templates/souls", name + ".example.md"), "utf8");
+  const factory = compileGraph(JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/factory-v8.icm-flow.json"), "utf8")));
+  for (const graph of [loadJornada(), loadWorkflowV2()]) {
+    const { files } = translateJornadaToIcm(graph);
+    const policy = files["core/governance/perfis-e-auto-melhoria.md"];
+    const steps = files["core/governance/etapas-de-autonomia.md"];
+    const roles = graph.diagrams ? ["pm_global", "po", "optimizer"] : ["pm_global", "po"];
+    assert.match(policy, /autonomy_policy.*organizations.*raiz.*por inteiro.*perfis antigos.*Nenhum ajuste/);
+    assert.ok(steps.split("\n").length <= 200);
+    for (const node of graph.nodes ?? graph.diagrams.flatMap((d) => d.nodes)) {
+      const binding = node.icm_binding;
+      if (roles.includes(binding?.role) || binding?.workflow === "self-improvement") {
+        assert.ok(steps.includes(binding.process_step.split("{{")[0]), node.id);
+      }
+    }
+    const contracts = roles.map((role) => files[`core/roles/${role}.md`]);
+    for (const text of [policy, files["core/roles/templates/SOUL.md"], ...contracts, ...roles.map((r) => template(r.replace("_", "-")))]) {
+      assert.match(text, /autonomy_policy/);
+      assert.match(text, /recibo|resumo curto/);
+      assert.match(text, /p02/);
+      assert.match(text, /C2\/C3\/C4/);
+      assert.match(text, /memory-prune/);
+      assert.match(text, /dev\/homologação.*revisão independente.*Tribunal 3\/3 verde/);
+      assert.match(text, /ressalva não bloqueante.*nova tarefa|nova tarefa.*ressalva não bloqueante/i);
+      assert.match(text, /Needs you.*3 opções/);
+      assert.match(text, /merge em produção/);
+      assert.match(text, /7 dias.*Core \(C1\).*Needs you|Core \(C1\).*7 dias.*Needs you/);
+    }
+    for (const text of [...contracts, files["core/workflows/self-improvement.md"]].filter(Boolean)) {
+      assert.ok(estimateTokens(text) >= 200 && estimateTokens(text) <= 500);
+      assert.match(text, /etapas-de-autonomia.md#/);
+    }
+    for (const role of ["pm_global", "po"]) {
+      const text = factory.files[`core/roles/${role}.md`];
+      assert.match(text, /autonomy_policy.*Produção.*Core.*7 dias.*Needs you.*3 opções/);
+      assert.ok(estimateTokens(text) <= 500);
+    }
+    assert.match(policy, /crítico.*segurança.*irreversível.*destrutiva.*credencial.*permissão externa.*migração com parada.*regra de negócio.*ambiguidade.*Anti-Chute.*custo novo.*contradição/);
+  }
+});
+
+test("dev/homologação fora de §4: PO segue, PM confere internamente e handoff não exige aval humano", () => {
+  const factory = compileGraph(JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/factory-v8.icm-flow.json"), "utf8")));
+  const texts = ["pm-global", "po", "optimizer", "sre-infra"].map((name) =>
+    readFileSync(path.join(STUDIO_ROOT, "setup/templates/souls", name + ".example.md"), "utf8"));
+  for (const { files } of [factory, translateJornadaToIcm(loadJornada()), translateJornadaToIcm(loadWorkflowV2())]) {
+    texts.push(files["core/roles/po.md"], files["core/roles/pm_global.md"]);
+    if (files !== factory.files) texts.push(files["core/governance/perfis-e-auto-melhoria.md"], files["core/roles/templates/SOUL.md"]);
+  }
+  for (const text of texts) {
+    assert.match(text, /Fora de §4.*dev\/homologação.*revisão independente.*verde.*dentro do contrato.*PO segue sozinho/);
+    assert.match(text, /merge nunca .*Needs you.*Titular.*handoff antigo/i);
+    assert.match(text, /segunda conferência.*PM Global.*aprova ou pede correção.*sem envolver o Titular/);
+    assert.match(text, /Handoffs do PM Global ao PO nunca exigem .*Needs you/);
+  }
+});
+
+test("Core: quatro etapas de medição, aval prévio e decisão humana se faltar prova", () => {
+  const graph = loadWorkflowV2();
+  const { files } = translateJornadaToIcm(graph);
+  for (const text of [files["core/roles/optimizer.md"], files["core/workflows/self-improvement.md"],
+    readFileSync(path.join(STUDIO_ROOT, "setup/templates/souls/optimizer.example.md"), "utf8")]) {
+    const steps = text.split("\n").filter((line) => /^\d+\. /.test(line));
+    assert.equal(steps.length, 4);
+    assert.match(steps[0], /^1\. Antes.*baseline em JSON.*valores.*meta.*limites.*7 dias.*Needs you.*3 opções/);
+    assert.match(steps[1], /^2\. Após.*isola.*Tribunal 3\/3 verde.*testes determinísticos.*mesmo SHA/);
+    assert.match(steps[2], /^3\. .*mesmos indicadores.*amostra.*método.*recibo antes\/depois/);
+    assert.match(steps[3], /^4\. .*consolide.*meta.*limites.*Reverta.*Sem métrica comprovável ou com troca ambígua.*Needs you.*3 opções/);
+  }
+  assert.ok(graph.diagrams[0].edges.some((e) => e.from === "j_via_rapida" && e.to === "j_rev_simples"));
+  const blueprint = JSON.parse(files["adapters/orca/blueprint.json"]);
+  assert.equal(blueprint.decisions_summary.infra_squad_policy.prod_autonomous_exceptions, undefined);
+  assert.match(blueprint.infra_squad_contract.production, /owner_go/);
+});
 
 const externalPolicies = new Set([
   "core/governance/branches.md",
@@ -209,7 +327,8 @@ test("workflow v2: 7 abas válidas, 4 orgs neutras + core, zero arestas órfãs,
   assert.ok(v2.diagrams[0].nodes.some((n) => n.id === "j_dec_infra"));
   assert.ok(v2.diagrams[0].nodes.some((n) => n.id === "j_infra_exec"));
   assert.ok(v2.diagrams[2].nodes.some((n) => n.id === "s_cancelado"));
-  assert.ok(v2.diagrams[2].edges.some((e) => e.from === "s_fazendo" && e.to === "s_subindo"));
+  assert.ok(v2.diagrams[2].edges.some((e) => e.from === "s_fazendo" && e.to === "s_revisao" && /Via Rápida/.test(e.label)));
+  assert.ok(!v2.diagrams[2].edges.some((e) => e.from === "s_fazendo" && e.to === "s_subindo"));
   for (const id of [
     "r_t_crit", "r_t_triv", "r_t_quick", "r_t_33",
     "r_m_in", "r_m_conf", "r_m_ny", "r_m_stale", "r_m_prune", "r_m_ok",

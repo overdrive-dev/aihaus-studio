@@ -43,7 +43,7 @@ Cole este prompt no seu agente preferido:
 | `3. Fluxo de Status` | 6 etapas base + extras de perfil (`Pré-buffer`, `Homologação / Lote`) + desvios laterais e `Via Rápida` |
 | `4. Regras, Perfis & Ciclos` | 7 colunas: **A)** Fila · **B)** Perfis · **C)** Ciclos 1/2/3+ · **D)** Tribunal × Via Rápida · **E)** Prune & Conflito de Memória · **F)** Cota & Backup de Modelos · **G)** Squad Infra (Dev/Homolog paralelo × Prod 1 GO + Pacote Único) |
 | `5. Rotinas por Agente` | Tarefas agendadas por escopo (**Global** → **Org Horizontal** → **Projeto**) + intervenção **Squad Infra sob demanda**, distinguindo Piloto Ativo vs Fase 2 |
-| `6. Motor: Vigia & Otimizador` | Funcionamento detalhado do Vigia silencioso (zero IA em rodada limpa) e do Otimizador diário (aprovação humana obrigatória) |
+| `6. Motor: Vigia & Otimizador` | Vigia silencioso (zero IA em rodada limpa), poda sem conflito e [evolução medida do Core com decisão humana](docs/ROUTINES-AND-GOVERNANCE.md#autonomia-e-evolução-do-core) |
 | `7. Core × Org × Projeto & Memória` | As 4 camadas + Vault local cifrado + 4 exemplos de organização + aprendizado em 3 alcances + Prune/Precedência |
 
 ---

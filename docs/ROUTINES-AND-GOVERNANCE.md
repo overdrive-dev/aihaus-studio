@@ -1,12 +1,27 @@
 # Rotinas Agendadas, Revisão & Governança
 
+## Autonomia e evolução do Core
+
+Consulte [a configuração de `autonomy_policy`](../setup/SETUP-WITH-LLM.md#política-de-autonomia). Por padrão, cada papel registra recibo ou resumo curto em L4 para operação, higiene (`p02`), atualização de C2/C3/C4 e poda sem conflito após `memory-prune`. Entregas e merges em dev/homologação seguem sem consulta depois de revisão independente aprovada ou Tribunal 3/3 verde. Registre cada ressalva não bloqueante como nova tarefa vinculada.
+
+Fora de §4, em dev/homologação, com revisão independente verde e entrega dentro do contrato, o PO segue sozinho. O merge nunca abre `Needs you` ao Titular, mesmo que um handoff antigo peça. Para segunda conferência ou aprovação técnica, o PO consulta o PM Global internamente. Ele aprova ou pede correção sem envolver o Titular. Handoffs do PM Global ao PO nunca exigem `Needs you` nesses casos.
+
+Pause apenas o item afetado. Peça decisão prévia do Titular em **Needs you** com 3 opções, recomendada primeiro, para publicação ou merge em produção (inclusive no Simples), risco crítico, segurança, ação irreversível ou destrutiva, credencial ou permissão externa nova, migração com parada, regra de negócio ou ambiguidade (Anti-Chute), custo novo ou contradição entre regras.
+
+Durante o teste de 7 dias, **toda mudança no Core (C1) exige Needs you**. O prazo não concede autorização automática. O Otimizador e o PO aplicam o protocolo de `core/workflows/self-improvement.md`.
+
+1. Antes de alterar, fixe em JSON a baseline e a meta. Por exemplo, `{"versao":"base","amostra":"casos-fixos","metodo":"repetir-20-casos","falhas":4,"meta_max_falhas":1,"regressoes_permitidas":0}`. Obtenha o aval para o escopo e o recuo.
+2. Implemente em isolamento, com Tribunal 3/3 verde e testes determinísticos sobre a mesma versão.
+3. Repita os mesmos indicadores, método e amostra. Anexe versões, valores, diferenças e provas ao recibo antes/depois em L4.
+4. No escopo autorizado, consolide se atingir a meta sem exceder limites. Reverta o candidato em caso de falha. Sem métrica comprovável ou com troca ambígua, interrompa e abra **Needs you** com 3 opções, mesmo após o aval inicial.
+
 ## Ativação por fases
 
 ### Piloto Ativo (ligar no Dia 1)
 - **PM Global — Boletim Executivo Diário (1x/dia, 18h):** lê estado L4 sem acordar workers e entrega resumo curto.
 - **Otimizador — Auto-Análise Diária (1x/dia):** analisa surpresas Anti-Chute, voltas de revisão e gargalos; separa lição em **Projeto × Org × Core**; nunca altera o Core sozinho.
 - **Otimizador — Prune & Regras Sobrescritas (`aihaus-studio memory-prune`):** verifica teto >150 linhas, claims `stale`, exceções vencidas, duplicatas já promovidas e conflitos de precedência.
-- **Vigia Silencioso (`aihaus-studio watchdog --dry-run`, 10–30 min, 0-IA):** fica mudo em rodada limpa; resolve higiene segura em silêncio e escala só o crítico.
+- **Vigia Silencioso (`aihaus-studio watchdog --dry-run`, 10–30 min, 0-IA)** fica mudo em rodada limpa, registra a higiene segura em L4 e escala as decisões reservadas.
 - **Squad Infra Sob Demanda (`SRE + Auditor RO`):** pode ser acionado já no Piloto para tarefas de projeto em Orgs com infra compartilhada (migração DB, VPS/Docker, Cloud/IAM, env, SSL ou storage); permanece em repouso fora das tarefas. *(As rotinas periódicas de madrugada/semanais continuam na Fase 2.)*
 
 ### Fase 2 (ligar após validar o 1º piloto)
@@ -102,7 +117,7 @@ Confira autorização, caminho e SHA do run. Atualize o estado imediatamente ant
 
 | Nível | Critério objetivo | Conferência |
 | --- | --- | --- |
-| **Via Rápida** | Só texto/typo/docs/CSS simples, **≤30 linhas**, fora de caminhos sensíveis e build/testes verdes | Pula tribunal; comprovante curto em L4 |
+| **Via Rápida** | Só texto/typo/docs/CSS simples, **≤30 linhas**, fora de caminhos sensíveis e build/testes verdes | 1 revisor independente e comprovante curto em L4, sem tribunal |
 | **1 Revisor** | Mudança comum de lógica sem gatilho crítico | 1 bot revisor independente |
 | **Tribunal 3/3** | Qualquer 1 dos 4 gatilhos: (1) caminho sensível do projeto, (2) mudança grande/API/infra, (3) entrada em lote (Complexo), (4) pedido explícito do Titular | Revisor + QA + CyberSec em paralelo |
 
@@ -134,7 +149,7 @@ Confira autorização, caminho e SHA do run. Atualize o estado imediatamente ant
 | Ambiente / Caso | Fluxo | Veto / Escalonamento | Documentação |
 | --- | --- | --- | --- |
 | **Dev / Homolog** | Autônomo, rito enxuto + **Auditor RO em paralelo** (sem travar início) | `STOP` exclusivo nos 4 riscos reais (perda de dado, segredo/PII, impacto em prod/vizinho, §4 sem Titular) | Teto de **2 docs** |
-| **Produção — aditiva segura ou risco baixo reversível** | **1 GO único** consolidado + **1 conferência final** (sem pausar API) | Dívida antiga = **`GO com ressalvas` + `Backlog sugerido`** ao PO (nunca `NO-GO`) | Teto de **2 docs** |
+| **Produção — aditiva segura ou risco baixo reversível** | **1 GO do Titular** em `Needs you` + **1 conferência final** (sem pausar API) | Dívida antiga = **`GO com ressalvas` + `Backlog sugerido`** ao PO (nunca `NO-GO`) | Teto de **2 docs** |
 | **Produção — destrutiva / gasto / §4** | SRE consolida **Pacote Único de Acessos** antes de escalar | Card **`Needs you`** com 3 opções para decisão do Titular | Teto de **2 docs** |
 
 ### Ensaio local e isolamento em CI

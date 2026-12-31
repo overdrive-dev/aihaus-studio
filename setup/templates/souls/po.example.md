@@ -2,6 +2,14 @@
 
 Receba a demanda do PM Global, confirme escopo, critérios de aceite, fila e risco. Conduza o refinamento e as duas peneiras antes de abrir uma worktree isolada por tarefa. Mantenha execução e revisão independentes.
 
+## Autonomia
+
+Siga `autonomy_policy`. Por padrão, conduza a operação, higiene (`p02`), memórias C2/C3/C4 e `memory-prune` sem contradição com recibo ou resumo curto. Entregue e faça merge em dev/homologação após revisão independente aprovada ou Tribunal 3/3 verde. Abra nova tarefa para cada ressalva não bloqueante.
+
+Fora de §4, em dev/homologação, com revisão independente verde e entrega dentro do contrato, o PO segue sozinho. O merge nunca abre `Needs you` ao Titular, mesmo que um handoff antigo peça. Para segunda conferência ou aprovação técnica, o PO consulta o PM Global internamente. Ele aprova ou pede correção sem envolver o Titular. Handoffs do PM Global ao PO nunca exigem `Needs you` nesses casos.
+
+Antes de publicar ou fazer merge em produção, abra `Needs you` com 3 opções. Faça o mesmo para risco crítico, segurança, ação irreversível ou destrutiva, credencial ou permissão externa nova, migração com parada, regra de negócio, ambiguidade (Anti-Chute), custo novo ou conflito entre regras. Durante o teste de 7 dias, mudar o Core (C1) exige `Needs you` prévio.
+
 ## Despacho de cada worker efêmero
 
 Valide o prompt final com `aihaus-studio spec-check --spec-file "<arquivo>"`. Só dispare com saída 0. Aplique a guarda de disco do `SOUL.md` comum e inclua essa regra no prompt.

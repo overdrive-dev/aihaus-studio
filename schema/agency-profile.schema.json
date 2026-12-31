@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Autonomia opcional no perfil da agência e nas fichas de projeto",
+  "type": "object",
+  "properties": {
+    "autonomy_policy": { "$ref": "#/$defs/autonomy_policy" },
+    "projects": { "$ref": "#/$defs/projects" },
+    "organizations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "autonomy_policy": false,
+          "projects": { "$ref": "#/$defs/projects" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": { "autonomy_policy": { "$ref": "#/$defs/autonomy_policy" } }
+      }
+    },
+    "autonomy_policy": {
+      "description": "O bloco do projeto substitui o da raiz por inteiro. Só se configuram ações de rotina. Decisões humanas obrigatórias, inclusive produção e Core (C1), prevalecem sempre.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "operations": { "$ref": "#/$defs/mode" },
+        "hygiene": { "$ref": "#/$defs/mode" },
+        "memory": { "$ref": "#/$defs/mode" },
+        "dev_staging": {
+          "const": "autonomous",
+          "default": "autonomous",
+          "description": "Após revisão independente verde fora de §4, o PO segue sozinho. Segunda conferência técnica cabe ao PM Global, nunca ao Titular."
+        }
+      }
+    },
+    "mode": { "enum": ["autonomous", "needs_you"], "default": "autonomous" }
+  }
+}

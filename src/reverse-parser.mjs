@@ -475,7 +475,7 @@ export function importFactoryGraph(factoryDir) {
       layer: "runtime",
       label: "Peneira 2 — Titular (§4)",
       lane: "refinement",
-      icm: { gate_kind: "escalation_owner", decision_rule: "Reservas exclusivas do titular: gasto, credencial nova, dado real prod, migração destrutiva, risco médio/alto, infra estrutural." },
+      icm: { gate_kind: "escalation_owner", decision_rule: "Needs you com 3 opções para publicação ou merge em produção, dado real prod, custo novo, credencial ou permissão externa nova, risco médio/alto, segurança, infra estrutural, migração com parada, ação destrutiva ou irreversível, regra de negócio, ambiguidade, contradição ou mudança no Core (C1)." },
       orca: { runtime_kind: "gate_needs_you", questions_mode: "needs-you", purpose: "Card interativo em Needs you no Orca antes de liberar Dev/Infra." },
     },
     {

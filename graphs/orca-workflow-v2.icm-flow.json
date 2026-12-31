@@ -32,9 +32,9 @@
     ],
     "pilot_routines": [
       "silent_watcher_10_30m",
-      "daily_recursive_self_analysis_user_approval"
+      "daily_recursive_self_analysis_core_owner_approval"
     ],
-    "routine_autonomy": "silent_safe_actions_escalate_only_when_needed",
+    "routine_autonomy": "safe_actions_with_receipt_mandatory_owner_gates",
     "rollout_mode": "light_pilot_first",
     "update_during_dev": "small_direct_same_dev_revalidate_large_pause_back_to_po_analysis",
     "update_post_dev": "homolog_same_front_concluded_new_linked_task",
@@ -59,7 +59,8 @@
       ],
       "max_lines": 30,
       "sensitive_paths_allowed": false,
-      "checks_green_required": true
+      "checks_green_required": true,
+      "independent_review_required": true
     },
     "tribunal_3_3_triggers": [
       "sensitive_paths_by_project",
@@ -162,18 +163,19 @@
       ],
       "deploy_cadence": "continuous_by_readiness_no_fixed_windows",
       "branch_freeze_max_hours": 2,
-      "dev_staging_mode": "autonomous_lean_rite_auditor_parallel_stop_only_4_real_risks",
-      "prod_mode": "single_consolidated_go_plus_final_check",
-      "prod_autonomous_exceptions": [
-        "safe_additive_migration_with_snapshot_and_short_timeouts",
-        "low_risk_100pct_reversible_permission_approved_by_pm_global"
-      ],
+      "dev_staging_mode": "autonomy_policy_lean_rite_auditor_parallel_stop_only_4_real_risks",
+      "prod_mode": "single_owner_go_plus_final_check",
       "preexisting_debt_policy": "go_with_notes_plus_backlog_sugerido_never_nogo",
       "doc_cap_per_intervention": 2,
       "access_package_policy": "single_complete_access_package_before_escalating_needs_you",
       "sre_runtime": "fixed_bot_per_infra_org",
-      "auditor_runtime": "ephemeral_worker_always"
-    }
+      "auditor_runtime": "ephemeral_worker_always",
+      "prod_after_owner_go": [
+        "safe_additive_migration_with_snapshot_and_short_timeouts",
+        "low_risk_100pct_reversible_permission_approved_by_pm_global"
+      ]
+    },
+    "core_change": "needs_you_7_day_trial_measured_tribunal_3_3"
   },
   "diagrams": [
     {
@@ -584,7 +586,7 @@
           "id": "j_dec_p2",
           "shape": "decision",
           "label": "Depende de decisão sua?",
-          "sublabel": "Gasto, acesso, prod crítica, negócio",
+          "sublabel": "Produção, risco, acesso, custo, negócio, conflito ou Core",
           "actor": "PO / PM",
           "actor_color": "#f59e0b",
           "profiles": [
@@ -606,7 +608,7 @@
                 "why": "Só incomodar o titular em reservas exclusivas ou regra de negócio."
               }
             ],
-            "process_step": "Confere se há gasto, credencial nova, produção crítica, dado real ou regra de negócio.",
+            "process_step": "Aplique autonomy_policy e as reservas do Titular, inclusive dado real e publicação ou merge em produção. Fora de §4, o PO segue em dev/homologação após revisão verde e consulta apenas o PM Global se precisar de segunda conferência técnica.",
             "output_artifact": null
           }
         },
@@ -796,7 +798,7 @@
           "badge": "VIA RÁPIDA",
           "x": 40,
           "y": 1800,
-          "orca_action": "Registro curto de build/testes verdes e segue direto para subir",
+          "orca_action": "Registra testes verdes e pede revisão independente",
           "icm_binding": {
             "role": "dev",
             "workflow": "tribunal",
@@ -807,7 +809,7 @@
                 "why": "Evitar custo e fila de tribunal em ajustes triviais verificados automaticamente."
               }
             ],
-            "process_step": "Para copy, typo, docs ou CSS simples (≤30 linhas) fora de áreas sensíveis com build/testes verdes, pula tribunal e segue para publicação.",
+            "process_step": "Para copy, typo, docs ou CSS simples (≤30 linhas) fora de áreas sensíveis com build/testes verdes, dispense o Tribunal e peça revisão independente.",
             "output_artifact": {
               "artifact": "Comprovante Via Rápida",
               "location": "Estado externo L4",
@@ -819,12 +821,13 @@
           "id": "j_rev_simples",
           "shape": "action",
           "label": "Revisão Direta (1 Revisor)",
-          "sublabel": "Projetos Simples ou mudança comum no Padrão",
+          "sublabel": "Via Rápida ou mudança comum no Simples/Padrão",
           "actor": "Revisor — {{project}} · Bot",
           "actor_color": "#06b6d4",
           "profiles": [
             "simples",
-            "padrao"
+            "padrao",
+            "complexo"
           ],
           "badge": null,
           "x": 400,
@@ -886,7 +889,7 @@
           "id": "j_dec_rev",
           "shape": "decision",
           "label": "Revisão aprovou?",
-          "sublabel": "Erro grave volta · Melhoria = lista",
+          "sublabel": "Erro grave volta · Ressalva vira tarefa",
           "actor": "Verificação",
           "actor_color": "#06b6d4",
           "profiles": [
@@ -908,7 +911,7 @@
                 "why": "Só erro grave real trava; melhoria pequena vai para lista futura."
               }
             ],
-            "process_step": "Aprova se não houver erro grave real; registra melhorias pequenas na lista futura sem travar a subida.",
+            "process_step": "Aprove se não houver erro grave real. Abra nova tarefa para cada ressalva não bloqueante.",
             "output_artifact": {
               "artifact": "Resultado da revisão",
               "location": "Estado externo L4",
@@ -950,7 +953,7 @@
           "id": "j_subir",
           "shape": "action",
           "label": "Subir ao Ar",
-          "sublabel": "Direto no Simples · Homologação/Lote + conferência no Padrão/Complexo",
+          "sublabel": "Dev/homolog após revisão · Produção com Needs you",
           "actor": "Release / Deploy",
           "actor_color": "#06b6d4",
           "profiles": [
@@ -972,7 +975,7 @@
                 "why": "Impedir alterações não aprovadas em projetos com lotes."
               }
             ],
-            "process_step": "Sobe direto no Simples; em Padrão/Complexo respeita homologação e conferência de pacote antes de publicar.",
+            "process_step": "Integre em dev/homologação após revisão independente ou Tribunal verde, com recibo e sem Needs you fora de §4, mesmo sob handoff antigo. Em produção, publicação ou merge exige Needs you com 3 opções, inclusive no Simples. Em Padrão/Complexo, respeite homologação e conferência de pacote.",
             "output_artifact": {
               "artifact": "Registro de publicação",
               "location": "Estado externo L4",
@@ -1166,7 +1169,7 @@
           "id": "j_infra_exec",
           "shape": "parallel",
           "label": "Squad Infra: SRE + Auditor",
-          "sublabel": "SRE (fixo) + Auditor RO (worker efêmero) · Dev/Homolog paralelo · Prod 1 GO + 1 checagem · Teto 2 docs",
+          "sublabel": "SRE (fixo) + Auditor RO (worker efêmero) · Dev/Homolog paralelo · Prod 1 GO do Titular + 1 checagem · Teto 2 docs",
           "actor": "SRE + Auditor (RO) · {{org}}",
           "actor_color": "#ec4899",
           "profiles": [
@@ -1188,7 +1191,7 @@
                 "why": "Separar execução SRE e auditoria RO com rito enxuto em dev/staging e 1 GO único em prod."
               }
             ],
-            "process_step": "SRE executa mudança/migração sem editar código de produto; Auditor valida em paralelo (dev/homolog) ou via 1 GO único + conferência final (prod), no teto de 2 docs.",
+            "process_step": "SRE executa mudança/migração sem editar código de produto; Auditor valida em paralelo (dev/homolog) ou via 1 GO do Titular + conferência final (prod), no teto de 2 docs.",
             "output_artifact": {
               "artifact": "Checklist + Recibo Final de Infra (≤2 docs)",
               "location": "Estado externo L4",
@@ -1474,8 +1477,8 @@
         {
           "id": "je35",
           "from": "j_via_rapida",
-          "to": "j_subir",
-          "label": "Build/testes OK (pula tribunal)",
+          "to": "j_rev_simples",
+          "label": "Testes OK → 1 revisor",
           "tone": "yes",
           "profiles": [
             "simples",
@@ -1514,7 +1517,8 @@
           "tone": "track",
           "profiles": [
             "simples",
-            "padrao"
+            "padrao",
+            "complexo"
           ]
         },
         {
@@ -1524,6 +1528,7 @@
           "label": "3 pareceres",
           "tone": "parallel",
           "profiles": [
+            "simples",
             "padrao",
             "complexo"
           ]
@@ -2483,7 +2488,7 @@
           "id": "s_subindo",
           "shape": "rule",
           "label": "5. Subindo e Limpando",
-          "sublabel": "Publica + apaga pasta temporária + salva comprovante",
+          "sublabel": "Produção com aval do Titular · Limpeza com recibo",
           "actor": "Base (todos)",
           "actor_color": "#10b981",
           "profiles": [
@@ -2687,7 +2692,7 @@
           "id": "se12",
           "from": "s_fazendo",
           "to": "s_revisao",
-          "label": "Pronto + testes OK",
+          "label": "Testes OK · Inclui Via Rápida",
           "tone": "default",
           "profiles": [
             "simples",
@@ -2828,18 +2833,6 @@
           "to": "s_entendendo",
           "label": "Mudança grande de escopo",
           "tone": "warn",
-          "profiles": [
-            "simples",
-            "padrao",
-            "complexo"
-          ]
-        },
-        {
-          "id": "se25",
-          "from": "s_fazendo",
-          "to": "s_subindo",
-          "label": "Via Rápida (trivial validado)",
-          "tone": "yes",
           "profiles": [
             "simples",
             "padrao",
@@ -3010,7 +3003,7 @@
           "id": "r_p_simples",
           "shape": "rule",
           "label": "Perfil SIMPLES",
-          "sublabel": "1 ambiente só · Sem faixa de risco · Sem lotes · 1 revisor · Sobe direto",
+          "sublabel": "1 ambiente · Sem faixa ou lote · 1 revisor · Produção com aval",
           "actor": "Leve",
           "actor_color": "#22c55e",
           "badge": "SIMPLES",
@@ -3027,7 +3020,7 @@
                 "why": "Zero burocracia em projeto simples."
               }
             ],
-            "process_step": "Sem faixa de risco, sem lote, 1 revisor independente e publicação direta.",
+            "process_step": "Sem faixa de risco nem lote, com 1 revisor independente e Needs you para produção.",
             "output_artifact": null
           }
         },
@@ -3122,8 +3115,8 @@
         {
           "id": "r_c_notes",
           "shape": "rule",
-          "label": "NÃO TRAVA (Lista futura)",
-          "sublabel": "Aprova com ressalva e guarda para melhoria depois",
+          "label": "Ressalva sem bloqueio",
+          "sublabel": "Aprova e abre nova tarefa",
           "actor": "Melhoria pequena",
           "actor_color": "#22c55e",
           "badge": null,
@@ -3134,7 +3127,7 @@
             "role": "po",
             "workflow": "tribunal",
             "policies": [],
-            "process_step": "Registra melhoria sugerida em fila paralela sem bloquear subida.",
+            "process_step": "Abra nova tarefa em paralelo sem bloquear a subida.",
             "output_artifact": null
           }
         },
@@ -3318,13 +3311,13 @@
           "id": "r_t_quick",
           "shape": "rule",
           "label": "Via Rápida (sem tribunal)",
-          "sublabel": "Pula revisão extra com build/testes verdes + log curto",
+          "sublabel": "Build/testes verdes + 1 revisor + log curto",
           "actor": "Trivial",
           "actor_color": "#22c55e",
           "badge": "VIA RÁPIDA",
           "x": 1350,
           "y": 710,
-          "orca_action": "Registra comprovante curto e libera subida",
+          "orca_action": "Registra comprovante curto e exige revisão independente",
           "icm_binding": {
             "role": "dev",
             "workflow": "tribunal",
@@ -3335,7 +3328,7 @@
                 "why": "Garantir fluidez em mudanças triviais já verificadas."
               }
             ],
-            "process_step": "Dispensa tribunal com build/testes verdes e registro resumido em L4.",
+            "process_step": "Dispense o Tribunal com build/testes verdes, revisão independente e registro resumido em L4.",
             "output_artifact": null
           }
         },
@@ -3689,15 +3682,15 @@
                 "why": "Evitar deadlock em dev/staging mantendo rigor de produção."
               }
             ],
-            "process_step": "Define se aplica modo paralelo autônomo (dev/homolog) ou 1 GO único consolidado (produção). Em qualquer perfil, só se mudar a especificação ou os scripts de CI gerenciado em nuvem, confira o ensaio local antes do primeiro disparo remoto e o tratamento da imagem privada ou não reproduzível. Só aceite o CI gerenciado em nuvem como prova de merge se o hash resolvido no checkout identificar um commit com dois pais conferidos contra a base e a PR/MR. Referência simbólica não basta. Se rodou só na ponta da branch ou faltou o merge com dois pais, registre e recuse a prova. Se o ambiente de CI executa código de PR em modo privilegiado ou com acesso ao daemon de containers, trocar apenas para um usuário sem privilégios não garante isolamento. Exige (a) bloqueio explícito do acesso ao daemon e ao endpoint de metadados do ambiente ou (b) execução sem modo privilegiado e sem acesso ao daemon.",
+            "process_step": "Define se aplica modo paralelo autônomo (dev/homolog) ou 1 GO consolidado do Titular (produção). Em qualquer perfil, só se mudar a especificação ou os scripts de CI gerenciado em nuvem, confira o ensaio local antes do primeiro disparo remoto e o tratamento da imagem privada ou não reproduzível. Só aceite o CI gerenciado em nuvem como prova de merge se o hash resolvido no checkout identificar um commit com dois pais conferidos contra a base e a PR/MR. Referência simbólica não basta. Se rodou só na ponta da branch ou faltou o merge com dois pais, registre e recuse a prova. Se o ambiente de CI executa código de PR em modo privilegiado ou com acesso ao daemon de containers, trocar apenas para um usuário sem privilégios não garante isolamento. Exige (a) bloqueio explícito do acesso ao daemon e ao endpoint de metadados do ambiente ou (b) execução sem modo privilegiado e sem acesso ao daemon.",
             "output_artifact": null
           }
         },
         {
           "id": "r_inf_dev",
           "shape": "rule",
-          "label": "Autônomo + Auditor Paralelo",
-          "sublabel": "Rito enxuto sem travar início; STOP só nos 4 riscos reais; sem congelar >2h",
+          "label": "Autonomia + Auditor Paralelo",
+          "sublabel": "Respeite reservas humanas · STOP só nos 4 riscos reais · Não congelar >2h",
           "actor": "Dev / Homolog",
           "actor_color": "#22c55e",
           "badge": "PARALELO",
@@ -3722,13 +3715,13 @@
           "id": "r_inf_prod",
           "shape": "decision",
           "label": "Aditiva segura / risco baixo ou §4?",
-          "sublabel": "Migração aditiva c/ timeouts ou permissão 100% reversível vs destrutiva/gasto",
+          "sublabel": "GO do Titular em ambos os casos · Pacote Único para acessos",
           "actor": "Alçada Produção",
           "actor_color": "#f59e0b",
           "badge": "PRODUÇÃO",
           "x": 2640,
           "y": 525,
-          "orca_action": "Avalia autonomia segura em produção vs Peneira 2",
+          "orca_action": "Confere escopo do GO do Titular e acessos da intervenção",
           "icm_binding": {
             "role": "auditor_infra",
             "workflow": "infra-intervention",
@@ -3736,10 +3729,10 @@
               {
                 "file": "core/governance/infra-squad.md",
                 "section": "Autonomia segura em produção vs Peneira 2",
-                "why": "Separar mudanças aditivas/reversíveis autônomas de ações destrutivas ou §4."
+                "why": "Identificar acessos a consolidar antes da decisão do Titular."
               }
             ],
-            "process_step": "Classifica se a mudança de produção é aditiva segura ou permissão reversível de risco baixo (autônoma) ou exige Peneira 2 do Titular.",
+            "process_step": "Produção exige GO do Titular. Separe migração aditiva segura com timeouts ou permissão reversível de baixo risco dos casos que exigem Pacote Único.",
             "output_artifact": null
           }
         },
@@ -3748,12 +3741,12 @@
           "shape": "rule",
           "label": "1 GO Único + Conferência Final",
           "sublabel": "Snapshot + recuo pronto; dívida antiga = GO c/ ressalvas → Backlog; teto 2 docs",
-          "actor": "Produção · Autônoma",
+          "actor": "Titular · Needs you",
           "actor_color": "#10b981",
           "badge": "TETO 2 DOCS",
           "x": 2640,
           "y": 710,
-          "orca_action": "1 GO consolidado antes + 1 conferência final após (teto 2 docs)",
+          "orca_action": "1 GO do Titular em Needs you antes + 1 conferência final após (teto 2 docs)",
           "icm_binding": {
             "role": "auditor_infra",
             "workflow": "infra-intervention",
@@ -3764,7 +3757,7 @@
                 "why": "Impedir NO-GO por dívida antiga e limitar documentação a 1 Checklist + 1 Recibo Final."
               }
             ],
-            "process_step": "Emite 1 GO consolidado (ou GO com ressalvas + Backlog sugerido ao PO) antes de subir e 1 conferência final após subir, sempre no teto de 2 documentos.",
+            "process_step": "Peça 1 GO consolidado ao Titular em Needs you com 3 opções antes de subir e faça 1 conferência final após subir, no teto de 2 documentos. GO com ressalvas gera Backlog sugerido ao PO.",
             "output_artifact": {
               "artifact": "GO Consolidado + Conferência Final",
               "location": "Estado externo L4",
@@ -4233,7 +4226,7 @@
           "badge": "PILOTO ATIVO",
           "x": 840,
           "y": 335,
-          "orca_action": "Classifica impacto em 3 níveis (Projeto, Org ou Core) antes do Needs you",
+          "orca_action": "Separa Projeto, Org e Core. Escala Core ou conflito.",
           "icm_binding": {
             "role": "optimizer",
             "workflow": "self-improvement",
@@ -4247,16 +4240,16 @@
             "process_step": "Separa lições de projeto/papel (C3/4), regras da organização (C2) e melhorias universais do Core (C1).",
             "output_artifact": {
               "artifact": "Propostas classificadas por camada",
-              "location": "Needs you / L4",
-              "format": "Lista aprovável"
+              "location": "L4 ou Needs you para Core ou conflito",
+              "format": "Resumo por camada"
             }
           }
         },
         {
           "id": "ra_dest_otim",
           "shape": "pill",
-          "label": "Titular Aprova → Aplica & Valida",
-          "sublabel": "Só edita Core/Org/fluxo após seu aval explícito",
+          "label": "Core ou conflito → Titular",
+          "sublabel": "C2/C3/C4 sem conflito seguem com registro",
           "actor": "Titular decide · Aba 6",
           "actor_color": "#ec4899",
           "profiles": [
@@ -4267,12 +4260,12 @@
           "badge": "NEEDS YOU",
           "x": 1260,
           "y": 397,
-          "orca_action": "Card Needs you diário do Otimizador",
+          "orca_action": "Needs you para Core ou conflito",
           "icm_binding": {
             "role": "optimizer",
             "workflow": "self-improvement",
             "policies": [],
-            "process_step": "Aplica somente melhorias aprovadas pelo titular e revalida contratos ICM.",
+            "process_step": "Só altere o Core com decisão explícita do Titular e revalide os contratos ICM.",
             "output_artifact": null
           }
         },
@@ -4482,7 +4475,7 @@
                 "why": "Manter fila triada, ressalvas convertidas e bloqueios acima de 60 min visíveis."
               }
             ],
-            "process_step": "Faz triagem diária de manhã na fila do projeto e transforma ressalvas relevantes em backlog.",
+            "process_step": "Faça triagem diária pela manhã e registre ressalvas não bloqueantes como novas tarefas.",
             "output_artifact": null
           }
         },
@@ -4589,7 +4582,7 @@
                 "why": "Detectar travamentos e sobras com custo zero em rodada limpa."
               }
             ],
-            "process_step": "Roda a cada 10–30 min com precheck zero-IA; resolve higiene segura em silêncio e escala só o crítico.",
+            "process_step": "Roda a cada 10–30 min com precheck zero-IA; registra a higiene segura em L4 e escala decisões reservadas.",
             "output_artifact": null
           }
         },
@@ -4859,7 +4852,7 @@
           "badge": "PRUNE NO LUGAR",
           "x": 840,
           "y": 460,
-          "orca_action": "Propõe poda/compactação no Git, ressincroniza Bot e abre Needs you só em conflito",
+          "orca_action": "Poda no Git com registro, ressincroniza Bot e abre Needs you em conflito",
           "icm_binding": {
             "role": "optimizer",
             "workflow": "role-memory",
@@ -4988,7 +4981,7 @@
           "id": "rae07",
           "from": "ra_otim_prop",
           "to": "ra_dest_otim",
-          "label": "Propostas",
+          "label": "Proposta de Core",
           "tone": "warn",
           "profiles": [
             "simples",
@@ -5288,7 +5281,7 @@
           "id": "rae32",
           "from": "ra_otim_sync",
           "to": "ra_dest_otim",
-          "label": "Conflito / aprovação",
+          "label": "Só se conflito",
           "tone": "warn",
           "profiles": [
             "simples",
@@ -5456,7 +5449,7 @@
             "role": "watcher",
             "workflow": null,
             "policies": [],
-            "process_step": "Atua silenciosamente em limpeza segura e cobranças internas.",
+            "process_step": "Registre em L4 a limpeza segura e as cobranças internas sem interromper o Titular.",
             "output_artifact": null
           }
         },
@@ -5497,7 +5490,7 @@
               {
                 "file": "core/governance/perfis-e-auto-melhoria.md",
                 "section": "Melhoria recursiva diária",
-                "why": "Analisar a esteira diariamente e pedir aprovação do Titular antes de mudar."
+                "why": "Analisar a esteira diariamente e pedir aprovação do Titular antes de mudar o Core."
               }
             ],
             "process_step": "Executa 1x ao dia revisando o funcionamento da esteira.",
@@ -5531,7 +5524,7 @@
           "id": "rt_auto_prop",
           "shape": "action",
           "label": "Boletim + Propostas de Melhoria",
-          "sublabel": "Sugere ajustes em checklists/fluxo/regras (nunca muda sozinha)",
+          "sublabel": "Core · Baseline JSON, meta, impacto e risco",
           "actor": "Otimizador → PM · Bot",
           "actor_color": "#3b82f6",
           "badge": "PILOTO ATIVO",
@@ -5542,7 +5535,7 @@
             "role": "optimizer",
             "workflow": "self-improvement",
             "policies": [],
-            "process_step": "Gera boletim curto do dia e propostas objetivas de melhoria (impacto + risco).",
+            "process_step": "Inclua no boletim propostas de Core com impacto, risco e baseline mensurável.",
             "output_artifact": {
               "artifact": "Propostas diárias de melhoria",
               "location": "Needs you / Chat Titular",
@@ -5553,19 +5546,19 @@
         {
           "id": "rt_auto_user",
           "shape": "decision",
-          "label": "Titular aprova quais ajustes aplicar?",
-          "sublabel": "Você mantém 100% do controle",
+          "label": "Titular aprova ajustes do Core?",
+          "sublabel": "Needs you com 3 opções · Teste de 7 dias",
           "actor": "Titular · Needs you",
           "actor_color": "#ec4899",
           "badge": "NEEDS YOU",
           "x": 830,
           "y": 465,
-          "orca_action": "Card Needs you diário para aprovar ou recusar cada melhoria",
+          "orca_action": "Needs you para cada mudança do Core",
           "icm_binding": {
             "role": "pm_global",
             "workflow": "self-improvement",
             "policies": [],
-            "process_step": "Nenhuma regra ou fluxo muda sem aprovação explícita do titular.",
+            "process_step": "Nenhuma regra ou fluxo do Core muda sem aprovação explícita do Titular.",
             "output_artifact": null
           }
         },
@@ -5573,7 +5566,7 @@
           "id": "rt_auto_apply",
           "shape": "rule",
           "label": "Aplica no Fluxograma / ICM + valida",
-          "sublabel": "Atualiza checklist, diagrama e testes automaticamente",
+          "sublabel": "Teste isolado · Tribunal 3/3 · Recibo antes/depois",
           "actor": "Melhoria Recursiva",
           "actor_color": "#22c55e",
           "badge": "MELHORIA RECURSIVA",
@@ -5584,7 +5577,7 @@
             "role": "tech_lead",
             "workflow": "self-improvement",
             "policies": [],
-            "process_step": "Aplica apenas os itens aprovados pelo Titular e revalida os contratos ICM.",
+            "process_step": "Revalide os contratos ICM em isolamento com testes determinísticos e Tribunal 3/3. Compare com a baseline para consolidar ou reverter. Sem prova ou com troca ambígua, abra Needs you.",
             "output_artifact": {
               "artifact": "Fluxo atualizado e validado",
               "location": "aihaus-studio",
@@ -5653,7 +5646,7 @@
           "id": "rt_f2_bundle",
           "shape": "rule",
           "label": "Empacotador de Lotes (15 min)",
-          "sublabel": "Só projetos Complexos — agrupa aprovados e sobe",
+          "sublabel": "Só Complexos · Agrupa aprovados e exige aval para produção",
           "actor": "Release Manager · Auto",
           "actor_color": "#64748b",
           "badge": "FASE 2",

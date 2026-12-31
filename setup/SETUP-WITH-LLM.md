@@ -71,6 +71,23 @@ node bin/aihaus-studio.mjs vault check-expiry --days 14
    ```
 5. Peça ao Titular para abrir `~/.aihaus-agency/workflow.html` e confirmar se alguma etapa, rotina ou critério precisa de ajuste.
 
+### Política de autonomia
+
+Valide o perfil com o [schema de autonomia do agency-profile](../schema/agency-profile.schema.json) (JSON Schema 2020-12). Antes de configurar o SOUL de cada papel, consulte `autonomy_policy` em `organizations[].projects[]`. Se existir, substitui o bloco da raiz por inteiro. Sem ajuste de projeto, vale o da raiz. Sem bloco ou com campos omitidos no bloco escolhido, use `autonomous` para cada campo ausente, inclusive em perfis antigos.
+
+| Campo | Ações dentro do escopo do papel |
+| --- | --- |
+| `operations` | Operação de rotina |
+| `hygiene` | Higiene segura e `p02` |
+| `memory` | Memórias C2/C3/C4 e poda sem contradição após `memory-prune` |
+| `dev_staging` | Sempre `autonomous` fora de §4 para entregas e merges em dev/homologação após revisão independente aprovada ou Tribunal 3/3 verde |
+
+Use `autonomous` para seguir com recibo ou resumo curto. Apenas `operations`, `hygiene` e `memory` aceitam `needs_you` para pedir decisão adicional com 3 opções. O [exemplo](templates/agency-profile.example.json) exige essa decisão para memórias do primeiro projeto. A política orienta os papéis e não executa ações. Nenhum ajuste remove [decisões humanas obrigatórias](../docs/ROUTINES-AND-GOVERNANCE.md#autonomia-e-evolução-do-core), inclusive produção e Core (C1) durante o teste de 7 dias.
+
+Em dev/homologação fora de §4, o PO segue sozinho com revisão verde e entrega dentro do contrato. Se precisar de aprovação técnica, consulta o PM Global internamente. O PM Global aprova ou pede correção. Nunca abra `Needs you` ao Titular para esse merge, mesmo a pedido de um handoff antigo. Confira se os handoffs do PM Global ao PO respeitam essa regra.
+
+No setup em Node, `validateAutonomyConfig(perfil)` de [autonomy-policy.mjs](../src/runtime/autonomy-policy.mjs) verifica todos os blocos e informa os caminhos inválidos em `issues`. Só use o resultado com `ok: true`. O campo `autonomy_policy` do resultado contém o bloco da raiz com os padrões. Para um projeto com ajuste próprio, passe o objeto do projeto à mesma função.
+
 ### Observabilidade de produto (opcional)
 
 Mantenha o Watcher desligado até o Titular optar pela triagem. No `config.json` privado de projeto ou organização, ou no objeto correspondente em `agency-profile.json`, use o [schema de observabilidade](../schema/observability.schema.json). As listas `organizations` e `projects` aceitam apenas objetos.

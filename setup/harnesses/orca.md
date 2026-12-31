@@ -23,7 +23,7 @@ Crie bots fixos para [PM Global](../templates/souls/pm-global.example.md), [Otim
    orca bot set --bot "PO - <projeto>" --code-work workers --questions needs-you
    ```
 
-O PM Global nunca abre worktree nem worker de código diretamente. Sempre passa pelo PO do projeto. Após refinamento e duas peneiras, o PO aplica a [guarda de disco e de worktrees](../../docs/ROUTINES-AND-GOVERNANCE.md#guarda-de-disco-e-limpeza-incremental) antes de `orca worktree create --name "<tarefa>" --repo "<repo>" --base-branch "origin/<base>"` ou de um despacho que crie uma worktree. Use **Needs you** para decisões do Titular, incluindo a segunda peneira, cancelamentos, conflitos de memória e mudanças no Core.
+O PM Global nunca abre worktree nem worker de código diretamente. Sempre passa pelo PO do projeto. Após refinamento e duas peneiras, o PO aplica a [guarda de disco e de worktrees](../../docs/ROUTINES-AND-GOVERNANCE.md#guarda-de-disco-e-limpeza-incremental) antes de `orca worktree create --name "<tarefa>" --repo "<repo>" --base-branch "origin/<base>"` ou de um despacho que crie uma worktree. Use **Needs you** para decisões do Titular, incluindo a segunda peneira, cancelamentos, conflitos de memória e mudanças no Core. Siga as [decisões reservadas](../../docs/ROUTINES-AND-GOVERNANCE.md#autonomia-e-evolução-do-core), inclusive produção e mudanças no Core (C1).
 
 Dev, Revisor, QA, CyberSec e Release são workers efêmeros. O SRE solicita um Auditor Infra efêmero e independente, sempre somente leitura. Todo prompt começa com C1 (papel), C2 (organização), C3 (projeto) e C4 (memória do papel no projeto). O `worker_done` inclui **Lições novas**, mesmo que a resposta seja “Nenhuma”.
 
