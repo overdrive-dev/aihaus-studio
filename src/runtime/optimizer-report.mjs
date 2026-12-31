@@ -163,7 +163,7 @@ export function optimizerReport({ profile, stateFile, watchdogFile, specDir, now
 
   // A análise inclui problemas em cooldown sem consumir a próxima notificação.
   try {
-    const snapshot = { ...state, alert_history: {}, capacity_alert_history: {} };
+    const snapshot = { ...state, alert_history: {}, capacity_alert_history: {}, idle_worktree_history: {} };
     const watch = runWatchdog({ snapshot, observed, now: generated_at, dryRun: true });
     for (const alert of watch.alerts) {
       if (alert.rule_id === "state_corrupt") sources.watchdog.status = "error";
