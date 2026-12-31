@@ -42,6 +42,12 @@ No worker_done inclua a seção Lições novas para memória do papel (ou Nenhum
 
 O comando aceita `/` e `\` e verifica a sintaxe sem abrir os arquivos apontados. Mantenha `worker_done` e `Lições novas` no mesmo bloco do fechamento. O JSON lista `found` e `missing`. Itens ausentes, prompt vazio ou erro de leitura bloqueiam o disparo com saída 2.
 
+## Estado local do host
+
+O bloco `host_limits` do perfil privado vale para a máquina inteira. Todos os projetos do host compartilham o mesmo `host-state.json`, fora do Git. Ele guarda amostras, reservas, a fila `heavy` de `testQueue` e os holds. O arquivo pode identificar processos, caminhos e sessões. Mantenha-o separado do estado do Vigia.
+
+A [guarda do host](ROUTINES-AND-GOVERNANCE.md#capacidade-do-host) reaproveita a guarda de disco e o inventário Git. A espera de medição ocorre fora da trava. Sob a trava, o próximo comando verifica os holds, soma as reservas recentes e registra a própria admissão por escrita atômica. A capacidade do host é independente do teto de worktrees por repositório e das vagas do kanban.
+
 ## Perfis de projeto
 
 | Perfil | Ambientes | Faixas de risco | Revisão | Bots dedicados | Entrega |

@@ -42,12 +42,20 @@ for (const load of [loadJornada, loadWorkflowV2]) {
     assert.match(soul, /spec-check --spec-file/);
     for (const text of [soul, files["core/workflows/worktree.md"], files["core/governance/perfis-e-auto-melhoria.md"]]) {
       assert.match(text, /watchdog --worktree .*--repo .*--config/);
+      assert.match(text, /--profile .*--reserve worker/);
+      assert.match(text, /heavy-run --profile .*--config .*--command /);
+      assert.match(text, /RELEASE_HOLD/);
       assert.match(text, /min_free_gb.*10 GB/);
       assert.match(text, /max_worktrees.*4 auxiliares/);
       assert.match(text, /uma worktree por frente, compartilhada em leitura pelos revisores/);
       assert.match(text, /terminais concluídos.*p02/);
       assert.match(text, /hold.*ask.*Worker stopped without reporting.*retomar/);
       assert.match(text, /cada rodada.*p02.*idle/);
+    }
+    for (const text of [soul, files["core/governance/perfis-e-auto-melhoria.md"]]) {
+      assert.match(text, /heavy-run .*80%.*75%.*60 s/);
+      assert.match(text, /HOLD .*--operation set.*--operation wait/);
+      assert.match(text, /RELEASE_HOLD .*--operation recheck.*--operation release.*SHA/);
     }
     const p02 = files["core/workflows/p02.md"];
     assert.match(p02, /idle.*alterações locais.*commits sem branch local ou referência remota.*worker ativo/);

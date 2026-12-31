@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "host_limits",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "max_cpu_percent": { "type": "number", "minimum": 1, "maximum": 100, "default": 80 },
+    "max_ram_percent": { "type": "number", "minimum": 1, "maximum": 100, "default": 80 },
+    "resume_percent": { "type": "number", "minimum": 1, "maximum": 100, "default": 75 },
+    "cpu_window_seconds": { "type": "integer", "minimum": 1, "maximum": 180, "default": 60 },
+    "heavy_cost": { "$ref": "#/$defs/cost", "default": { "cpu": 20, "ram": 10 } },
+    "worker_cost": { "$ref": "#/$defs/cost", "default": { "cpu": 5, "ram": 4 } },
+    "max_heavy_tests": { "type": ["integer", "null"], "minimum": 1, "default": null },
+    "max_workers": { "type": ["integer", "null"], "minimum": 1, "default": null },
+    "state_file": { "type": "string", "pattern": "\\S", "default": "host-state.json" }
+  },
+  "$defs": {
+    "cost": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpu": { "type": "number", "minimum": 1, "maximum": 100 },
+        "ram": { "type": "number", "minimum": 1, "maximum": 100 }
+      }
+    }
+  }
+}

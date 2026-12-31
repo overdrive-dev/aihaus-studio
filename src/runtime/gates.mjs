@@ -7,10 +7,11 @@
  */
 import { spawnSync } from "node:child_process";
 import {
-  closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync,
+  existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
   realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { localOwner, pidAlive, readJson, withFileLock, writeJsonAtomic } from "./state-file.mjs";
 
 const SHA40_RE = /^[0-9a-f]{40}$/i;
 const PRIORITIES = ["prod", "staging", "dev-int", "card-dev"];
@@ -273,35 +274,39 @@ export function verifyBundle({ repo, baseRef, candidateRef = "HEAD", manifest } 
   };
 }
 
-function withFileLock(lockPath, fn) {
-  let fd;
-  for (let i = 0; i < 5; i += 1) {
-    try {
-      fd = openSync(lockPath, "wx");
-      break;
-    } catch {
-      if (i === 4) throw new Error(`Lock ocupado: ${lockPath}`);
-    }
-  }
-  try {
-    return fn();
-  } finally {
-    closeSync(fd);
-    try { unlinkSync(lockPath); } catch {}
-  }
-}
-
-export function testQueue({ stateFile, operation, input = {}, now = new Date().toISOString() } = {}) {
+export function withQueueState({ stateFile, now = Date.now, isAlive = pidAlive, operation }, fn) {
   const abs = path.resolve(stateFile);
   mkdirSync(path.dirname(abs), { recursive: true });
-  const lockPath = `${abs}.lock`;
-  const nowMs = Date.parse(now);
-  const nowIso = new Date(nowMs).toISOString();
+  return withFileLock(abs + ".lock", () => {
+    const nowMs = typeof now === "function" ? now() : Date.parse(now);
+    const state = readJson(abs, { schema_version: 1, seq: 0, lanes: {}, jobs: [] });
+    let dirty = operation !== "status";
+    for (const job of state.jobs) {
+      const owner = job.owner;
+      if (!owner || !["running", "queued"].includes(job.status)) continue;
+      const local = owner.host === localOwner.host && owner.platform === localOwner.platform;
+      if (nowMs - Date.parse(job.heartbeat_at) > 600_000 ||
+          (local && !isAlive(owner.pid) && !(owner.child_pid && isAlive(owner.child_pid)))) {
+        job.status = "cancelled";
+        job.cancelled_reason = "owner_dead";
+        delete job.reserve;
+        dirty = true;
+      }
+    }
+    if (state.workers) {
+      const active = state.workers.filter((w) => Date.parse(w.expires_at) > nowMs);
+      dirty ||= active.length !== state.workers.length;
+      state.workers = active;
+    }
+    const result = fn(state, nowMs);
+    if (dirty) writeJsonAtomic(abs, state);
+    return result;
+  });
+}
 
-  return withFileLock(lockPath, () => {
-    const state = existsSync(abs)
-      ? JSON.parse(readFileSync(abs, "utf8"))
-      : { schema_version: 1, seq: 0, lanes: {}, jobs: [] };
+export function testQueue({ stateFile, operation, input = {}, now, isAlive, admit } = {}) {
+  return withQueueState({ stateFile, now, isAlive, operation }, (state, nowMs) => {
+    const nowIso = new Date(nowMs).toISOString();
     const lane = String(input.lane || "default").toLowerCase();
     const laneCfg = state.lanes[lane] ?? {
       lane_config: { quota_dev_int_limit: 3, quota_min_wait_s: 30 * 60, escalate_wait_s: 90 * 60 },
@@ -309,7 +314,6 @@ export function testQueue({ stateFile, operation, input = {}, now = new Date().t
     };
     const save = (res) => {
       state.lanes[lane] = laneCfg;
-      writeFileSync(abs, JSON.stringify(state, null, 2) + "\n", "utf8");
       return { ok: true, lane, dev_int_streak: laneCfg.dev_int_streak, ...res, model_calls: 0 };
     };
 
@@ -330,8 +334,16 @@ export function testQueue({ stateFile, operation, input = {}, now = new Date().t
         }
       }
       const job = { seq: ++state.seq, lane, run_id: input.run_id ?? null, cwd, sha, priority: input.priority, status: "queued", created_at: nowIso };
+      if (input.owner) Object.assign(job, { owner: input.owner, heartbeat_at: nowIso });
       state.jobs.push(job);
       return save({ job, cancelled });
+    }
+    const job = state.jobs.find((j) => j.lane === lane && j.seq === Number(input.seq));
+    if (operation === "heartbeat") {
+      if (!job?.owner) throw new Error("Job sem dono.");
+      job.heartbeat_at = nowIso;
+      if (input.child_pid) job.owner.child_pid = input.child_pid;
+      return save({ job });
     }
     if (operation === "claim" || operation === "status") {
       const queued = state.jobs.filter((j) => j.lane === lane && j.status === "queued")
@@ -345,6 +357,14 @@ export function testQueue({ stateFile, operation, input = {}, now = new Date().t
         const quotaCard = queued.find((j) => j.priority === "card-dev" && laneCfg.dev_int_streak >= cfg.quota_dev_int_limit && waitS(j) >= cfg.quota_min_wait_s);
         picked = quotaCard ?? escalatedCard ?? queued.find((j) => j.priority === "dev-int") ?? queued[0];
       }
+      if (operation === "claim" && admit) {
+        if (!job || job.status !== "queued" || picked !== job) {
+          return save({ job: null, reason: job?.cancelled_reason ?? "not_next" });
+        }
+        const result = admit(state, nowMs);
+        if (!result.ok) return save({ ...result, job: null });
+        Object.assign(picked, { admitted_at: nowIso, reserve: result.reserve, capacity: result.capacity });
+      }
       if (operation === "claim" && picked) {
         picked.status = "running";
         if (picked.priority === "dev-int") laneCfg.dev_int_streak += 1;
@@ -353,17 +373,11 @@ export function testQueue({ stateFile, operation, input = {}, now = new Date().t
       }
       return { ok: true, lane, dev_int_streak: laneCfg.dev_int_streak, next: picked, queued_count: queued.length, model_calls: 0 };
     }
-    if (operation === "complete") {
-      const j = state.jobs.find((x) => x.lane === lane && x.seq === Number(input.seq));
-      if (!j) throw new Error(`Job não encontrado: seq=${input.seq}`);
-      j.status = input.status || "completed";
-      return save({ job: j });
-    }
-    if (operation === "cancel") {
-      const j = state.jobs.find((x) => x.lane === lane && x.seq === Number(input.seq));
-      if (!j) throw new Error(`Job não encontrado: seq=${input.seq}`);
-      j.status = "cancelled";
-      return save({ job: j });
+    if (operation === "complete" || operation === "cancel") {
+      if (!job) throw new Error(`Job não encontrado: seq=${input.seq}`);
+      job.status = operation === "cancel" ? "cancelled" : input.status || "completed";
+      delete job.reserve;
+      return save({ job });
     }
     throw new Error(`Operação inválida na fila de testes: ${operation}`);
   });

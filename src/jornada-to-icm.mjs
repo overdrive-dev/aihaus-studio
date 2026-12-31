@@ -102,6 +102,12 @@ const DISK_GUARD = [
   "Antes de instalar dependências, rodar build ou suíte pesada, repita na própria worktree sem `--repo`. Exija saída 0, `clean` e `free_bytes` numérico. O mínimo `min_free_gb` é 10 GB (1024³ bytes por GB). Disco insuficiente ou não mensurável gera `hold`.",
   "Em `hold` ou erro, suspenda a operação e avise o PO. O worker registra SHA e próximo passo, envia `ask` e encerra o turno aguardando resposta. Preserve a branch e retire a tarefa de Fazendo. Nunca mate a sessão (evite `Worker stopped without reporting`). Só responda para retomar após nova checagem verde.",
 ];
+const HOST_GUARD = [
+  "No despacho de worker pesado acrescente `--profile \"<perfil>\" --reserve worker` à guarda. Leitura, revisão e documentação dispensam reserva. Use o mesmo perfil privado por host.",
+  "Para instalar, compilar, testar em carga ou subir containers de teste, rode `aihaus-studio heavy-run --profile \"<perfil>\" --config \"<ficha>\" --command \"<comando>\"`. Aguarde na fila em segundo plano. Acima de 80% de CPU ou RAM, só novos disparos esperam até ambas ficarem em até 75% por 60 s (padrões de `host_limits`). Preserve o que já está rodando.",
+  "HOLD por disco, worktree ou pausa manual exige `hold --profile \"<perfil>\" --operation set` com motivo, recurso e sessão. Para hold existente, acrescente a sessão com `--operation wait --id <id> --session <sessão>`. Em espera esgotada (30 min) ou SHA superado, confira o JSON da saída 75 e avise o PO.",
+  "RELEASE_HOLD exige `hold --profile \"<perfil>\" --operation recheck`. Com estado `recovered` ou `expired` e guarda verde, o PO responde aos pedidos e fecha com `--operation release --id <id>`. Cada worker repete a guarda e confere o SHA.",
+];
 const ROUND_CLEANUP = "Ao fim de cada rodada, encerre os terminais concluídos do alvo antes do `p02`. O Tech Lead limpa só auxiliares descartáveis `idle`, sem esperar a baixa do card. Preserve branch e recibo L4. Nunca remova com alterações locais, commits sem branch local ou referência remota, worker ativo ou estado incerto.";
 
 function buildProfilesAndSelfImprovementPolicy() {
@@ -147,6 +153,7 @@ function buildProfilesAndSelfImprovementPolicy() {
     "",
     ...DISK_GUARD,
     "A ficha de projeto aceita inteiros positivos para os dois limites. Ao atingir o teto, aguarde vaga ou faça a limpeza segura. As operações em worktrees existentes continuam sujeitas à guarda de disco.",
+    ...HOST_GUARD,
     ROUND_CLEANUP,
     "",
     "## Anti-Chute e auto-correção",
@@ -363,6 +370,7 @@ export function translateJornadaToIcm(input) {
     const processLines = [];
     if (kind === "workflow" && key === "worktree") {
       processLines.push(...DISK_GUARD.map((line) => "- " + line), "- " + ROUND_CLEANUP);
+      processLines.push('- Para trabalho pesado, use `--profile "<perfil>" --reserve worker` no despacho e `heavy-run --profile "<perfil>" --config "<ficha>" --command "<comando>"` na execução. Siga [HOLD e RELEASE_HOLD](../governance/perfis-e-auto-melhoria.md#guarda-de-disco-e-limpeza-incremental) para registrar a espera, reavaliar e confirmar o SHA.');
     }
     if (kind === "workflow" && key === "p02") {
       processLines.push("- " + ROUND_CLEANUP,
@@ -428,6 +436,7 @@ export function translateJornadaToIcm(input) {
     "Respeite os limites do papel. Para cada despacho autorizado, valide o prompt final com `aihaus-studio spec-check --spec-file \"<arquivo>\"`. Exija saída 0, C1 a C4 e `Lições novas para memória do papel` no `worker_done`.",
     "",
     ...DISK_GUARD,
+    ...HOST_GUARD,
     "",
     ROUND_CLEANUP,
     "Siga `core/workflows/p02.md` para simular, executar e conferir o recibo.",

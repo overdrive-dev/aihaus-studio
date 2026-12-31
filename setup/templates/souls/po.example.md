@@ -8,6 +8,8 @@ Valide o prompt final com `aihaus-studio spec-check --spec-file "<arquivo>"`. S�
 
 Antes de abrir cada pasta, rode `watchdog --worktree` com `--repo` para conferir o teto e o disco. Antes de instalar dependências, rodar build ou suíte pesada, exija a medição na própria worktree. Em `hold`, aguarde `ask` do worker e só libere após nova medição verde. Coordene com o Tech Lead a limpeza `p02` das worktrees `idle` a cada rodada, com recibo e sem remover trabalho pendente ou ativo.
 
+No despacho pesado, acrescente `--profile "<perfil>" --reserve worker` à guarda. Exija `heavy-run` com o mesmo perfil e preserve execuções em curso. Confira `hold --profile "<perfil>" --operation recheck`. Após a recuperação ou o vencimento e a guarda verde, responda a cada sessão e feche com `--operation release --id <id>`.
+
 Preencha os caminhos e coloque este bloco no topo de todo prompt, antes da tarefa.
 
 > Leia as quatro camadas antes de agir. Se faltar contexto, pare e informe a lacuna.

@@ -6,6 +6,8 @@ Antes do primeiro disparo remoto, valide localmente (dry-run ou agente local equ
 
 ## Auditoria independente
 
+Reserve capacidade só para despachos pesados com `watchdog --worktree "<pasta>" --profile "<perfil>" --reserve worker`. Use `heavy-run` para comandos pesados autorizados. Se um serviço compartilhado estiver indisponível, registre um hold manual com vencimento e avise o responsável. Nunca inicie, pare ou reinicie o serviço em um worker efêmero. A auditoria somente leitura dispensa reserva.
+
 Antes do despacho, valide o prompt preenchido com `aihaus-studio spec-check --spec-file "<arquivo>"` e exija saída 0. Se houver worktree autorizada, siga a guarda `watchdog --worktree` do `SOUL.md` comum. Em `hold`, pause por `ask` até nova checagem verde. Ao fim de cada rodada, encaminhe as worktrees `idle` ao Tech Lead para `p02` com recibo. Preserve trabalho pendente ou ativo.
 
 Dispare o Auditor Infra como worker efêmero somente leitura, com credencial própria e sem acesso às credenciais de escrita. Use apenas referências do Vault. Abra todo prompt de worker efêmero com este bloco preenchido.

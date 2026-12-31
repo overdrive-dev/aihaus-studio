@@ -24,6 +24,9 @@ import { resolveModel, validateModelHierarchy } from "./runtime/model-resolver.m
 import { validateObservabilityConfig } from "./runtime/observability.mjs";
 import { scanMemory } from "./runtime/memory-prune.mjs";
 import { checkWorktreeCapacity, runWatchdog } from "./runtime/watchdog.mjs";
+import { checkHostCapacity, hostLimits } from "./runtime/host-limits.mjs";
+import { manageHold } from "./runtime/holds.mjs";
+import { heavyRun } from "./runtime/heavy-run.mjs";
 import { cleanupWorktreeP02, planBundle, testQueue, verifyBundle, verifyGate } from "./runtime/gates.mjs";
 import { createTask, initKanban, listTasks, moveTask, nextEligibleTask } from "./runtime/kanban.mjs";
 import { runIcmDoctor } from "./runtime/icm-doctor.mjs";
@@ -41,7 +44,8 @@ function parseArgs(argv) {
     const token = argv[i];
     if (!token.startsWith("--")) continue;
     if ((["diff-check", "p02"].includes(cmd) && token.startsWith("--config=")) ||
-        (cmd === "watchdog" && /^--(?:config|worktree|repo)=/.test(token))) {
+        (cmd === "watchdog" && /^--(?:config|worktree|repo|profile|reserve)=/.test(token)) ||
+        (["heavy-run", "hold"].includes(cmd) && token.includes("="))) {
       const index = token.indexOf("=");
       flags[token.slice(2, index)] = token.slice(index + 1);
       continue;
@@ -78,13 +82,20 @@ function readGraph(graphPath) {
   return JSON.parse(readFileSync(path.resolve(graphPath), "utf8"));
 }
 
-function readProjectConfig(file) {
-  if (typeof file !== "string" || !file) throw new Error("Uso: --config <project-config.json>");
+function readProjectConfig(file, option = "--config") {
+  if (typeof file !== "string" || !file.trim()) throw new Error(`Uso: ${option} <arquivo.json>`);
   try {
     return readGraph(file);
   } catch (err) {
-    throw new Error(`--config: ${err instanceof SyntaxError ? "JSON inválido" : err.message}`);
+    throw new Error(`${option}: ${err instanceof SyntaxError ? "JSON inválido" : err.message}`);
   }
+}
+
+function hostOptions(flags) {
+  const limits = hostLimits(readProjectConfig(flags.profile, "--profile"));
+  const stateFile = path.resolve(path.dirname(flags.profile), limits.state_file);
+  if (stateFile === path.resolve(flags.profile)) throw new Error("state_file deve ser separado do perfil.");
+  return { stateFile, limits };
 }
 
 function readSensitivePaths(file) {
@@ -249,7 +260,7 @@ export async function verifyWithFactory(graph, factoryDir) {
   }
 }
 
-export function main(argv) {
+export async function main(argv) {
   const { cmd, subcmd, flags } = parseArgs(argv);
 
   try {
@@ -515,18 +526,47 @@ export function main(argv) {
       return res.status === "conflict_needs_you" ? 4 : res.status === "needs_prune" ? 3 : 0;
     }
 
+    if (cmd === "heavy-run" || cmd === "hold") {
+      const allowed = cmd === "heavy-run" ? ["command", "wait-minutes", "priority"] :
+        ["operation", "reason", "id", "session", "task", "expires-minutes", "scope", "metric", "worktree", "repo"];
+      const invalid = Object.keys(flags).find((key) => ![...allowed, "profile", "config"].includes(key) ||
+        typeof flags[key] !== "string" || !flags[key].trim());
+      if (subcmd || invalid !== undefined) throw new Error(`Opção inválida de ${cmd}: ${subcmd ?? "--" + invalid}`);
+      const options = { ...hostOptions(flags), config: flags.config === undefined ? {} : readProjectConfig(flags.config) };
+      if (cmd === "heavy-run") {
+        return await heavyRun({ ...options, command: flags.command, priority: flags.priority,
+          waitMinutes: Number(flags["wait-minutes"] ?? 30) });
+      }
+      if (flags.operation === "recheck") print(await checkHostCapacity({ ...options, recheck: true }));
+      else {
+        const minutes = Number(flags["expires-minutes"] ?? 120);
+        if (!Number.isFinite(minutes) || minutes <= 0) throw new Error("--expires-minutes inválido.");
+        print(manageHold({
+          ...options, operation: flags.operation, reason: flags.reason, id: flags.id, session: flags.session,
+          task: flags.task, scope: flags.scope, metric: flags.metric, worktreePath: flags.worktree, repo: flags.repo,
+          expiresAt: new Date(Date.now() + minutes * 60_000).toISOString(),
+        }));
+      }
+      return 0;
+    }
+
     if (cmd === "watchdog") {
-      const options = ["worktree", "repo", "config", "precheck", "input", "state-file", "cooldown-minutes", "now", "dry-run", "hygiene"];
+      const options = ["worktree", "repo", "config", "profile", "reserve", "precheck", "input", "state-file", "cooldown-minutes", "now", "dry-run", "hygiene"];
       const unknown = Object.keys(flags).find((key) => !options.includes(key));
       if (subcmd || unknown !== undefined) throw new Error(`Opção desconhecida do watchdog: ${subcmd ?? "--" + unknown}`);
-      if (flags.worktree !== undefined || flags.repo !== undefined || flags.config !== undefined) {
-        if (flags.precheck || flags.input || flags["state-file"]) {
+      if (["worktree", "repo", "config", "profile", "reserve"].some((key) => flags[key] !== undefined)) {
+        if (flags.precheck || flags.input || flags["state-file"] || (flags.profile !== undefined && flags["dry-run"])) {
           throw new Error("Use a guarda de worktree separadamente do Vigia periódico.");
         }
-        const res = checkWorktreeCapacity({
+        if (flags.reserve !== undefined && (!flags.profile || flags.reserve !== "worker")) {
+          throw new Error("Use --profile <perfil.json> --reserve worker.");
+        }
+        const guard = {
           worktreePath: flags.worktree, repo: flags.repo,
           config: flags.config === undefined ? {} : readProjectConfig(flags.config),
-        });
+        };
+        const res = flags.profile === undefined ? checkWorktreeCapacity(guard) :
+          await checkHostCapacity({ ...guard, ...hostOptions(flags), reserve: flags.reserve });
         print(res);
         return res.ok ? 0 : 3;
       }
@@ -672,7 +712,9 @@ export function main(argv) {
         "model-resolve --hierarchy <file.json> --role <role> --input <state.json>",
         "memory-prune --repo <dir> [--org-dir <dir>] [--core-dir <dir>] [--precheck]",
         "watchdog (--state-file <file.json> | --input <snapshot.json>) [--dry-run] [--cooldown-minutes 60] [--precheck]",
-        "watchdog --worktree <diretório existente> [--repo <repo>] [--config <project-config.json>]",
+        "watchdog --worktree <diretório existente> [--repo <repo>] [--config <project-config.json>] [--profile <perfil.json> [--reserve worker]]",
+        "heavy-run --profile <perfil.json> --command <comando> [--config <ficha>] [--wait-minutes 30] [--priority card-dev]",
+        "hold --profile <perfil.json> --operation <set|wait|recheck|release|status> [--reason <motivo>] [--id <id>] [--session <sessão>] [--task <tarefa>] [--expires-minutes 120] [--scope all|heavy|worker] [--metric cpu|ram] [--worktree <dir>] [--repo <repo>] [--config <ficha>]",
         "verify-gate --input <gate.json> [--repo <dir>]",
         "plan-bundle --input <bundle.json>",
         "verify-bundle --repo <dir> --base <ref> --input <manifest.json> [--candidate HEAD]",
