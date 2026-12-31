@@ -5,7 +5,14 @@
   "propertyNames": { "$ref": "#/$defs/fieldName" },
   "properties": {
     "autonomy_policy": { "$ref": "#/$defs/autonomy_policy" },
-    "projects": false,
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "propertyNames": { "$ref": "#/$defs/fieldName" },
+        "properties": { "autonomy_policy": false }
+      }
+    },
     "organizations": {
       "type": "array",
       "items": {
@@ -22,7 +29,7 @@
     "fieldName": {
       "anyOf": [
         { "const": "autonomy_policy" },
-        { "not": { "pattern": "^[Aa][Uu][Tt][Oo][Nn][Oo][Mm][Yy]_?[Pp][Oo][Ll][Ii][Cc][Yy]$" } }
+        { "not": { "type": "string", "pattern": "^\\s*[Aa][Uu][Tt][Oo][Nn][Oo][Mm][Yy][-_\\s]?[Pp][Oo][Ll][Ii][Cc][Yy]\\s*$" } }
       ]
     },
     "projects": {

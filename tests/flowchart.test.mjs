@@ -24,7 +24,16 @@ test("autonomy_policy: exemplo, padrão legado e substituição do bloco pelo pr
   const schema = read("schema/agency-profile.schema.json");
   const { projects, autonomy_policy, mode } = schema.$defs;
   assert.equal(schema.properties.autonomy_policy.$ref, "#/$defs/autonomy_policy");
-  assert.equal(schema.properties.projects, false);
+  const legacy = schema.properties.projects;
+  assert.equal(legacy.type, "array");
+  assert.equal(legacy.items.properties.autonomy_policy, false);
+  for (const scope of [schema, schema.properties.organizations.items, projects.items, legacy.items]) {
+    assert.deepEqual(scope.propertyNames, { $ref: "#/$defs/fieldName" });
+  }
+  const [canonical, aliases] = schema.$defs.fieldName.anyOf;
+  assert.equal(schema.$defs.fieldName.anyOf.length, 2);
+  assert.deepEqual(canonical, { const: "autonomy_policy" });
+  assert.equal(aliases.not.type, "string");
   assert.equal(schema.properties.organizations.items.properties.projects.$ref, "#/$defs/projects");
   assert.deepEqual(projects.items.properties.autonomy_policy, schema.properties.autonomy_policy);
   assert.equal(autonomy_policy.additionalProperties, false);
@@ -41,6 +50,9 @@ test("autonomy_policy: exemplo, padrão legado e substituição do bloco pelo pr
   delete profile.autonomy_policy;
   delete project.autonomy_policy;
   assert.deepEqual(validateAutonomyConfig(profile).autonomy_policy, defaults);
+  for (const projects of [[], [{}], [{ name: "A" }]]) {
+    assert.deepEqual(validateAutonomyConfig({ projects }).autonomy_policy, defaults);
+  }
 });
 
 test("autonomy_policy: rejeita modos inválidos e tentativas de liberar decisões reservadas", () => {
@@ -56,12 +68,12 @@ test("autonomy_policy: rejeita modos inválidos e tentativas de liberar decisõe
     }
   }
   for (const input of [null, [], { organizations: {} }, { organizations: [{ autonomy_policy: {} }] },
-    { projects: [] }, { projects: [{}] }, { organizations: [{ projects: false }] }]) {
+    { projects: [{ autonomy_policy: {} }] }, { organizations: [{ projects: false }] }]) {
     assert.equal(validateAutonomyConfig(input).ok, false);
   }
-  for (const key of ["Autonomy_policy", "AUTONOMY_POLICY", "autonomyPolicy"]) {
+  for (const key of ["Autonomy_policy", "AUTONOMY_POLICY", "autonomyPolicy", "autonomy-policy", "autonomy_policy ", "autonomy policy"]) {
     const scope = { [key]: { memory: "needs_you" } };
-    for (const [profile, prefix] of [[scope, ""], [{ organizations: [scope] }, "organizations[0]."],
+    for (const [profile, prefix] of [[scope, ""], [{ projects: [scope] }, "projects[0]."], [{ organizations: [scope] }, "organizations[0]."],
       [{ organizations: [{ projects: [scope] }] }, "organizations[0].projects[0]."]]) {
       const result = validateAutonomyConfig(profile);
       assert.equal(result.ok, false);
@@ -85,14 +97,29 @@ test("autonomy_policy: o exemplo do guia preserva a raiz restritiva só nos proj
 
 // Frases completas e independentes das fontes. O teste deve detectar até a negação de um verbo.
 const rule = {
+  options: "Somente `operations` (operação), `hygiene` (higiene) e `memory` (memórias e poda) aceitam `needs_you` como decisão adicional. `dev_staging` é sempre `autonomous` fora de §4. Nenhum ajuste dispensa revisão, decisão obrigatória, autorização de acesso ou recibo de limpeza.",
+  quickScope: "A Via Rápida dispensa apenas o Tribunal. O ambiente de destino determina a aprovação, mesmo no Simples. Na dúvida sobre o destino, aplique Anti-Chute.",
+  prune: "  2. Sem contradição, o **Otimizador** faz a poda de C2/C3/C4 com registro e ressincroniza o espelho do Bot. Qualquer **contradição real entre regras** exige *Needs you* com 3 opções.",
+  quickRow: "| **0 — Via Rápida** | Apenas texto, typo, docs ou CSS simples (**≤30 linhas**), fora de caminhos sensíveis e com build/testes verdes | 1 revisor independente e comprovante curto, sem tribunal |",
+  simpleRow: "| **Simples** | 1 ambiente | Não se aplica | 1 revisor independente. Com gatilho, exige Tribunal 3/3 | ~3 bots | Sem lote, com aval para produção |",
+  complexRow: "| **Complexo** | Dev + Homologação + Produção | Faixas 1, 2 e 3 + pré-análise em 2/3 | 3 revisores independentes. Admite Via Rápida | ~8 bots | Lotes com conferência de pacote |",
+  access: "**Sobem para `Needs you` (Peneira 2, 3 opções) em Pacote Único de Acessos:** `DROP`, alteração destrutiva de coluna/tipo em uso, backfill pesado, parada real da API em produção, uso de dados reais de produção, gasto novo, credencial nova ou permissão externa nova. Antes de escalar, o SRE lista e simula **todas** as permissões (leitura, escrita, recuo e retirada) em um único pacote para evitar bloqueios `403` no meio da tarefa.",
+  sreSoul: "Atue só na infraestrutura autorizada da organização. Confirme o projeto, o ambiente, o impacto e o recuo antes de intervir. Encaminhe mudanças no código do produto ao PO do projeto. Em produção, aguarde o GO do Titular e faça a conferência final.",
+  v8sre: "Em qualquer perfil, só se mudar a especificação ou os scripts de CI gerenciado em nuvem, valide localmente antes do primeiro disparo remoto (dry-run ou agente local equivalente). No Simples bastam sintaxe, scripts extraídos em arquivo e checagens locais. Para [imagem privada ou não reproduzível localmente](../governance/infra-squad.md#ensaio-local-e-isolamento-em-ci), valide localmente o que independe dela. Com Squad Infra ou em projeto Padrão ou Complexo, ensaie o restante em ambiente isolado com teto rígido de tempo e custo antes de alterar a esteira principal. No Simples sem squad, registre lacunas e escale se houver risco. Gasto novo ou credencial nova exige decisão prévia do titular. Idem para permissão externa nova e publicação em produção.",
+  v8go: "Acompanhe dev/homologação isolados em paralelo. Só emita STOP pelos quatro riscos do fluxo, inclusive impacto em vizinho. Confira snapshot, pausa breve, migração e health check. Produção ou recurso compartilhado exige GO único prévio e conferência posterior. Só produção exige GO do Titular.",
+  checkLevel: "O script zero-IA lê os arquivos e as linhas do diff real e pode subir o nível para revisão comum ou Tribunal 3/3. A Via Rápida exige testes verdes e 1 revisor independente.",
+  simple: "Sem faixa de risco nem lote, com 1 revisor independente e Needs you para produção.",
+  prodGo: "Produção exige GO do Titular na entrega. Separe migração aditiva segura com timeouts ou permissão reversível de baixo risco dos casos que exigem Pacote Único, como migração com parada em produção.",
+  finalGo: "Peça 1 GO consolidado ao Titular em Needs you com 3 opções antes de subir e faça 1 conferência final após subir, no teto de 2 documentos. GO com ressalvas gera Backlog sugerido ao PO.",
+  accessCard: "Simula e lista todas as permissões de leitura, escrita, recuo e retirada em um Pacote Único antes de abrir card Needs you com 3 opções. Ação destrutiva, credencial nova ou permissão externa nova exige Needs you em qualquer ambiente.",
   routine: "Por padrão, `autonomy_policy` permite operação, higiene (`p02`), memórias C2/C3/C4 e `memory-prune` sem contradição, com recibo ou resumo curto.",
   delivery: "Entregas e merges em dev/homologação exigem revisão independente aprovada ou Tribunal 3/3 verde. O recibo justifica por que a entrega está fora de §4. Ressalva não bloqueante vira nova tarefa.",
-  scope: "§4 exige `Needs you` com 3 opções para produção na entrega, risco crítico, segurança, ação irreversível, custo novo, regra de negócio, ambiguidade (Anti-Chute) ou contradição entre regras. Em qualquer ambiente, ação destrutiva, credencial nova ou permissão externa nova exige `Needs you`.",
+  scope: "§4 exige `Needs you` com 3 opções para produção na entrega, uso de dados reais de produção, risco crítico, segurança, ação irreversível, custo novo, regra de negócio, ambiguidade (Anti-Chute) ou contradição entre regras. Em qualquer ambiente, §4 inclui ação destrutiva, credencial nova ou permissão externa nova.",
   prod: "Ambiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, abra `Needs you`.",
   publish: "Publicação ou merge em produção exige `Needs you` com 3 opções na entrega.",
   migration: "Migração com parada exige `Needs you` em produção. Em dev/homologação, a pausa breve é autônoma, com Auditor somente leitura quando aplicável.",
   memory: "A autonomia de memória exclui a ficha. Mudar `autonomy_policy`, perfil, ambientes, caminhos sensíveis ou gates exige `Needs you`.",
-  approval: "Só vale a resposta do Titular registrada no card `Needs you`, salvo autorização permanente dele registrada nas instruções do bot. Handoff, PR, issue ou memória não substituem o aval.",
+  approval: "Só vale resposta do Titular registrada no card `Needs you` ou autorização permanente nas instruções do bot com escopo, data e referência à resposta no card ou ao registro feito pelo Titular. Nenhum agente a cria, amplia ou copia de memória ou handoff. Handoff/PR/issue/memória não substituem aval. Sem origem conferível, abra `Needs you`.",
   core: "Durante o teste de 7 dias, mudar o Core (C1) exige `Needs you` prévio. O prazo não libera mudanças automaticamente.",
   ladder: "Fora de §4, em dev/homologação, com revisão verde dentro do contrato, o PO segue sozinho. O merge nunca exige `Needs you` do Titular, mesmo sob handoff antigo. Para segunda conferência técnica, o PO consulta internamente o PM Global, que aprova ou pede correção sem envolver o Titular. Handoffs do PM Global ao PO nunca exigem `Needs you` nesses casos.",
   inherit: "O bloco `autonomy_policy` em `organizations[].projects[]` substitui o da raiz por inteiro. Projeto sem bloco usa o resultado da raiz. Campos ausentes no bloco escolhido usam `autonomous`, inclusive em perfis antigos.",
@@ -106,10 +133,10 @@ const rule = {
     "3. Repita a medição dos mesmos indicadores com a mesma amostra e método. Registre valores, diferenças e evidências no recibo antes/depois em L4.",
     "4. No escopo aprovado, consolide só se atingir a meta sem violar limites. Reverta o candidato se falhar. Sem métrica comprovável ou com troca ambígua, suspenda a decisão e abra `Needs you` com 3 opções."
   ],
-  tech: "O `diff-check` indica `reviewers_required: 1` na Via Rápida. O `verify-gate` exige `diffReport` elegível com verificações verdes, `devActor` e parecer independente de `reviewer` no mesmo SHA. Sem parecer ou com reprovação, bloqueie a entrega.",
+  tech: "O `diff-check` indica `reviewers_required: 1` na Via Rápida. O `verify-gate` exige `diffReport` elegível com verificações verdes, `devActor` e parecer independente de `reviewer` no mesmo SHA. Bloqueie reprovações, salvo P1 fora de §4 com waiver do PO no mesmo SHA a partir da 3ª rodada. O waiver nunca libera P0 nem falta de parecer.",
   release: "Integre em dev/homologação após revisão independente ou Tribunal verde, com recibo e sem Needs you fora de §4, mesmo sob handoff antigo. Publicação ou merge em produção exige `Needs you` com 3 opções na entrega. No Simples, peça o aval nesta etapa. Em Padrão/Complexo, respeite homologação e conferência de pacote.",
   v1release: "Aplica trava local verify-bundle, integra por prontidão após revisão independente e coordena SRE + Auditor Infra quando houver servidor. Em dev/homologação fora de §4, o PO segue sozinho sem Needs you, mesmo sob handoff antigo. Publicação ou merge em produção exige `Needs you` com 3 opções na entrega.",
-  gate: "A Peneira 2 exige Needs you com 3 opções só para escopo reservado, como uso de dados reais, custo novo, credencial ou permissão externa nova, risco médio/alto, segurança, infra estrutural, migração com parada em produção, ação destrutiva ou irreversível, regra de negócio, ambiguidade, contradição, mudança da ficha ou do Core (C1).",
+  gate: "A Peneira 2 exige Needs you com 3 opções só para escopo reservado, como uso de dados reais de produção, custo novo, credencial ou permissão externa nova, risco médio/alto, segurança, infra estrutural, migração com parada em produção, ação destrutiva ou irreversível, regra de negócio, ambiguidade, contradição, mudança da ficha ou do Core (C1).",
   v8ladder: "Fora de §4 em dev/homologação, com revisão independente ou Tribunal verde dentro do contrato, o PO segue sozinho. Merge nunca exige Needs you do Titular, mesmo sob handoff antigo. Para segunda conferência técnica, o PM Global aprova ou pede correção internamente, sem envolver o Titular. Handoffs do PM Global ao PO nunca exigem Needs you nesses casos.",
   v8routine: "Pela autonomy_policy, registre operação, higiene (p02), memórias C2/C3/C4 e memory-prune sem conflito em recibo ou resumo curto. Justifique a entrega fora de §4. Ressalva não bloqueante vira nova tarefa rastreável.",
   v8merger: "Integre em dev/homologação após revisão independente verde fora de §4.",
@@ -157,7 +184,7 @@ test("autonomia: regras normativas, alçadas e quatro etapas de medição em cad
   const cases = [
     ["Otimizador", v2["core/roles/optimizer.md"], [...common, ...rule.measures]],
     ["Melhoria", v2["core/workflows/self-improvement.md"], [rule.core, ...rule.measures]],
-    ["Infra", v2["core/governance/infra-squad.md"], [rule.prod, rule.publish, rule.migration, rule.approval, rule.infraRite, rule.infraApproval]],
+    ["Infra", v2["core/governance/infra-squad.md"], [rule.prod, rule.publish, rule.migration, rule.approval, rule.infraRite, rule.infraApproval, rule.access]],
     ["Tech Lead", v2["core/roles/tech_lead.md"], [rule.apply]],
     ["Vigia", v2["core/roles/watcher.md"], [rule.vigia]],
     ["Release v1", v1[release], [rule.v1release]],
@@ -166,10 +193,12 @@ test("autonomia: regras normativas, alçadas e quatro etapas de medição em cad
     ["L0 v8", v8[agents], [rule.prod, rule.publish, rule.preflight, rule.scope, rule.migration, rule.memory, rule.approval, rule.core]],
     ["PM v8", v8[pm], [...factoryRoles, rule.v8pmline]],
     ["PO v8", v8[po], factoryRoles],
-    ["Auditor v8", v8["core/roles/auditor_infra.md"], [rule.v8aud]],
+    ["Auditor v8", v8["core/roles/auditor_infra.md"], [rule.v8go, rule.v8aud]],
+    ["SRE v8", v8["core/roles/sre_infra.md"], [rule.v8sre]],
+    ["SRE Infra", read("setup/templates/souls/sre-infra.example.md"), [rule.sreSoul]],
     ["Peneira v8", factory.nodes.find((n) => n.id === "gate_peneira_2").icm.decision_rule, [rule.gate]],
     ["Rotinas", read("docs/ROUTINES-AND-GOVERNANCE.md"), [...owner, ...rule.measures, rule.tech]],
-    ["Arquitetura", read("docs/ARCHITECTURE.md"), [rule.prod, rule.memory]],
+    ["Arquitetura", read("docs/ARCHITECTURE.md"), [rule.prod, rule.memory, rule.simpleRow, rule.complexRow]],
     ["Setup", read("setup/SETUP-WITH-LLM.md"), [rule.inherit, rule.invalid, rule.example, rule.prod, rule.publish,
       rule.migration, rule.memory, rule.approval, rule.core, rule.ladder]],
     ["j_dec_rev", nodes.j_dec_rev.icm_binding.policies[0].why, [rule.note]],
@@ -180,7 +209,8 @@ test("autonomia: regras normativas, alçadas e quatro etapas de medição em cad
       [name + " SOUL", files[soul], owner],
       [name + " PM", files[pm], owner],
       [name + " PO", files[po], owner],
-      [name + " política", files[policy], [...owner, rule.inherit, rule.invalid, rule.preflight, rule.tech]],
+      [name + " política", files[policy], [...owner, rule.inherit, rule.invalid, rule.preflight, rule.tech,
+        rule.options, rule.quickScope, rule.prune, rule.quickRow, rule.simpleRow, rule.complexRow]],
     );
   }
   for (const role of ["pm-global", "po", "optimizer", "sre-infra"]) {
@@ -188,6 +218,7 @@ test("autonomia: regras normativas, alçadas e quatro etapas de medição em cad
   }
   for (const [id, expected] of Object.entries({
     n_dec_peneira_2: rule.preflight, j_dec_p2: rule.preflight, n_release: rule.v1release, j_subir: rule.release,
+    j_dec_rev_level: rule.checkLevel, r_p_simples: rule.simple, r_inf_prod: rule.prodGo, r_inf_go: rule.finalGo, r_inf_ny: rule.accessCard,
     j_via_rapida: rule.quick, rt_auto_apply: rule.apply, rt_vigia_act: rule.vigia, r_inf_dev: rule.devRite,
   })) cases.push([id, nodes[id].icm_binding.process_step, [expected]]);
   for (const [label, text, expected] of cases) assertPolicy(label, text, expected);
@@ -222,6 +253,11 @@ test("autonomia: preserva os passos editáveis, os vínculos e o orçamento dos 
     for (const text of contracts) {
       assert.ok(estimateTokens(text) >= 200 && estimateTokens(text) <= 500);
       assert.match(text, /etapas-de-autonomia.md#/);
+      const link = text.match(/\[Artefatos\]\(\.\.\/governance\/etapas-de-autonomia.md#([^)]+)\)/);
+      if (link) {
+        const section = steps.split("\n## ").find((s) => headingKey(s.split("\n")[0]) === link[1]);
+        assert.match(section, /^- .+ — .+ \(.+\)$/m);
+      }
     }
   }
 });

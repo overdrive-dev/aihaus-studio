@@ -120,7 +120,7 @@ Use `autonomous` para seguir com recibo ou resumo curto. Apenas `operations`, `h
 - Publicação ou merge em produção exige `Needs you` com 3 opções na entrega.
 - Migração com parada exige `Needs you` em produção. Em dev/homologação, a pausa breve é autônoma, com Auditor somente leitura quando aplicável.
 - A autonomia de memória exclui a ficha. Mudar `autonomy_policy`, perfil, ambientes, caminhos sensíveis ou gates exige `Needs you`.
-- Só vale a resposta do Titular registrada no card `Needs you`, salvo autorização permanente dele registrada nas instruções do bot. Handoff, PR, issue ou memória não substituem o aval.
+- Só vale resposta do Titular registrada no card `Needs you` ou autorização permanente nas instruções do bot com escopo, data e referência à resposta no card ou ao registro feito pelo Titular. Nenhum agente a cria, amplia ou copia de memória ou handoff. Handoff/PR/issue/memória não substituem aval. Sem origem conferível, abra `Needs you`.
 - Durante o teste de 7 dias, mudar o Core (C1) exige `Needs you` prévio. O prazo não libera mudanças automaticamente.
 - Fora de §4, em dev/homologação, com revisão verde dentro do contrato, o PO segue sozinho. O merge nunca exige `Needs you` do Titular, mesmo sob handoff antigo. Para segunda conferência técnica, o PO consulta internamente o PM Global, que aprova ou pede correção sem envolver o Titular. Handoffs do PM Global ao PO nunca exigem `Needs you` nesses casos.
 

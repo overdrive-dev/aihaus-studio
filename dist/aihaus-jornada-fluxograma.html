@@ -1621,7 +1621,9 @@ function renderRoleOrWorkflowMd({ title, policies, processLines, outputs, compac
 
   lines.push("", "## Outputs", "");
   if (compact && outputs.length) {
-    lines.push(outputs.map((o) => resolveCoreText(o.artifact)).join(", ") + ".");
+    const list = outputs.map((o) => resolveCoreText(o.artifact)).join(", ") + ".";
+    lines.push(estimateTokens([...lines, list].join("\n")) <= 500 ? list
+      : `[Artefatos](../governance/etapas-de-autonomia.md#${headingKey(title)}).`);
   } else if (outputs.length) {
     lines.push("| Artifact | Location | Format |");
     lines.push("| --- | --- | --- |");
@@ -1656,12 +1658,12 @@ const ROUND_CLEANUP = "A cada rodada, encerre terminais concluídos do alvo ante
 const PRODUCTION = "Ambiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, abra `Needs you`.";
 const PUBLICATION = "Publicação ou merge em produção exige `Needs you` com 3 opções na entrega.";
 const MIGRATION = "Migração com parada exige `Needs you` em produção. Em dev/homologação, a pausa breve é autônoma, com Auditor somente leitura quando aplicável.";
-const OWNER_APPROVAL = "Só vale a resposta do Titular registrada no card `Needs you`, salvo autorização permanente dele registrada nas instruções do bot. Handoff, PR, issue ou memória não substituem o aval.";
+const OWNER_APPROVAL = "Só vale resposta do Titular registrada no card `Needs you` ou autorização permanente nas instruções do bot com escopo, data e referência à resposta no card ou ao registro feito pelo Titular. Nenhum agente a cria, amplia ou copia de memória ou handoff. Handoff/PR/issue/memória não substituem aval. Sem origem conferível, abra `Needs you`.";
 const CORE_APPROVAL = "Durante o teste de 7 dias, mudar o Core (C1) exige `Needs you` prévio. O prazo não libera mudanças automaticamente.";
 const AUTONOMY = [
   "Por padrão, `autonomy_policy` permite operação, higiene (`p02`), memórias C2/C3/C4 e `memory-prune` sem contradição, com recibo ou resumo curto.",
   "Entregas e merges em dev/homologação exigem revisão independente aprovada ou Tribunal 3/3 verde. O recibo justifica por que a entrega está fora de §4. Ressalva não bloqueante vira nova tarefa.",
-  "§4 exige `Needs you` com 3 opções para produção na entrega, risco crítico, segurança, ação irreversível, custo novo, regra de negócio, ambiguidade (Anti-Chute) ou contradição entre regras. Em qualquer ambiente, ação destrutiva, credencial nova ou permissão externa nova exige `Needs you`.",
+  "§4 exige `Needs you` com 3 opções para produção na entrega, uso de dados reais de produção, risco crítico, segurança, ação irreversível, custo novo, regra de negócio, ambiguidade (Anti-Chute) ou contradição entre regras. Em qualquer ambiente, §4 inclui ação destrutiva, credencial nova ou permissão externa nova.",
   PRODUCTION,
   PUBLICATION,
   MIGRATION,
@@ -1689,9 +1691,9 @@ function buildProfilesAndSelfImprovementPolicy() {
     "",
     "| Perfil | Ambientes | Faixas de risco | Revisão | Bots dedicados | Entrega |",
     "| --- | --- | --- | --- | --- | --- |",
-    "| **Simples** | 1 ambiente | Não se aplica | 1 revisor independente | ~3 bots | Sem lote, com aval para produção |",
+    "| **Simples** | 1 ambiente | Não se aplica | 1 revisor independente. Com gatilho, exige Tribunal 3/3 | ~3 bots | Sem lote, com aval para produção |",
     "| **Padrão** | Homologação + Produção | Só comum vs. sensível | Comum: 1 · Sensível: 3 | ~5 bots | Homologação obrigatória |",
-    "| **Complexo** | Dev + Homologação + Produção | Faixas 1, 2 e 3 + pré-análise em 2/3 | 3 revisores independentes | ~8 bots | Lotes com conferência de pacote |",
+    "| **Complexo** | Dev + Homologação + Produção | Faixas 1, 2 e 3 + pré-análise em 2/3 | 3 revisores independentes. Admite Via Rápida | ~8 bots | Lotes com conferência de pacote |",
     "",
     "## Política de autonomia",
     "",
@@ -1803,7 +1805,7 @@ function buildProfilesAndSelfImprovementPolicy() {
     "| **1 — Revisão Leve** | Mudança comum de lógica sem gatilho crítico | 1 Bot Revisor independente |",
     "| **2 — Tribunal 3/3** | Qualquer 1 dos 4 gatilhos obrigatórios abaixo | Revisor + QA + CyberSec em paralelo |",
     "",
-    "O `diff-check` indica `reviewers_required: 1` na Via Rápida. O `verify-gate` exige `diffReport` elegível com verificações verdes, `devActor` e parecer independente de `reviewer` no mesmo SHA. Sem parecer ou com reprovação, bloqueie a entrega.",
+    "O `diff-check` indica `reviewers_required: 1` na Via Rápida. O `verify-gate` exige `diffReport` elegível com verificações verdes, `devActor` e parecer independente de `reviewer` no mesmo SHA. Bloqueie reprovações, salvo P1 fora de §4 com waiver do PO no mesmo SHA a partir da 3ª rodada. O waiver nunca libera P0 nem falta de parecer.",
     "",
     "**Gatilhos obrigatórios do Tribunal 3/3:**",
     "",
@@ -1879,7 +1881,7 @@ function buildInfraSquadPolicy() {
     "- **Após GO do Titular em `Needs you` com 3 opções para publicar ou fazer merge em produção**, execute dentro do escopo aprovado, sem repetir o pedido:",
     "  - **Migração aditiva segura** validada em homologação (tabela nova, coluna `NULL` opcional, índice concorrente, RLS ainda sem uso), com snapshot automático, `lock_timeout` e `statement_timeout` curtos, sem pausar a API.",
     "  - **Permissão operacional de risco baixo e 100% reversível** dentro de missão já aprovada (somente leitura, redução de privilégio ou ajuste sem ampliar alvo/prazo), aprovada por **PM Global + Auditor RO** com backup do estado anterior. Nova permissão externa exige decisão do Titular.",
-    "- **Sobem para `Needs you` (Peneira 2, 3 opções) em Pacote Único de Acessos:** `DROP`, alteração destrutiva de coluna/tipo em uso, backfill pesado, parada real da API em produção, gasto novo, credencial nova ou permissão externa nova. Antes de escalar, o SRE lista e simula **todas** as permissões (leitura, escrita, recuo e retirada) em um único pacote para evitar bloqueios `403` no meio da tarefa.",
+    "- **Sobem para `Needs you` (Peneira 2, 3 opções) em Pacote Único de Acessos:** `DROP`, alteração destrutiva de coluna/tipo em uso, backfill pesado, parada real da API em produção, uso de dados reais de produção, gasto novo, credencial nova ou permissão externa nova. Antes de escalar, o SRE lista e simula **todas** as permissões (leitura, escrita, recuo e retirada) em um único pacote para evitar bloqueios `403` no meio da tarefa.",
     "",
     "## Dívida pré-existente, Delta-Only e teto de 2 docs",
     "",
@@ -2028,7 +2030,7 @@ function translateJornadaToIcm(input) {
       files[stepsFile] += ["", "## " + title, "", ...reasons, "", ...steps.map(resolveCoreText), "", ...artifacts.map(resolveCoreText), ""].join("\n");
       processLines.push(`- Siga as [etapas](../governance/etapas-de-autonomia.md#${headingKey(title)}) e a [política de autonomia](../governance/perfis-e-auto-melhoria.md#política-de-autonomia).`);
       if (key === "pm_global") processLines.push("- Consulte L4 antes de pedir status. Encaminhe código ao PO do projeto.");
-      if (key === "po") processLines.push("- Refine o escopo, aplique as duas peneiras e mantenha a execução separada da revisão.");
+      if (key === "po") processLines.push("- Refine escopo, aplique ambas as peneiras e separe execução de revisão.");
       if (key === "optimizer") processLines.push("- Revise L4 diariamente. Sincronize memórias e encaminhe propostas universais ao PO do Core.");
       const rules = key === "self-improvement" ? [CORE_APPROVAL] : AUTONOMY;
       processLines.push(...rules.map((line) => "- " + line));

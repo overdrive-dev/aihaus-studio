@@ -22,14 +22,11 @@ export function validateAutonomyConfig(config) {
     for (const key of Object.keys(scope)) {
       if (key !== "autonomy_policy" && policyName.test(key)) issue(prefix + key, "Use autonomy_policy.");
     }
-    if (rule.properties.projects === false && Object.hasOwn(scope, "projects")) {
-      issue(prefix + "projects", "Declare projetos em organizations[].projects.");
-    }
     if (Object.hasOwn(scope, "autonomy_policy")) {
       const block = scope.autonomy_policy;
       const location = prefix + "autonomy_policy";
       if (!rule.properties.autonomy_policy || !block || typeof block !== "object" || Array.isArray(block)) {
-        issue(location, "Use um objeto na raiz ou no projeto.");
+        issue(location, "Use um objeto na raiz ou em organizations[].projects[].");
       } else {
         for (const [key, value] of Object.entries(block)) {
           if (!Object.hasOwn(fields, key) || (fields[key].const ? value !== fields[key].const : !mode.enum.includes(value))) {
@@ -41,7 +38,7 @@ export function validateAutonomyConfig(config) {
     }
     for (const key of ["organizations", "projects"]) {
       if (!rule.properties[key] || !Object.hasOwn(scope, key)) continue;
-      const items = key === "projects" ? schema.$defs.projects.items : schema.properties.organizations.items;
+      const items = rule.properties[key].items ?? schema.$defs.projects.items;
       if (!Array.isArray(scope[key])) issue(prefix + key, "Esperada uma lista.");
       else scope[key].forEach((item, i) => check(item, items, `${prefix}${key}[${i}]`));
     }

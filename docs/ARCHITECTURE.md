@@ -52,9 +52,9 @@ A [guarda do host](ROUTINES-AND-GOVERNANCE.md#capacidade-do-host) reaproveita a 
 
 | Perfil | Ambientes | Faixas de risco | Revisão | Bots dedicados | Entrega |
 | --- | --- | --- | --- | --- | --- |
-| **Simples** | 1 ambiente | Não se aplica | 1 revisor independente | ~3 bots | Sem lote, com aval para produção |
+| **Simples** | 1 ambiente | Não se aplica | 1 revisor independente. Com gatilho, exige Tribunal 3/3 | ~3 bots | Sem lote, com aval para produção |
 | **Padrão** | Homologação + Produção | Só comum vs. sensível | Comum: 1 · Sensível: 3 | ~5 bots | Homologação obrigatória |
-| **Complexo** | Dev + Homologação + Produção | Faixas 1, 2 e 3 + pré-análise em 2/3 | 3 revisores independentes | ~8 bots | Lotes com conferência de pacote |
+| **Complexo** | Dev + Homologação + Produção | Faixas 1, 2 e 3 + pré-análise em 2/3 | 3 revisores independentes. Admite Via Rápida | ~8 bots | Lotes com conferência de pacote |
 
 Ambiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, abra `Needs you`.
 

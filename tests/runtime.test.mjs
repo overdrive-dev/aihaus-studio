@@ -778,6 +778,7 @@ test("verify-gate: Via Rápida exige elegibilidade e parecer independente verde 
     [{ verdicts: [{ ...reviewer, findings: [{ severity: "P0" }] }] }, "blocking_findings"],
     [{ cycle: 3, waiver: { approved_by: "po", sha },
       verdicts: [{ ...reviewer, verdict: "fail", findings: [{ severity: "P0" }] }] }, "blocking_findings"],
+      [{ cycle: 3, waiver: { approved_by: "po", sha }, verdicts: [] }, "missing_verdict"],
     [{ verdicts: [{ ...reviewer, sha: "b".repeat(40) }] }, "verdict_sha_mismatch"],
     [{ verdicts: [{ ...reviewer, sha: undefined }] }, "verdict_sha_mismatch"],
     [{ verdicts: [{ ...reviewer, verdict: undefined }] }, "invalid_verdict"],
@@ -788,6 +789,10 @@ test("verify-gate: Via Rápida exige elegibilidade e parecer independente verde 
     assert.ok(result.violations.some((v) => v.code === code), code);
   }
   assert.equal(verifyGate(gate).status, "pass");
+  const waived = { ...gate, waiver: { approved_by: "po", sha },
+    verdicts: [{ ...reviewer, verdict: "fail", findings: [{ severity: "P1" }] }] };
+  assert.equal(verifyGate({ ...waived, cycle: 2 }).status, "fail");
+  assert.equal(verifyGate({ ...waived, cycle: 3 }).status, "pass_with_notes");
   assert.equal(verifyGate({ ...gate, verdicts: [{ ...reviewer, findings: [{ severity: "P2" }] }] }).status, "pass_with_notes");
 });
 

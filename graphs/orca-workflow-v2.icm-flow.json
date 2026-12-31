@@ -776,7 +776,7 @@
                 "why": "Garantir nível proporcional ao diff real e subir automaticamente se tocar área sensível ou exceder limite."
               }
             ],
-            "process_step": "O diff real pode exigir revisão comum ou Tribunal 3/3. A Via Rápida exige testes verdes e 1 revisor independente.",
+            "process_step": "O script zero-IA lê os arquivos e as linhas do diff real e pode subir o nível para revisão comum ou Tribunal 3/3. A Via Rápida exige testes verdes e 1 revisor independente.",
             "output_artifact": {
               "artifact": "Classificação final de revisão",
               "location": "Estado externo L4",
