@@ -100,12 +100,16 @@ function memoryReport({ projects, rejected }, now, sources) {
 const silent = new Set(["queue_deadlock", "queue_freeze", "ghost_doing", "idle_chat_no_outcome", "worker_silent",
   "worker_exited", "decision_candidate", "waiting_item", "hold_expired", "hold_recovered"]);
 
-function finding({ rule_id, target_id, elapsed_minutes, since, updated_at, failed_at }, projects) {
+function finding({ rule_id, target_id, elapsed_minutes, since, updated_at, failed_at, count, code, autonomy_action }, projects) {
   if (rule_id === "invalid_profile" && /^[\w.\[\]$-]+$/.test(target_id)) return { rule_id, target_id };
   const pattern = rule_id === "hold_recovered" || rule_id === "hold_expired" ? /^[\w:.-]+\/[\w:.-]+$/ : /^[\w:.-]+$/;
   const id = rule_id === "disk_low" ? projectId(target_id) ?? projects.find((p) => p.id === target_id)?.report_id ?? null :
     typeof target_id === "string" && pattern.test(target_id) ? target_id : null;
   const result = { rule_id, target_id: id };
+  if (rule_id === "containers_stopped" || rule_id === "container_restart" || rule_id === "container_unlimited") {
+    Object.assign(result, { code, autonomy_action });
+    if (count !== undefined) result.count = count;
+  }
   if (number(failed_at) !== null) result.failed_at = failed_at;
   if (number(elapsed_minutes) !== null) result.elapsed_minutes = elapsed_minutes;
   if (number(since ?? updated_at) !== null) result.since = since ?? updated_at;
@@ -113,7 +117,7 @@ function finding({ rule_id, target_id, elapsed_minutes, since, updated_at, faile
 }
 
 const sourceCodes = new Set(["ETIMEDOUT", "ENOENT", "offline", "not_configured", "invalid_json", "read_failed",
-  "incomplete", "scope", "cursor", "bot_failed", "read_limit", "invalid_project"]);
+  "incomplete", "scope", "cursor", "bot_failed", "read_limit", "invalid_project", "container_limit", "inspect_failed"]);
 
 function telemetrySources(observed, sources) {
   for (const key of ["cpu", "ram", "processes", "docker", "queue", "disk", "orca", "worktrees", "workers", "bots", "items", "reads"]) {
@@ -170,6 +174,9 @@ export function optimizerReport({ profile, stateFile, watchdogFile, specDir, now
   telemetrySources(observed, sources);
   const host = observed?.host;
   const orca = observed?.orca;
+  const containers = { running: number(host?.containers_running), inspected: number(host?.containers?.inspected),
+    marked: number(host?.containers?.marked), skipped: number(host?.containers?.skipped),
+    stopped_over_24h: number(host?.containers?.stopped_over_24h) };
   function metric(key, value) {
     if (sources[key].status !== "ok") return null;
     if (value === null) sources[key].status = "unavailable";
@@ -203,6 +210,6 @@ export function optimizerReport({ profile, stateFile, watchdogFile, specDir, now
     summary_line: `${status} cpu=${cpu_percent} ram=${ram_percent} capacity=${capacity} bottlenecks=${active.length} silent_waits=${silent_waits.length} suggestion=${calibration.suggestion}`,
     capacity: { cpu_percent, ram_percent, max: limits.max_cpu_percent === limits.max_ram_percent ? limits.max_cpu_percent : null,
       max_cpu_percent: limits.max_cpu_percent, max_ram_percent: limits.max_ram_percent, state: capacity },
-    parallelism, calibration, bottlenecks, silent_waits, memory, specs, sources, model_calls: 0, network_calls: 0,
+    containers, parallelism, calibration, bottlenecks, silent_waits, memory, specs, sources, model_calls: 0, network_calls: 0,
   };
 }
