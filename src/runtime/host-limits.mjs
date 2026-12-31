@@ -27,8 +27,8 @@ function fields(input, rules, defaults = {}, name = "host_limits") {
       result[key] = null;
       continue;
     }
-    const valid = rule.type === "string" ? typeof value === "string" && value.trim() :
-      (rule.type === "number" ? Number.isFinite(value) : Number.isSafeInteger(value)) &&
+    const valid = rule.type.includes("string") ? typeof value === "string" && value.trim() :
+      (rule.type.includes("number") ? Number.isFinite(value) : Number.isSafeInteger(value)) &&
         value >= rule.minimum && (rule.maximum === undefined || value <= rule.maximum);
     if (!valid) throw new Error(field + " inválido.");
     result[key] = value;
@@ -39,6 +39,11 @@ function fields(input, rules, defaults = {}, name = "host_limits") {
 export function hostLimits(profile = {}) {
   if (!profile || typeof profile !== "object" || Array.isArray(profile)) throw new Error("--profile inválido.");
   const limits = fields(profile.host_limits === undefined ? {} : profile.host_limits, schema.properties);
+  const command = limits.orca_command;
+  if (command && (command !== command.trim() || /["\x00-\x1f]|\s-[^\s]/.test(command) ||
+      (!/[\\/]/.test(command) && /\s/.test(command)))) {
+    throw new Error("host_limits.orca_command exige um único executável sem argumentos.");
+  }
   if (limits.resume_percent >= Math.min(limits.max_cpu_percent, limits.max_ram_percent)) {
     throw new Error("resume_percent deve ser menor que max_cpu_percent e max_ram_percent.");
   }
@@ -69,7 +74,7 @@ export function sampleHost({ system = os, platform = process.platform, run = exe
   return { at: now(), cpu, ram };
 }
 
-function cpuDelta(first, last) {
+export function cpuDelta(first, last) {
   if (!first.cpu || !last.cpu || first.cpu.length !== last.cpu.length) return null;
   let total = 0;
   let idle = 0;

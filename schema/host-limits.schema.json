@@ -12,6 +12,10 @@
     "worker_cost": { "$ref": "#/$defs/cost", "default": { "cpu": 5, "ram": 4 } },
     "max_heavy_tests": { "type": ["integer", "null"], "minimum": 1, "default": null },
     "max_workers": { "type": ["integer", "null"], "minimum": 1, "default": null },
+    "worker_silent_minutes": { "type": "integer", "minimum": 1, "default": 25 },
+    "waiting_item_hours": { "type": "integer", "minimum": 1, "default": 4 },
+    "idle_worktree_minutes": { "type": "integer", "minimum": 1, "default": 120 },
+    "orca_command": { "type": ["string", "null"], "pattern": "\\S", "default": null },
     "state_file": { "type": "string", "pattern": "\\S", "default": "host-state.json" }
   },
   "$defs": {

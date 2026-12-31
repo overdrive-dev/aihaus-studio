@@ -7,6 +7,10 @@
 4. **Rotinas (Piloto Ativo):** use `cron` (Linux/macOS) ou Task Scheduler (Windows) chamando scripts zero-IA primeiro e invocando o agente em modo não interativo apenas quando houver alerta real ou horário do boletim/Otimizador.
 5. **Backup de modelos:** configure modelos primário e alternativos por agente seguindo `~/.aihaus-agency/model-hierarchy.json`. Se a cota esgotar em papel `critical`, não rebaixe o esforço — alerte o Titular.
 
+## Vigia do host
+
+Agende uma única [coleta por host](../../docs/ROUTINES-AND-GOVERNANCE.md#coleta-do-vigia) a cada 15 min, com timeout de 120 s. Execute `aihaus-studio watchdog --collect --profile "<perfil.json>" --state-file "<privado>/watchdog-state.json" --precheck`. Somente a saída 0 deve acordar o agente para ler `last_alerts`. Sem Orca, os sinais do host continuam disponíveis. Deixe `--collect` fora dos Vigias por projeto.
+
 ## Papel opcional de observabilidade
 Use o [papel `watcher`](../templates/souls/watcher.example.md) no PO com precheck sem IA. Crie um agente dedicado por organização somente se a observabilidade estiver habilitada em `org_watcher_bot`.
 

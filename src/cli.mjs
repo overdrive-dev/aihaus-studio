@@ -24,6 +24,7 @@ import { resolveModel, validateModelHierarchy } from "./runtime/model-resolver.m
 import { validateObservabilityConfig } from "./runtime/observability.mjs";
 import { scanMemory } from "./runtime/memory-prune.mjs";
 import { checkWorktreeCapacity, runWatchdog } from "./runtime/watchdog.mjs";
+import { collectTelemetry } from "./runtime/telemetry.mjs";
 import { checkHostCapacity, hostLimits } from "./runtime/host-limits.mjs";
 import { manageHold } from "./runtime/holds.mjs";
 import { heavyRun } from "./runtime/heavy-run.mjs";
@@ -43,11 +44,11 @@ function parseArgs(argv) {
   for (let i = start; i < argv.length; i += 1) {
     const token = argv[i];
     if (!token.startsWith("--")) {
-      if (["heavy-run", "hold"].includes(cmd)) subcmd = token || "<vazio>";
+      if (["heavy-run", "hold", "watchdog"].includes(cmd)) subcmd = token || "<vazio>";
       continue;
     }
     if ((["diff-check", "p02"].includes(cmd) && token.startsWith("--config=")) ||
-        (cmd === "watchdog" && /^--(?:config|worktree|repo|profile|reserve)=/.test(token)) ||
+        (cmd === "watchdog" && /^--(?:config|worktree|repo|profile|reserve|state-file|collect-input)=/.test(token)) ||
         (["heavy-run", "hold"].includes(cmd) && token.includes("="))) {
       const index = token.indexOf("=");
       flags[token.slice(2, index)] = token.slice(index + 1);
@@ -55,7 +56,7 @@ function parseArgs(argv) {
     }
     const key = token.slice(2);
     const next = argv[i + 1];
-    if (!next || next.startsWith("--")) {
+    if (!next || next.startsWith("--") || (cmd === "watchdog" && ["precheck", "dry-run", "collect", "hygiene"].includes(key))) {
       flags[key] = true;
     } else {
       flags[key] = next;
@@ -94,8 +95,8 @@ function readProjectConfig(file, option = "--config") {
   }
 }
 
-function hostOptions(flags) {
-  const limits = hostLimits(readProjectConfig(flags.profile, "--profile"));
+function hostOptions(flags, profile = readProjectConfig(flags.profile, "--profile")) {
+  const limits = hostLimits(profile);
   const stateFile = path.resolve(path.dirname(flags.profile), limits.state_file);
   if (stateFile === path.resolve(flags.profile)) throw new Error("state_file deve ser separado do perfil.");
   return { stateFile, limits };
@@ -554,10 +555,27 @@ export async function main(argv) {
     }
 
     if (cmd === "watchdog") {
-      const options = ["worktree", "repo", "config", "profile", "reserve", "precheck", "input", "state-file", "cooldown-minutes", "now", "dry-run", "hygiene"];
+      const options = ["worktree", "repo", "config", "profile", "reserve", "precheck", "input", "state-file", "cooldown-minutes", "now", "dry-run", "hygiene", "collect", "collect-input"];
       const unknown = Object.keys(flags).find((key) => !options.includes(key));
       if (subcmd || unknown !== undefined) throw new Error(`Opção desconhecida do watchdog: ${subcmd ?? "--" + unknown}`);
-      if (["worktree", "repo", "config", "profile", "reserve"].some((key) => flags[key] !== undefined)) {
+      let observed;
+      if (flags["collect-input"] !== undefined && !flags.collect) throw new Error("--collect-input exige --collect.");
+      if (flags.collect) {
+        if (["worktree", "repo", "config", "reserve", "input", "hygiene"].some((key) => flags[key] !== undefined) ||
+            typeof flags["state-file"] !== "string" || !flags["state-file"].trim()) {
+          throw new Error("Uso: watchdog --collect --profile <perfil.json> --state-file <estado.json> [--collect-input <bruto.json>]");
+        }
+        const profile = readProjectConfig(flags.profile, "--profile");
+        const { stateFile } = hostOptions(flags, profile);
+        const input = flags["collect-input"] === undefined ? undefined : readProjectConfig(flags["collect-input"], "--collect-input");
+        if (input !== undefined && (!input || typeof input !== "object" || Array.isArray(input))) throw new Error("--collect-input inválido.");
+        const files = [flags.profile, stateFile, flags["state-file"], flags["collect-input"]].filter(Boolean)
+          .map((file) => process.platform === "win32" ? path.resolve(file).toLowerCase() : path.resolve(file));
+        if (new Set(files).size !== files.length) throw new Error("Use arquivos separados para perfil, estados e coleta.");
+        if (flags.now && !Number.isFinite(Date.parse(flags.now))) throw new Error("--now inválido.");
+        observed = collectTelemetry({ profile, stateFile, input, dryRun: Boolean(flags["dry-run"]),
+          now: flags.now ? () => Date.parse(flags.now) : Date.now });
+      } else if (["worktree", "repo", "config", "profile", "reserve"].some((key) => flags[key] !== undefined)) {
         if (flags.precheck || flags.input || flags["state-file"] || (flags.profile !== undefined && flags["dry-run"])) {
           throw new Error("Use a guarda de worktree separadamente do Vigia periódico.");
         }
@@ -576,9 +594,9 @@ export async function main(argv) {
       const snapshot = flags.input ? readGraph(flags.input) : null;
       const res = runWatchdog({
         stateFile: flags["state-file"] || null,
-        snapshot,
+        snapshot, observed,
         cooldownMinutes: flags["cooldown-minutes"] ? Number(flags["cooldown-minutes"]) : 60,
-        now: flags.now || new Date().toISOString(),
+        now: flags.now || observed?.collected_at || new Date().toISOString(),
         dryRun: Boolean(flags["dry-run"]),
       });
       print(res);
@@ -715,6 +733,7 @@ export async function main(argv) {
         "model-resolve --hierarchy <file.json> --role <role> --input <state.json>",
         "memory-prune --repo <dir> [--org-dir <dir>] [--core-dir <dir>] [--precheck]",
         "watchdog (--state-file <file.json> | --input <snapshot.json>) [--dry-run] [--cooldown-minutes 60] [--precheck]",
+        "watchdog --collect --profile <perfil.json> --state-file <estado.json> [--collect-input <bruto.json>] [--dry-run] [--precheck]",
         "watchdog --worktree <diretório existente> [--repo <repo>] [--config <project-config.json>] [--profile <perfil.json> [--reserve worker]]",
         "heavy-run --profile <perfil.json> --command <comando> [--config <ficha>] [--wait-minutes 30] [--priority card-dev]",
         "hold --profile <perfil.json> --operation <set|wait|recheck|release|status> [--reason <motivo>] [--id <id>] [--session <sessão>] [--task <tarefa>] [--expires-minutes 120] [--scope all|heavy|worker] [--metric cpu|ram] [--worktree <dir>] [--repo <repo>] [--config <ficha>]",

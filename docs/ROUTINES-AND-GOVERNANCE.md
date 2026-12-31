@@ -6,7 +6,7 @@
 - **PM Global — Boletim Executivo Diário (1x/dia, 18h):** lê estado L4 sem acordar workers e entrega resumo curto.
 - **Otimizador — Auto-Análise Diária (1x/dia):** analisa surpresas Anti-Chute, voltas de revisão e gargalos; separa lição em **Projeto × Org × Core**; nunca altera o Core sozinho.
 - **Otimizador — Prune & Regras Sobrescritas (`aihaus-studio memory-prune`):** verifica teto >150 linhas, claims `stale`, exceções vencidas, duplicatas já promovidas e conflitos de precedência.
-- **Vigia Silencioso (`aihaus-studio watchdog --dry-run`, 10–30 min, 0-IA):** fica mudo em rodada limpa; resolve higiene segura em silêncio e escala só o crítico.
+- **Vigia Silencioso** roda sem IA por projeto a cada 10–30 min. Uma coleta adicional por host mede os recursos e consulta o Orca a cada 15 min.
 - **Squad Infra Sob Demanda (`SRE + Auditor RO`):** pode ser acionado já no Piloto para tarefas de projeto em Orgs com infra compartilhada (migração DB, VPS/Docker, Cloud/IAM, env, SSL ou storage); permanece em repouso fora das tarefas. *(As rotinas periódicas de madrugada/semanais continuam na Fase 2.)*
 
 ### Fase 2 (ligar após validar o 1º piloto)
@@ -15,6 +15,45 @@
 - **PO:** overview matinal (08h) e varredura residual noturna (22h).
 - **Scrum Master / Vigia:** reposição de fila/pré-buffer (10 min) e eventos do rastreador (15 min).
 - **Release Manager / Tech Lead:** esteira de lotes (5–15 min, Complexo), fila local de testes (5 min) e limpeza segura de caches do host (6h, 0 tokens).
+
+## Coleta do Vigia
+
+Use um perfil privado compartilhado, um estado do host para a fila e um arquivo distinto para o Vigia. Agende o comando abaixo uma vez por máquina, com timeout de 120 s. O coletor consulta as fontes em série, com orçamento de 60 s para comandos externos. Nos Vigias por projeto mantenha o comando sem `--collect`.
+
+```sh
+aihaus-studio watchdog --collect --profile "<perfil.json>" --state-file "<privado>/watchdog-state.json" --precheck
+```
+
+Com `--precheck`, saída 0 acorda o agente e 1 indica que nenhum alerta novo exige ação. Sem essa opção, 0 indica ausência de alerta novo e 3 indica alerta. Erros de uso saem com 2. Verifique também `status`, `last_checked_at` e `observed.sources`. Uma rodada degradada pode ficar em silêncio.
+
+O agente lê `last_alerts`, preservado quando o cooldown de 60 min suprime repetições. Avisa o PO e o Scrum Master ou encaminha a revisão ao responsável. A coleta nunca autoriza limpeza nem substitui a guarda pontual. `observed` contém a última leitura e `observed_history` guarda até 96 amostras compactas. Os blocos manuais `flow_watch`, `hygiene_watch` e `capacity_watch` permanecem intactos. Escritores devem reler o arquivo sob a trava `.lock` e gravar por troca atômica. JSON corrompido do Vigia é preservado em `.corrupt-<data>` e gera `state_corrupt`.
+
+| Sinal e fonte | Quando há alerta |
+| --- | --- |
+| CPU por diferença de contadores e RAM atual, com `vm_stat` no macOS | Uso acima de 80% sozinho é métrica. A coleta mede do início ao fim e aproveita amostras anteriores. Uma leitura curta não comprova recuperação nem retenção por CPU. |
+| Disco do `repo_path` pela guarda de disco | `disk_low` abaixo de 10 GiB. Falha de leitura registra `disk_unavailable` e valor nulo. |
+| Fila `heavy`, processos via PowerShell ou `ps` e containers via `docker ps` | Contagens informativas. A estimativa por árvore de processos exclui shells, MCP e o próprio coletor. O Docker tem timeout de 5 s e nunca é iniciado pelo Vigia. |
+| Hold de capacidade ativo com job ou sessão parada | `capacity_stuck` após 60 min de espera sob retenção. `baseline: true` indica nenhum pesado admitido em execução. |
+| Holds do host e sessões do Orca | `hold_recovered` ou `hold_expired` com sessão ainda parada. Sessão trabalhando sai da espera. Sem Orca, preserve a espera até o `release`. |
+| `worktree ps` e `orchestration worker-list` paginado | `agent_failed` por turno concluído com falha e `worker_exited` se saiu em andamento. Workers prontos, vivos e em andamento entram na contagem. |
+| Atividade do agente | `worker_silent` aos 25 min, ou 50 min com ferramenta ou filho trabalhando. Ignore monitoramento. |
+| Worktrees Git auxiliares que não estão fixadas nem arquivadas e não têm agente trabalhando | `idle_worktrees` após 120 min, em uma lista única a partir de três ociosas ou ao atingir o teto do repositório. O Tech Lead confere o inventário antes do `p02`. O ID é o SHA-256 de `worktreeId`, que contém o caminho local. |
+| `bot item list` por bot | `waiting_item` a partir de 4 h desde a atividade ou espera mais recente. Exclua adiamentos futuros. |
+| Chat de bot concluído há 30 min a 24 h sem card aberto | `decision_candidate` para revisão com confiança baixa se a última frase terminar em interrogação e contiver “aprova”, “autoriza”, “prefere”, “qual opção” ou “posso aplicar”. |
+
+Em `organizations[].projects[]`, repita `min_free_gb` e `max_worktrees` da ficha quando divergirem de 10 e 4. No mesmo volume prevalece o maior mínimo de disco livre. Esses campos do perfil servem apenas aos alertas. Para autorizar a operação use a guarda com `--config`.
+
+### Fontes e lacunas do Orca
+
+Cada fonte informa `ok`, `partial`, `unavailable`, `timeout` ou `error`, a última leitura boa e as falhas consecutivas. Sinal ausente fica `null` e não dispara seu alerta. A ausência do arquivo da fila significa fila vazia. Após três falhas seguidas de uma fonte antes funcional, `collector_degraded` avisa o PO. Docker indisponível e o limite deliberado de leituras ficam fora dessa regra.
+
+- O coletor começa por `status` local e só continua com o runtime acessível. Usa `--environment local --json`. Resposta truncada, hosts omitidos ou inventário de workers com escopo diferente de `all` tornam a fonte parcial.
+- `agent list` não fornece o resultado do turno. Ele vem de `worktree ps` ou `bot chats`. A ociosidade também é derivada, pois `workspaceStatus` não indica inatividade. O Orca não tem marcador nativo de hold.
+- Não existe listagem global de `Needs you`. `bot asks` vê só as próprias solicitações. O formato de `bot item` pode mudar. Uma falha ou listagem incompleta impede inferir a ausência de card naquele bot.
+- As listagens cortam o texto nos primeiros 200 caracteres. O coletor lê até 15 chats por rodada com `agent read --limit 3`, usa apenas os últimos 600 caracteres da última resposta do assistente como dados não confiáveis e descarta o texto. `skipped_reads` conta candidatos excedentes. Nenhum título, prompt ou mensagem integra o estado.
+- O agendador pode não receber `ORCA_CLI_COMMAND`. Nesse caso configure `orca_command` no perfil. Sem ambos, no Linux a consulta é desativada para evitar o leitor de tela homônimo.
+
+Para diagnóstico use `--dry-run` sem escrita nos dois estados. Com `--collect-input "<bruto.json>"` as fontes são substituídas pelo [exemplo sintético](../tests/fixtures/orca/clean.json). Use respostas JSON completas em `status`, `worktrees`, `bots`, páginas em `workers`, itens por nome de bot em `items` e leituras por sessão em `reads`. A simulação aceita `host_state`, `resources` por ID de hold e `disks` em bytes por projeto. Sem `--dry-run`, apenas o estado do Vigia é persistido nessa simulação.
 
 ## Capacidade do host
 
@@ -27,6 +66,8 @@ Mantenha o perfil e o estado fora do Git. Todos os projetos no mesmo host devem 
 | `cpu_window_seconds` | 60 | Janela de 1 a 120 s. Descarte pares separados por mais de 180 s. Sem histórico, meça até 15 s e complete a janela antes de reter por CPU alta. |
 | `heavy_cost`, `worker_cost` | CPU/RAM de 20/10 e 5/4 | Estimativas em pontos percentuais. Ajuste `cpu` e `ram` conforme o host. |
 | `max_heavy_tests`, `max_workers` | `null`, `null` | Limites opcionais de comandos em execução e reservas de despacho vigentes. |
+| `worker_silent_minutes`, `waiting_item_hours`, `idle_worktree_minutes` | 25, 4, 120 | Limiares de inatividade do agente, espera do item e ociosidade da worktree. |
+| `orca_command` | `null` | Caminho ou nome de um único executável confiável, sem argumentos e sem shell. Tem precedência sobre `ORCA_CLI_COMMAND`. |
 
 Para despachar um worker que vai instalar, compilar, testar em carga ou subir containers de teste, acrescente `--profile "<perfil.json>" --reserve worker` à guarda de disco. Use `--repo` somente ao criar worktree. Leitura, revisão e documentação dispensam reserva. Com perfil e sem `--reserve`, a consulta atualiza as amostras e os holds sem consumir vaga.
 

@@ -49,18 +49,19 @@ Com a autorização do Titular, ative **desde o primeiro dia** o PM Global diár
 node bin/aihaus-studio.mjs watchdog --state-file "<projeto-privado>/watchdog-state.json"
 ```
 
-Confira `persisted: true`. O arquivo começa apenas com históricos e horário de verificação. Alimente `flow_watch`, `hygiene_watch` e `capacity_watch` com o estado atual do projeto, preservando os históricos. Sem esses dados, o Vigia não detecta problemas da fila.
+Confira `persisted: true`. Alimente `flow_watch`, `hygiene_watch` e `capacity_watch` com o estado atual do projeto, preservando os históricos. Mantenha esses Vigias sem `--collect`. Agende **uma coleta por host**, com perfil privado e um arquivo do Vigia separado de `host-state.json`. Veja [sinais, fontes e limites](../../docs/ROUTINES-AND-GOVERNANCE.md#coleta-do-vigia).
 
 Antes de agendar, crie um arquivo de teste separado, em um caminho com espaços, com o conteúdo `{"hygiene_watch":{"tasks":[{"id":"piloto","status":"doing","has_active_worker":false}]}}`. Execute uma vez `node "<studio>/bin/aihaus-studio.mjs" watchdog --state-file "<pasta de teste>/watchdog-state.json" --precheck` no shell de execução (no Windows, `cmd.exe`). Exija o alerta `ghost_doing` e saída `0`. Saída `1` pode indicar tanto um estado saudável quanto falha ao carregar o script. Confira a saída e os erros antes de usar o estado real.
 
 No Bash e no PowerShell 7.3+ com passagem padrão de argumentos nativos, use aspas simples no argumento inteiro de `--precheck` e duplas nos caminhos internos. Assim o Orca recebe as aspas duplas exigidas pelo `cmd.exe`.
 
 ```sh
+orca automations create --name "Vigia do host" --bot "<po>" --trigger "*/15 * * * *" --precheck 'node "<studio>/bin/aihaus-studio.mjs" watchdog --collect --profile "<privado>/agency-profile.json" --state-file "<privado>/watchdog-state.json" --precheck' --precheck-timeout 120 --prompt "Leia last_alerts no watchdog-state.json do host e avise o responsável. Deixe a limpeza para o Tech Lead."
 orca automations create --name "Vigia - <projeto>" --bot "PO - <projeto>" --trigger "*/15 * * * *" --precheck 'node "<studio>/bin/aihaus-studio.mjs" watchdog --state-file "<projeto-privado>/watchdog-state.json" --precheck' --prompt "Trate os alertas do Vigia deste projeto"
 orca automations create --name "Revisão diária" --bot "<otimizador>" --trigger daily --prompt "Audite as sessões autorizadas e L4, confira a poda e sincronize propostas neutras com o PO do setup"
 ```
 
-No agendamento, `--precheck` só acorda o agente com saída `0`. Qualquer outro código, erro ou timeout pula a execução. Confira falhas no histórico das automações. O Otimizador roda `aihaus-studio memory-prune --repo "<repo>"` sem condicionar a auditoria diária à existência de poda.
+No agendamento, `--precheck` só acorda o agente com saída `0`. Qualquer outro código, erro ou timeout pula a execução. Confira falhas no histórico das automações e `observed.sources` na primeira rodada agendada. A presença de `ORCA_CLI_COMMAND` nesse ambiente não é garantida. Configure `host_limits.orca_command` com o executável local se necessário. No Linux, a coleta do Orca exige uma dessas configurações. O Otimizador roda `aihaus-studio memory-prune --repo "<repo>"` sem condicionar a auditoria diária à existência de poda.
 
 Deixe o alerta periódico `aihaus-studio vault check-expiry --days 14 --precheck` para a Fase 2. Para o Vault, os bots só consultam `vault list` e `vault check-expiry`. A senha mestra nunca entra no bot.
 

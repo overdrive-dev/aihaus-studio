@@ -1,0 +1,16 @@
+{
+  "status": { "result": { "runtime": { "reachable": true } } },
+  "worktrees": { "result": { "worktrees": [], "truncated": false, "hostScope": { "omittedHostIds": [] } } },
+  "workers": [{ "result": { "scope": { "source": "all" }, "workers": [] } }],
+  "bots": { "result": { "bots": [], "unreachable": [] } },
+  "items": {},
+  "reads": {},
+  "platform": "linux",
+  "processes": "1 0 init",
+  "docker": "",
+  "ram_total_gb": 16,
+  "samples": [
+    { "at": 1893499140000, "cpu": [[0, 0, 0, 0, 0]], "ram": 50 },
+    { "at": 1893499200000, "cpu": [[40, 0, 0, 60, 0]], "ram": 50 }
+  ]
+}

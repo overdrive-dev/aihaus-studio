@@ -7,5 +7,9 @@
 4. **Rotinas (Piloto Ativo):** use o scheduler local ou cron do SO chamando primeiro o script determinístico zero-IA (ex.: watchdog e `vault check-expiry --days 14`); acorde o modelo somente quando houver saída acionável.
 5. **Backup de modelos:** configure o roteador/fallback de APIs com a cadeia `1 → 2 → 3` de `~/.aihaus-agency/model-hierarchy.json` e bloqueio de piso crítico.
 
+## Vigia do host
+
+Agende uma única [coleta por host](../../docs/ROUTINES-AND-GOVERNANCE.md#coleta-do-vigia) a cada 15 min, com timeout de 120 s. Execute `aihaus-studio watchdog --collect --profile "<perfil.json>" --state-file "<privado>/watchdog-state.json" --precheck`. Somente a saída 0 deve acordar o agente para ler `last_alerts`. Sem Orca, os sinais do host continuam disponíveis. Deixe `--collect` fora dos Vigias por projeto.
+
 ## Vault local no Hermes
 - Nunca armazene valores do Vault dentro dos arquivos de memória do agente; mantenha apenas referências `vault://`.
