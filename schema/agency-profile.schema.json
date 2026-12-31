@@ -1,14 +1,16 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Autonomia opcional no perfil da agência e nas fichas de projeto",
+  "title": "Autonomia opcional na raiz e nos projetos do perfil da agência",
   "type": "object",
+  "propertyNames": { "$ref": "#/$defs/fieldName" },
   "properties": {
     "autonomy_policy": { "$ref": "#/$defs/autonomy_policy" },
-    "projects": { "$ref": "#/$defs/projects" },
+    "projects": false,
     "organizations": {
       "type": "array",
       "items": {
         "type": "object",
+        "propertyNames": { "$ref": "#/$defs/fieldName" },
         "properties": {
           "autonomy_policy": false,
           "projects": { "$ref": "#/$defs/projects" }
@@ -17,10 +19,17 @@
     }
   },
   "$defs": {
+    "fieldName": {
+      "anyOf": [
+        { "const": "autonomy_policy" },
+        { "not": { "pattern": "^[Aa][Uu][Tt][Oo][Nn][Oo][Mm][Yy]_?[Pp][Oo][Ll][Ii][Cc][Yy]$" } }
+      ]
+    },
     "projects": {
       "type": "array",
       "items": {
         "type": "object",
+        "propertyNames": { "$ref": "#/$defs/fieldName" },
         "properties": { "autonomy_policy": { "$ref": "#/$defs/autonomy_policy" } }
       }
     },

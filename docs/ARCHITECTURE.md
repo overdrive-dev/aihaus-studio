@@ -52,9 +52,13 @@ A [guarda do host](ROUTINES-AND-GOVERNANCE.md#capacidade-do-host) reaproveita a 
 
 | Perfil | Ambientes | Faixas de risco | Revisão | Bots dedicados | Entrega |
 | --- | --- | --- | --- | --- | --- |
-| **Simples** | 1 ambiente | Não se aplica | Via Rápida ou 1 revisor *(3/3 se gatilho)* | ~3 bots | Direta após limpeza |
-| **Padrão** | Homolog + Prod | Comum vs sensível | Via Rápida / 1 / 3 | ~5 bots | Homologação obrigatória |
-| **Complexo** | Dev + Homolog + Prod | Faixas 1, 2 e 3 + pré-análise em 2/3 | Via Rápida / 1 / 3 | ~8 bots | Lotes com conferência |
+| **Simples** | 1 ambiente | Não se aplica | 1 revisor independente | ~3 bots | Sem lote, com aval para produção |
+| **Padrão** | Homologação + Produção | Só comum vs. sensível | Comum: 1 · Sensível: 3 | ~5 bots | Homologação obrigatória |
+| **Complexo** | Dev + Homologação + Produção | Faixas 1, 2 e 3 + pré-análise em 2/3 | 3 revisores independentes | ~8 bots | Lotes com conferência de pacote |
+
+Ambiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, abra `Needs you`.
+
+A autonomia de memória exclui a ficha. Mudar `autonomy_policy`, perfil, ambientes, caminhos sensíveis ou gates exige `Needs you`.
 
 ## Precedência, Prune e Regras Sobrescritas
 

@@ -163,7 +163,7 @@ test("observability-validate: valida organização e projetos sem exibir dados d
   assert.equal(run("marcador-privado", 2).ok, false);
 });
 
-test("diff-check: Via Rápida <=30 ln, upgrade p/ 1 Revisor e Tribunal 3/3 nos 4 gatilhos", () => {
+test("diff-check: Via Rápida e revisão comum com 1 revisor, Tribunal 3/3 nos 4 gatilhos", () => {
   // 1. Trivial copy/docs/CSS <= 30 lines + green checks -> quick_path
   const quick = runDiffCheck({
     snapshot: {
@@ -174,7 +174,7 @@ test("diff-check: Via Rápida <=30 ln, upgrade p/ 1 Revisor e Tribunal 3/3 nos 4
     },
   });
   assert.equal(quick.level, "quick_path");
-  assert.equal(quick.reviewers_required, 0);
+  assert.equal(quick.reviewers_required, 1);
   assert.equal(quick.auto_upgraded, false);
 
   // 2. Auto-upgrade from quick_path to single_reviewer when touching JS logic
@@ -187,6 +187,7 @@ test("diff-check: Via Rápida <=30 ln, upgrade p/ 1 Revisor e Tribunal 3/3 nos 4
     },
   });
   assert.equal(single.level, "single_reviewer");
+  assert.equal(single.reviewers_required, 1);
   assert.equal(single.auto_upgraded, true);
 
   // 3. Auto-upgrade to tribunal_3_3 on sensitive path
@@ -199,6 +200,7 @@ test("diff-check: Via Rápida <=30 ln, upgrade p/ 1 Revisor e Tribunal 3/3 nos 4
     },
   });
   assert.equal(sens.level, "tribunal_3_3");
+  assert.equal(sens.reviewers_required, 3);
   assert.equal(sens.auto_upgraded, true);
   assert.ok(sens.reasons.includes("sensitive_paths"));
 
@@ -756,6 +758,37 @@ test("watchdog: fluxo, higiene, capacidade/pipeline e cooldown em dry-run", () =
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("verify-gate: Via Rápida exige elegibilidade e parecer independente verde no SHA", () => {
+  const sha = "a".repeat(40);
+  const diffReport = runDiffCheck({ snapshot: { files: [{ path: "guia.md", lines: 2 }] } });
+  const reviewer = { role: "reviewer", actor: "rev", verdict: "pass", sha };
+  const gate = { reviewLevel: "quick_path", expectedSha: sha, devActor: "dev", diffReport, verdicts: [reviewer] };
+  for (const [change, code] of [
+    [{ diffReport: null }, "quick_path_not_eligible"],
+    [{ diffReport: { ...diffReport, checks_green: false } }, "quick_path_not_eligible"],
+    [{ diffReport: { ...diffReport, level: "tribunal_3_3" } }, "quick_path_not_eligible"],
+    [{ devActor: null }, "missing_dev_actor"],
+    [{ verdicts: [] }, "missing_verdict"],
+    [{ verdicts: [{ ...reviewer, role: "qa" }] }, "missing_verdict"],
+    [{ verdicts: [{ ...reviewer, actor: " DEV " }] }, "review_not_independent"],
+    [{ verdicts: [{ ...reviewer, actor: " " }] }, "review_not_independent"],
+    [{ verdicts: [{ ...reviewer, verdict: "fail" }] }, "blocking_findings"],
+    [{ verdicts: [{ ...reviewer, findings: [{ severity: "P0" }] }] }, "blocking_findings"],
+    [{ cycle: 3, waiver: { approved_by: "po", sha },
+      verdicts: [{ ...reviewer, verdict: "fail", findings: [{ severity: "P0" }] }] }, "blocking_findings"],
+    [{ verdicts: [{ ...reviewer, sha: "b".repeat(40) }] }, "verdict_sha_mismatch"],
+    [{ verdicts: [{ ...reviewer, sha: undefined }] }, "verdict_sha_mismatch"],
+    [{ verdicts: [{ ...reviewer, verdict: undefined }] }, "invalid_verdict"],
+    [{ verdicts: [{ ...reviewer, actor: "outro", verdict: "fail" }, reviewer] }, "invalid_verdict"],
+  ]) {
+    const result = verifyGate({ ...gate, ...change });
+    assert.equal(result.ok, false, code);
+    assert.ok(result.violations.some((v) => v.code === code), code);
+  }
+  assert.equal(verifyGate(gate).status, "pass");
+  assert.equal(verifyGate({ ...gate, verdicts: [{ ...reviewer, findings: [{ severity: "P2" }] }] }).status, "pass_with_notes");
 });
 
 test("gates: verifyGate, planBundle, verifyBundle, testQueue e p02 em Git real", () => {

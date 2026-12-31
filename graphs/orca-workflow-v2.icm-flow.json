@@ -46,7 +46,7 @@
       "atlas-coreapp": "OWN:"
     },
     "review_gate_levels": [
-      "quick_path_trivial_auto_verified",
+      "quick_path_trivial_one_reviewer",
       "single_reviewer_standard",
       "tribunal_3_3_critical"
     ],
@@ -60,7 +60,8 @@
       "max_lines": 30,
       "sensitive_paths_allowed": false,
       "checks_green_required": true,
-      "independent_review_required": true
+      "independent_review_required": true,
+      "reviewers_required": 1
     },
     "tribunal_3_3_triggers": [
       "sensitive_paths_by_project",
@@ -586,7 +587,7 @@
           "id": "j_dec_p2",
           "shape": "decision",
           "label": "Depende de decisão sua?",
-          "sublabel": "Produção, risco, acesso, custo, negócio, conflito ou Core",
+          "sublabel": "Só escopo reservado · Risco, acesso, custo, negócio, conflito ou Core",
           "actor": "PO / PM",
           "actor_color": "#f59e0b",
           "profiles": [
@@ -608,7 +609,7 @@
                 "why": "Só incomodar o titular em reservas exclusivas ou regra de negócio."
               }
             ],
-            "process_step": "Aplique autonomy_policy e as reservas do Titular, inclusive dado real e publicação ou merge em produção. Fora de §4, o PO segue em dev/homologação após revisão verde e consulta apenas o PM Global se precisar de segunda conferência técnica.",
+            "process_step": "A Peneira 2 verifica apenas se o escopo solicitado envolve matéria reservada. O perfil Simples por si só não bloqueia o desenvolvimento.",
             "output_artifact": null
           }
         },
@@ -775,7 +776,7 @@
                 "why": "Garantir nível proporcional ao diff real e subir automaticamente se tocar área sensível ou exceder limite."
               }
             ],
-            "process_step": "Confere arquivos e linhas reais alteradas via script zero-IA e pode subir automaticamente de Via Rápida para 1 Revisor ou Tribunal 3/3.",
+            "process_step": "O diff real pode exigir revisão comum ou Tribunal 3/3. A Via Rápida exige testes verdes e 1 revisor independente.",
             "output_artifact": {
               "artifact": "Classificação final de revisão",
               "location": "Estado externo L4",
@@ -787,7 +788,7 @@
           "id": "j_via_rapida",
           "shape": "rule",
           "label": "Via Rápida (sem tribunal)",
-          "sublabel": "Só texto/doc/CSS ≤30 ln fora de área sensível + build/testes verdes",
+          "sublabel": "Texto/doc/CSS ≤30 ln fora de área sensível · Testes verdes + 1 revisor",
           "actor": "Dev — {{project}} · Bot",
           "actor_color": "#22c55e",
           "profiles": [
@@ -806,14 +807,14 @@
               {
                 "file": "core/governance/perfis-e-auto-melhoria.md",
                 "section": "Critérios de revisão (Via Rápida, 1 Revisor e Tribunal 3/3)",
-                "why": "Evitar custo e fila de tribunal em ajustes triviais verificados automaticamente."
+                "why": "Preservar revisão independente sem convocar Tribunal para ajustes triviais elegíveis."
               }
             ],
             "process_step": "Para copy, typo, docs ou CSS simples (≤30 linhas) fora de áreas sensíveis com build/testes verdes, dispense o Tribunal e peça revisão independente.",
             "output_artifact": {
               "artifact": "Comprovante Via Rápida",
               "location": "Estado externo L4",
-              "format": "Log curto + checks OK"
+              "format": "Log curto, checks verdes e parecer independente"
             }
           }
         },
@@ -908,7 +909,7 @@
               {
                 "file": "core/workflows/tribunal.md",
                 "section": "Process",
-                "why": "Só erro grave real trava; melhoria pequena vai para lista futura."
+                "why": "Só erro grave real trava. Melhoria pequena vira nova tarefa."
               }
             ],
             "process_step": "Aprove se não houver erro grave real. Abra nova tarefa para cada ressalva não bloqueante.",
@@ -975,7 +976,7 @@
                 "why": "Impedir alterações não aprovadas em projetos com lotes."
               }
             ],
-            "process_step": "Integre em dev/homologação após revisão independente ou Tribunal verde, com recibo e sem Needs you fora de §4, mesmo sob handoff antigo. Em produção, publicação ou merge exige Needs you com 3 opções, inclusive no Simples. Em Padrão/Complexo, respeite homologação e conferência de pacote.",
+            "process_step": "Integre em dev/homologação após revisão independente ou Tribunal verde, com recibo e sem Needs you fora de §4, mesmo sob handoff antigo. Publicação ou merge em produção exige `Needs you` com 3 opções na entrega. No Simples, peça o aval nesta etapa. Em Padrão/Complexo, respeite homologação e conferência de pacote.",
             "output_artifact": {
               "artifact": "Registro de publicação",
               "location": "Estado externo L4",
@@ -3682,7 +3683,7 @@
                 "why": "Evitar deadlock em dev/staging mantendo rigor de produção."
               }
             ],
-            "process_step": "Define se aplica modo paralelo autônomo (dev/homolog) ou 1 GO consolidado do Titular (produção). Em qualquer perfil, só se mudar a especificação ou os scripts de CI gerenciado em nuvem, confira o ensaio local antes do primeiro disparo remoto e o tratamento da imagem privada ou não reproduzível. Só aceite o CI gerenciado em nuvem como prova de merge se o hash resolvido no checkout identificar um commit com dois pais conferidos contra a base e a PR/MR. Referência simbólica não basta. Se rodou só na ponta da branch ou faltou o merge com dois pais, registre e recuse a prova. Se o ambiente de CI executa código de PR em modo privilegiado ou com acesso ao daemon de containers, trocar apenas para um usuário sem privilégios não garante isolamento. Exige (a) bloqueio explícito do acesso ao daemon e ao endpoint de metadados do ambiente ou (b) execução sem modo privilegiado e sem acesso ao daemon.",
+            "process_step": "Define se aplica modo paralelo autônomo (dev/homolog) ou 1 GO consolidado do Titular na entrega (produção). Em qualquer perfil, só se mudar a especificação ou os scripts de CI gerenciado em nuvem, confira o ensaio local antes do primeiro disparo remoto e o tratamento da imagem privada ou não reproduzível. Só aceite o CI gerenciado em nuvem como prova de merge se o hash resolvido no checkout identificar um commit com dois pais conferidos contra a base e a PR/MR. Referência simbólica não basta. Se rodou só na ponta da branch ou faltou o merge com dois pais, registre e recuse a prova. Se o ambiente de CI executa código de PR em modo privilegiado ou com acesso ao daemon de containers, trocar apenas para um usuário sem privilégios não garante isolamento. Exige (a) bloqueio explícito do acesso ao daemon e ao endpoint de metadados do ambiente ou (b) execução sem modo privilegiado e sem acesso ao daemon.",
             "output_artifact": null
           }
         },
@@ -3707,7 +3708,7 @@
                 "why": "Acompanhar em paralelo sem bloquear o início, vetando apenas nos 4 riscos objetivos."
               }
             ],
-            "process_step": "Acompanha execução em paralelo em dev/homolog; emite STOP exclusivo para perda de dados, vazamento segredo/PII, impacto em prod/vizinho ou §4 sem Titular.",
+            "process_step": "Em dev/homologação, a pausa breve é autônoma, com Auditor somente leitura em paralelo quando aplicável. Emita STOP só para perda de dados, vazamento de segredo/PII, impacto em prod/vizinho ou §4 sem Titular.",
             "output_artifact": null
           }
         },
@@ -3732,7 +3733,7 @@
                 "why": "Identificar acessos a consolidar antes da decisão do Titular."
               }
             ],
-            "process_step": "Produção exige GO do Titular. Separe migração aditiva segura com timeouts ou permissão reversível de baixo risco dos casos que exigem Pacote Único.",
+            "process_step": "Produção exige GO do Titular na entrega. Separe migração aditiva segura com timeouts ou permissão reversível de baixo risco dos casos que exigem Pacote Único, como migração com parada em produção.",
             "output_artifact": null
           }
         },
@@ -3786,7 +3787,7 @@
                 "why": "Evitar 403 no meio da execução consolidando todas as permissões antes de escalar."
               }
             ],
-            "process_step": "Simula e lista todas as permissões de leitura, escrita, recuo e retirada em um Pacote Único antes de abrir card Needs you com 3 opções.",
+            "process_step": "Simula e lista todas as permissões de leitura, escrita, recuo e retirada em um Pacote Único antes de abrir card Needs you com 3 opções. Ação destrutiva, credencial nova ou permissão externa nova exige Needs you em qualquer ambiente.",
             "output_artifact": {
               "artifact": "Pacote Único de Acessos",
               "location": "Card Needs you / L4",
@@ -5437,14 +5438,14 @@
         {
           "id": "rt_vigia_act",
           "shape": "action",
-          "label": "Resolve em silêncio",
-          "sublabel": "Fecha chat entregue / cobra agente responsável",
+          "label": "Resolve e registra em L4",
+          "sublabel": "Fecha chat entregue ou cobra responsável com registro em L4",
           "actor": "Vigia · Autônomo",
           "actor_color": "#10b981",
           "badge": null,
           "x": 190,
           "y": 670,
-          "orca_action": "Cobra Tech Lead/PO ou encerra chat ocioso já entregue",
+          "orca_action": "Cobra Tech Lead/PO ou encerra chat ocioso já entregue e registra em L4",
           "icm_binding": {
             "role": "watcher",
             "workflow": null,
@@ -5577,7 +5578,7 @@
             "role": "tech_lead",
             "workflow": "self-improvement",
             "policies": [],
-            "process_step": "Revalide os contratos ICM em isolamento com testes determinísticos e Tribunal 3/3. Compare com a baseline para consolidar ou reverter. Sem prova ou com troca ambígua, abra Needs you.",
+            "process_step": "Aplique apenas os itens aprovados pelo Titular. Revalide os contratos ICM em isolamento com testes determinísticos e Tribunal 3/3. Compare com a baseline para consolidar ou reverter. Sem prova ou com troca ambígua, abra Needs you.",
             "output_artifact": {
               "artifact": "Fluxo atualizado e validado",
               "location": "aihaus-studio",

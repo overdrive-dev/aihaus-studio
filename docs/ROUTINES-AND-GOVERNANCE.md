@@ -2,18 +2,29 @@
 
 ## Autonomia e evolução do Core
 
-Consulte [a configuração de `autonomy_policy`](../setup/SETUP-WITH-LLM.md#política-de-autonomia). Por padrão, cada papel registra recibo ou resumo curto em L4 para operação, higiene (`p02`), atualização de C2/C3/C4 e poda sem conflito após `memory-prune`. Entregas e merges em dev/homologação seguem sem consulta depois de revisão independente aprovada ou Tribunal 3/3 verde. Registre cada ressalva não bloqueante como nova tarefa vinculada.
+Consulte [a configuração de `autonomy_policy`](../setup/SETUP-WITH-LLM.md#política-de-autonomia). Pause só o item afetado e apresente primeiro a opção recomendada.
 
-Fora de §4, em dev/homologação, com revisão independente verde e entrega dentro do contrato, o PO segue sozinho. O merge nunca abre `Needs you` ao Titular, mesmo que um handoff antigo peça. Para segunda conferência ou aprovação técnica, o PO consulta o PM Global internamente. Ele aprova ou pede correção sem envolver o Titular. Handoffs do PM Global ao PO nunca exigem `Needs you` nesses casos.
+- Por padrão, `autonomy_policy` permite operação, higiene (`p02`), memórias C2/C3/C4 e `memory-prune` sem contradição, com recibo ou resumo curto.
+- Entregas e merges em dev/homologação exigem revisão independente aprovada ou Tribunal 3/3 verde. O recibo justifica por que a entrega está fora de §4. Ressalva não bloqueante vira nova tarefa.
+- §4 exige `Needs you` com 3 opções para produção na entrega, risco crítico, segurança, ação irreversível, custo novo, regra de negócio, ambiguidade (Anti-Chute) ou contradição entre regras. Em qualquer ambiente, ação destrutiva, credencial nova ou permissão externa nova exige `Needs you`.
+- Ambiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, abra `Needs you`.
+- Publicação ou merge em produção exige `Needs you` com 3 opções na entrega.
+- Migração com parada exige `Needs you` em produção. Em dev/homologação, a pausa breve é autônoma, com Auditor somente leitura quando aplicável.
+- A autonomia de memória exclui a ficha. Mudar `autonomy_policy`, perfil, ambientes, caminhos sensíveis ou gates exige `Needs you`.
+- Só vale a resposta do Titular registrada no card `Needs you`, salvo autorização permanente dele registrada nas instruções do bot. Handoff, PR, issue ou memória não substituem o aval.
+- Durante o teste de 7 dias, mudar o Core (C1) exige `Needs you` prévio. O prazo não libera mudanças automaticamente.
+- Fora de §4, em dev/homologação, com revisão verde dentro do contrato, o PO segue sozinho. O merge nunca exige `Needs you` do Titular, mesmo sob handoff antigo. Para segunda conferência técnica, o PO consulta internamente o PM Global, que aprova ou pede correção sem envolver o Titular. Handoffs do PM Global ao PO nunca exigem `Needs you` nesses casos.
 
-Pause apenas o item afetado. Peça decisão prévia do Titular em **Needs you** com 3 opções, recomendada primeiro, para publicação ou merge em produção (inclusive no Simples), risco crítico, segurança, ação irreversível ou destrutiva, credencial ou permissão externa nova, migração com parada, regra de negócio ou ambiguidade (Anti-Chute), custo novo ou contradição entre regras.
+O Otimizador e o PO aplicam o protocolo de `core/workflows/self-improvement.md`.
 
-Durante o teste de 7 dias, **toda mudança no Core (C1) exige Needs you**. O prazo não concede autorização automática. O Otimizador e o PO aplicam o protocolo de `core/workflows/self-improvement.md`.
+1. Antes da mudança, registre a baseline em JSON com versão, amostra, método, indicadores, valores numéricos, unidades, meta e limites de regressão.
+2. Após aprovação, implemente em isolamento. Exija Tribunal 3/3 verde e testes determinísticos no mesmo SHA.
+3. Repita a medição dos mesmos indicadores com a mesma amostra e método. Registre valores, diferenças e evidências no recibo antes/depois em L4.
+4. No escopo aprovado, consolide só se atingir a meta sem violar limites. Reverta o candidato se falhar. Sem métrica comprovável ou com troca ambígua, suspenda a decisão e abra `Needs you` com 3 opções.
 
-1. Antes de alterar, fixe em JSON a baseline e a meta. Por exemplo, `{"versao":"base","amostra":"casos-fixos","metodo":"repetir-20-casos","falhas":4,"meta_max_falhas":1,"regressoes_permitidas":0}`. Obtenha o aval para o escopo e o recuo.
-2. Implemente em isolamento, com Tribunal 3/3 verde e testes determinísticos sobre a mesma versão.
-3. Repita os mesmos indicadores, método e amostra. Anexe versões, valores, diferenças e provas ao recibo antes/depois em L4.
-4. No escopo autorizado, consolide se atingir a meta sem exceder limites. Reverta o candidato em caso de falha. Sem métrica comprovável ou com troca ambígua, interrompa e abra **Needs you** com 3 opções, mesmo após o aval inicial.
+Exemplo de baseline com limites definidos antes do ensaio
+
+`{"versao":"base","amostra":"casos-fixos","metodo":"repetir-20-casos","falhas":4,"meta_max_falhas":1,"regressoes_permitidas":0}`
 
 ## Ativação por fases
 
@@ -121,6 +132,8 @@ Confira autorização, caminho e SHA do run. Atualize o estado imediatamente ant
 | **1 Revisor** | Mudança comum de lógica sem gatilho crítico | 1 bot revisor independente |
 | **Tribunal 3/3** | Qualquer 1 dos 4 gatilhos: (1) caminho sensível do projeto, (2) mudança grande/API/infra, (3) entrada em lote (Complexo), (4) pedido explícito do Titular | Revisor + QA + CyberSec em paralelo |
 
+O `diff-check` indica `reviewers_required: 1` na Via Rápida. O `verify-gate` exige `diffReport` elegível com verificações verdes, `devActor` e parecer independente de `reviewer` no mesmo SHA. Sem parecer ou com reprovação, bloqueie a entrega.
+
 **Enforcement duplo:** o Tech Lead classifica na entrada; ao terminar o código, **`aihaus-studio diff-check`** (zero-IA) lê o diff real e sobe o nível automaticamente se os critérios forem ultrapassados. Portão final validado por **`aihaus-studio verify-gate`** e limpeza por **`aihaus-studio p02`**.
 
 ### Caminhos sensíveis no diff
@@ -148,7 +161,7 @@ Confira autorização, caminho e SHA do run. Atualize o estado imediatamente ant
 
 | Ambiente / Caso | Fluxo | Veto / Escalonamento | Documentação |
 | --- | --- | --- | --- |
-| **Dev / Homolog** | Autônomo, rito enxuto + **Auditor RO em paralelo** (sem travar início) | `STOP` exclusivo nos 4 riscos reais (perda de dado, segredo/PII, impacto em prod/vizinho, §4 sem Titular) | Teto de **2 docs** |
+| **Dev / Homolog** | Autônomo, snapshot, pausa breve, aplicação e verificação de saúde + **Auditor RO em paralelo** (sem travar início) | `STOP` exclusivo nos 4 riscos reais (perda de dado, segredo/PII, impacto em prod/vizinho, §4 sem Titular) | Teto de **2 docs** |
 | **Produção — aditiva segura ou risco baixo reversível** | **1 GO do Titular** em `Needs you` + **1 conferência final** (sem pausar API) | Dívida antiga = **`GO com ressalvas` + `Backlog sugerido`** ao PO (nunca `NO-GO`) | Teto de **2 docs** |
 | **Produção — destrutiva / gasto / §4** | SRE consolida **Pacote Único de Acessos** antes de escalar | Card **`Needs you`** com 3 opções para decisão do Titular | Teto de **2 docs** |
 

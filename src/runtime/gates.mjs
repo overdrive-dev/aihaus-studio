@@ -1,5 +1,5 @@
 /* Zero-LLM deterministic operational gates:
- * - verifyGate (Quick Path / 1 Reviewer / Tribunal 3/3 + Cycle 3+ PO Waiver)
+ * - verifyGate (1 reviewer for quick/common changes, Tribunal 3/3 + Cycle 3+ PO Waiver)
  * - planBundle (topological batching, migration/isolated separation, cycles)
  * - verifyBundle (strict Git commit + final tree check against approved manifest)
  * - testQueue (atomic lock FIFO per lane, prod>staging>dev-int/card-dev, 3:1 quota)
@@ -53,36 +53,35 @@ export function verifyGate({
     }
   }
 
-  if (reviewLevel === "quick_path") {
-    if (diffReport && (diffReport.level !== "quick_path" || diffReport.checks_green !== true)) {
-      violations.push({ code: "quick_path_not_eligible", diff_level: diffReport.level });
+  const quick = reviewLevel === "quick_path";
+  if (quick) {
+    if (diffReport?.level !== "quick_path" || diffReport.checks_green !== true) {
+      violations.push({ code: "quick_path_not_eligible", diff_level: diffReport?.level });
     }
-    return {
-      ok: violations.length === 0,
-      status: violations.length === 0 ? "pass" : "fail",
-      review_level: reviewLevel,
-      expected_sha: expectedSha,
-      violations,
-      notes: [],
-      model_calls: 0,
-    };
+    if (typeof devActor !== "string" || !devActor.trim()) violations.push({ code: "missing_dev_actor" });
   }
 
-  const requiredRoles = reviewLevel === "single_reviewer" ? ["reviewer"] : ["reviewer", "qa", "cybersec"];
+  const requiredRoles = quick || reviewLevel === "single_reviewer" ? ["reviewer"] : ["reviewer", "qa", "cybersec"];
   const seenActors = new Set();
-  if (devActor) seenActors.add(String(devActor).toLowerCase());
+  if (devActor) seenActors.add(String(devActor).trim().toLowerCase());
 
   const byRole = new Map();
   for (const v of verdicts) {
-    if (v.sha && expectedSha && v.sha.toLowerCase() !== expectedSha.toLowerCase()) {
+    if (quick && (!["pass", "pass_with_notes", "fail"].includes(v?.verdict) || byRole.has(v.role))) {
+      violations.push({ code: "invalid_verdict", role: v?.role });
+      continue;
+    }
+    const verdictSha = typeof v.sha === "string" ? v.sha.toLowerCase() : null;
+    if ((quick || v.sha) && verdictSha !== expectedSha?.toLowerCase()) {
       violations.push({ code: "verdict_sha_mismatch", role: v.role, sha: v.sha });
       continue;
     }
-    if (!v.actor || seenActors.has(String(v.actor).toLowerCase())) {
+    const actor = String(v.actor || "").trim().toLowerCase();
+    if (!actor || seenActors.has(actor) || (quick && typeof v.actor !== "string")) {
       violations.push({ code: "review_not_independent", role: v.role, actor: v.actor });
       continue;
     }
-    seenActors.add(String(v.actor).toLowerCase());
+    seenActors.add(actor);
     byRole.set(v.role, v);
   }
 

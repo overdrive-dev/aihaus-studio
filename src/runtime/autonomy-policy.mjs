@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 const schema = JSON.parse(readFileSync(new URL("../../schema/agency-profile.schema.json", import.meta.url), "utf8"));
 const { autonomy_policy, mode } = schema.$defs;
 const fields = autonomy_policy.properties;
+const policyName = new RegExp(schema.$defs.fieldName.anyOf[1].not.pattern);
 const defaults = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.default ?? mode.default]));
 
 // Valida o perfil para o setup. Não autoriza ações nem altera a configuração.
@@ -18,6 +19,12 @@ export function validateAutonomyConfig(config) {
       return issue(path || "$", "Esperado um objeto.");
     }
     const prefix = path ? path + "." : "";
+    for (const key of Object.keys(scope)) {
+      if (key !== "autonomy_policy" && policyName.test(key)) issue(prefix + key, "Use autonomy_policy.");
+    }
+    if (rule.properties.projects === false && Object.hasOwn(scope, "projects")) {
+      issue(prefix + "projects", "Declare projetos em organizations[].projects.");
+    }
     if (Object.hasOwn(scope, "autonomy_policy")) {
       const block = scope.autonomy_policy;
       const location = prefix + "autonomy_policy";
