@@ -340,6 +340,40 @@ test("idle_worktrees avisa pasta nova dentro da hora e a primeira passagem ao te
   assert.deepEqual(notified(1450), ["a", "d"]);
 });
 
+test("idle_worktrees mantém o aviso no teto após renovar fora dele até a atividade mudar", (t) => {
+  const { input, trees, tree, notified } = idleRounds(t);
+  const extras = [1, 2, 3].map((n) => ({ ...tree("extra" + n, "a"), isPinned: true }));
+  trees.push(...extras);
+  assert.deepEqual(notified(0), ["a", "b", "c"]);
+  trees.pop();
+  assert.deepEqual(notified(1440), ["a", "b", "c"]);
+  trees.push(extras[2]);
+  assert.deepEqual(notified(1455), []);
+  trees.pop();
+  input.worktrees.result.truncated = true;
+  trees[0].lastActivityAt++;
+  assert.deepEqual(notified(1460), ["a"]);
+  input.worktrees.result.truncated = false;
+  trees.push(extras[2]);
+  assert.deepEqual(notified(1470), ["a"]);
+});
+
+test("idle_worktrees preserva a mesma atividade durante um turno de agente", (t) => {
+  const { trees, notified } = idleRounds(t);
+  assert.deepEqual(notified(0), ["a", "b", "c"]);
+  trees[0].agents.push(agent("worker", 0));
+  assert.deepEqual(notified(15), []);
+  trees[0].agents.pop();
+  assert.deepEqual(notified(30), []);
+});
+
+test("idle_worktrees tolera recuo de até 10 s e rejeita emissão além dessa margem", (t) => {
+  const { run } = idleRounds(t);
+  assert.deepEqual(rules(run(0)), ["idle_worktrees"]);
+  for (const seconds of [1, 10]) assert.deepEqual(rules(run(-seconds / 60)), []);
+  assert.deepEqual(rules(run(-11 / 60)), ["idle_worktrees", "state_corrupt"]);
+});
+
 test("idle_worktrees preserva histórico em falha ou leitura parcial e remove saídas e atividade confirmadas", (t) => {
   const { stateFile, input, trees, notified } = idleRounds(t);
   assert.deepEqual(notified(0), ["a", "b", "c"]);
@@ -354,6 +388,10 @@ test("idle_worktrees preserva histórico em falha ou leitura parcial e remove sa
   assert.deepEqual(notified(20), []);
   assert.deepEqual(readJson(stateFile).idle_worktree_history, history);
   listing.result.truncated = false;
+  const cached = collectTelemetry({ input, now: () => ago(-25) });
+  cached.sources.worktrees.consulted = false;
+  runWatchdog({ stateFile, observed: cached });
+  assert.deepEqual(readJson(stateFile).idle_worktree_history, history);
   trees.push(removed);
   trees[1].isPinned = true;
   assert.deepEqual(notified(30), []);
@@ -485,6 +523,10 @@ test("waiting_item retira só o aviso agendado após leitura completa e conta 60
   assert.equal(run(10).observed.sources.items.status, "partial");
   assert.deepEqual(readJson(stateFile).last_alerts, original.last_alerts);
   listing.result.truncated = false;
+  input.bots.result.truncated = true;
+  assert.equal(run(12).observed.sources.bots.status, "partial");
+  assert.deepEqual(readJson(stateFile).last_alerts, original.last_alerts);
+  input.bots.result.truncated = false;
   assert.equal(run(15).status, "clean");
   assert.deepEqual(readJson(stateFile).last_alerts, [original.last_alerts[1]]);
   assert.deepEqual(readJson(stateFile).alert_history, original.alert_history);
@@ -1309,6 +1351,35 @@ test("teto de 256 KiB por memória ou spec mantém os demais arquivos", (t) => {
     assert.equal(result.specs.checked, 1);
     assert.doesNotMatch(JSON.stringify(result), /SENTINELA|watch test/);
     rmSync(path.join(folder, "SENTINELA.md"));
+  }
+});
+
+test("Otimizador inclui idle_worktrees logo após o aviso sem consumir o histórico", (t) => {
+  const { stateFile, run } = idleRounds(t);
+  assert.deepEqual(rules(run(0)), ["idle_worktrees"]);
+  const saved = readJson(stateFile);
+  for (const elapsed of [5, 20]) {
+    const report = optimizerReport({ profile: {}, watchdogFile: stateFile, now: () => ago(-elapsed), collect: () => null });
+    assert.equal(report.parallelism.worktrees.idle, 3);
+    assert.equal(report.status, "attention");
+    assert.deepEqual(report.bottlenecks, [{ rule_id: "idle_worktrees", target_id: "host" }]);
+  }
+  assert.deepEqual(readJson(stateFile), saved);
+  assert.deepEqual(rules(run(21)), []);
+});
+
+test("Otimizador recupera waiting_item quando o último lembrete vence após a amostra", (t) => {
+  const { stateFile } = files(t);
+  const input = clean();
+  bot(input, "sample", [], [{ ...waitingItem, links: [
+    { ...reminder, wakesAt: ago(-125) }, { ...reminder, wakesAt: ago(-122) },
+  ] }]);
+  const observed = collectTelemetry({ input, now: () => ago(-120) });
+  assert.deepEqual(rules(runWatchdog({ stateFile, observed })), []);
+  const report = (elapsed) => optimizerReport({ profile: {}, watchdogFile: stateFile, now: () => ago(-elapsed), collect: () => null });
+  assert.equal(report(124).status, "healthy");
+  for (const elapsed of [125, 135]) {
+    assert.deepEqual(report(elapsed).silent_waits, [{ rule_id: "waiting_item", target_id: "item", since: waitingItem.wait.at }]);
   }
 });
 

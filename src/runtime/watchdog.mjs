@@ -247,6 +247,7 @@ function evaluateCapacity(cap, nowMs, prevHistory) {
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const timestamp = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
+const clockSkewMs = 10_000;
 
 // Valide uma cópia para a avaliação. Os blocos manuais continuam com o autor original.
 function checkedState(data, invalid) {
@@ -305,7 +306,7 @@ function idleWorktreeHistory(history = {}, observed, now, invalid) {
   const current = observed.orca.worktree_activity ??
     Object.fromEntries((observed.orca.idle_worktrees ?? []).map((w) => [w.id, w.last_activity_at]));
   return Object.fromEntries(Object.entries(history).filter(([id, entry]) => {
-    if (!/^[a-f0-9]{64}$/.test(id) || !timestamp(entry?.emitted_at) || Date.parse(entry.emitted_at) > now ||
+    if (!/^[a-f0-9]{64}$/.test(id) || !timestamp(entry?.emitted_at) || Date.parse(entry.emitted_at) > now + clockSkewMs ||
         !Number.isSafeInteger(entry.last_activity_at) || entry.last_activity_at < 0 || typeof entry.at_limit !== "boolean") {
       invalid();
       return false;
@@ -380,6 +381,7 @@ function observedAlerts(observed, previous, now, invalid, idleHistory) {
       worktrees.map((w) => [w.id, w.last_activity_at, w.at_limit]));
   }
   for (const item of orca.waiting_items ?? []) {
+    if (item.wakes_at > now) continue;
     if (now - item.since >= limits.waiting_item_hours * 3600000) alert("waiting_item", item.id, { bot: item.bot, since: item.since });
   }
   for (const c of orca.decision_candidates ?? []) {
@@ -401,7 +403,7 @@ function recentAlerts(state, alerts, nowMs, checked_at, scheduled) {
     const emitted_at = a.emitted_at ?? state.alert_history?.[key]?.emitted_at ??
       state.capacity_alert_history?.[key]?.emitted_at ?? state.last_checked_at;
     const age = nowMs - Date.parse(emitted_at);
-    if (age >= -10000 && age < 3600000) recent.push({ ...a, emitted_at });
+    if (age >= -clockSkewMs && age < 3600000) recent.push({ ...a, emitted_at });
   }
   for (const { path, stage, reanchor_head, ...a } of alerts) recent.push({ ...a, emitted_at: checked_at });
   for (const a of recent) {
@@ -477,7 +479,9 @@ export function runWatchdog({
     if (persist) {
       if (observed) {
         for (const w of alerts.find((a) => a.rule_id === "idle_worktrees")?.worktrees ?? []) {
-          idleHistory[w.id] = { last_activity_at: w.last_activity_at, at_limit: w.at_limit, emitted_at: checked_at };
+          const last = idleHistory[w.id];
+          const at_limit = w.at_limit || (last?.last_activity_at === w.last_activity_at && last.at_limit);
+          idleHistory[w.id] = { last_activity_at: w.last_activity_at, at_limit, emitted_at: checked_at };
         }
         data.idle_worktree_history = idleHistory;
         data.observed = observed;

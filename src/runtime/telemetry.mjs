@@ -121,13 +121,13 @@ function inventory(trees, projects, now, limits, sources) {
         busy: Boolean(a.toolName || (Array.isArray(a.children) && a.children.some((c) => c?.state === "working"))),
       });
     }
-    if (tree.workspaceKind !== "git" || tree.isMainWorktree !== false || !time(tree.lastActivityAt) ||
-        tree.agents.some((a) => !a?.state || a.state === "working")) continue;
+    if (tree.workspaceKind !== "git" || tree.isMainWorktree !== false || !time(tree.lastActivityAt)) continue;
     // O ID nativo de worktree inclui o caminho absoluto.
     const key = typeof tree.worktreeId === "string" && tree.worktreeId && createHash("sha256").update(tree.worktreeId).digest("hex");
-    // Fixar ou arquivar a pasta não altera o par que já recebeu aviso.
+    // A pasta pode sair da lista de ociosas sem mudança em lastActivityAt.
     if (key) activity[key] = tree.lastActivityAt;
-    if (tree.isPinned !== false || tree.isArchived !== false || now - tree.lastActivityAt < limits.idle_worktree_minutes * minute) continue;
+    if (tree.isPinned !== false || tree.isArchived !== false || tree.agents.some((a) => !a?.state || a.state === "working") ||
+        now - tree.lastActivityAt < limits.idle_worktree_minutes * minute) continue;
     if (!key || !id(tree.repoId)) { sources.worktrees = partial(); continue; }
     idle.push({ id: key, repo_id: tree.repoId,
       last_activity_at: tree.lastActivityAt, at_limit: counts.get(tree.repoId) >= (repos.get(tree.repoId)?.max_worktrees ?? 4) });
@@ -415,11 +415,15 @@ export function collectTelemetry({
   const { orca_command, state_file, ...publicLimits } = limits;
   // Um lembrete pode vencer durante as consultas ou a janela de medição do host.
   const collectedAt = now();
-  const scheduled = new Set(reminders.filter((r) => r.wakesAt > collectedAt).map((r) => r.id));
+  const scheduled = new Map();
+  for (const { id, wakesAt } of reminders) {
+    if (wakesAt > collectedAt) scheduled.set(id, Math.max(scheduled.get(id) ?? 0, wakesAt));
+  }
   if (scheduled.size) {
-    if (orca.waiting_items) orca.waiting_items = orca.waiting_items.filter((item) => !scheduled.has(item.id));
+    // O Otimizador pode reavaliar a amostra depois do último despertar.
+    for (const item of orca.waiting_items ?? []) if (scheduled.has(item.id)) item.wakes_at = scheduled.get(item.id);
     // Só uma leitura completa pode cancelar avisos pendentes de rodadas anteriores.
-    if (sources.items.status === "ok" && sources.bots.status === "ok") orca.scheduled_item_ids = [...scheduled];
+    if (sources.items.status === "ok" && sources.bots.status === "ok") orca.scheduled_item_ids = [...scheduled.keys()];
   }
   return {
     collected_at: new Date(collectedAt).toISOString(),
