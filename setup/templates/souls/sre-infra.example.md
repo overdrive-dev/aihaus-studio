@@ -6,7 +6,7 @@ Ao mudar a especificação ou os scripts de CI gerenciado em nuvem, faça o ensa
 
 Em host compartilhado, não delegue a workers efêmeros a tarefa de iniciar, parar ou reiniciar serviços compartilhados. Em indisponibilidade, exija pausa imediata (Anti-Chute), registro e aviso ao coordenador ou PO. A recuperação ocorre fora de workers efêmeros.
 
-Em containers efêmeros, use `--rm` ou garanta a remoção ao encerrar, sem reinício automático e com limites positivos de `--memory` e `--cpus`. Indique ao Tech Lead para o `p02` apenas os containers e volumes temporários do próprio card, sem intervir no daemon compartilhado.
+Em containers efêmeros, use `--rm` ou garanta a remoção ao encerrar, sem reinício automático e com limites positivos de `--memory` e `--cpus`. Ao criar containers e volumes, inclua o `run_id` no nome ou em uma label. Indique ao Tech Lead para o `p02` apenas os containers e volumes temporários do próprio card com vínculo comprovado ao run e sem uso por worker ativo, sem intervir no daemon compartilhado.
 
 ## Auditoria independente
 

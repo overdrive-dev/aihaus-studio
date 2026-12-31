@@ -100,13 +100,14 @@ function renderRoleOrWorkflowMd({ title, policies, processLines, outputs }) {
 const SHARED_HOST = "Em host compartilhado, o worker efêmero nunca inicia, para ou reinicia um daemon ou serviço compartilhado. Se estiver indisponível ou cair, pause imediatamente (Anti-Chute), registre a indisponibilidade e escale ao coordenador ou PO sem tentar religar.";
 const HOST_DISPATCH = "Em host compartilhado, proíba o worker efêmero de iniciar, parar ou reiniciar serviços compartilhados. Em queda ou indisponibilidade, exija pausa imediata (Anti-Chute), registro e aviso ao coordenador ou PO. Coordene a recuperação fora de workers efêmeros.";
 const EPHEMERAL_CONTAINERS = "Para cada container efêmero de teste, build ou banco, use `--rm` ou garanta a remoção ao encerrar. Nunca use `--restart unless-stopped` nem `--restart always`. Defina limites positivos de `--memory` e `--cpus`, sem `mem=0` ou `cpus=0`. Por exemplo, use `--memory=3g --cpus=3` para runners e builds pesados ou `--memory=512m --cpus=1` para bancos efêmeros.";
-const CONTAINER_CLEANUP = "Na limpeza `p02`, remova também os containers e volumes temporários comprovadamente do próprio card. Preserve os de outros cards e os de origem incerta. Nunca inicie, pare ou reinicie o daemon compartilhado.";
+const CONTAINER_OWNERSHIP = "Ao criar containers e volumes temporários, inclua o `run_id` no nome ou em uma label.";
+const CONTAINER_CLEANUP = "Na limpeza `p02`, remova apenas containers e volumes temporários do próprio card com vínculo comprovado ao `run_id` e sem uso por worker ativo. Preserve os de outras frentes, de outros cards ou de origem incerta. Nunca inicie, pare ou reinicie o daemon compartilhado.";
 const DISK_GUARD = [
   "Antes de abrir cada worktree, execute `aihaus-studio watchdog --worktree \"<pasta-pai-existente>\" --repo \"<repo>\" --config \"<ficha>\"` no host de destino. Serialize a conferência e a abertura por repositório. O teto `max_worktrees` é 4 auxiliares, incluindo ociosas, fora o checkout principal. Use uma worktree por frente, compartilhada em leitura pelos revisores no SHA congelado.",
   "Antes de instalar dependências, rodar build ou suíte pesada, repita na própria worktree sem `--repo`. Exija saída 0, `clean` e `free_bytes` numérico. O mínimo `min_free_gb` é 10 GB (1024³ bytes por GB). Disco insuficiente ou não mensurável gera `hold`.",
   "Em `hold` ou erro, suspenda a operação e avise o PO. O worker registra SHA e próximo passo, envia `ask` e encerra o turno aguardando resposta. Preserve a branch e retire a tarefa de Fazendo. Nunca mate a sessão (evite `Worker stopped without reporting`). Só responda para retomar após nova checagem verde.",
 ];
-const ROUND_CLEANUP = "Ao fim de cada rodada, encerre os terminais concluídos do alvo antes do `p02`. O Tech Lead limpa só auxiliares descartáveis `idle`, sem esperar a baixa do card. Preserve branch e recibo L4. Nunca remova com alterações locais, commits sem branch local ou referência remota, worker ativo ou estado incerto.";
+const ROUND_CLEANUP = "A cada rodada, encerre terminais concluídos do alvo antes do `p02`. O Tech Lead limpa só auxiliares descartáveis `idle` sem aguardar baixa. Preserve branch e recibo L4. Nunca remova com alterações locais, commits sem branch local ou referência remota, worker ativo ou estado incerto.";
 
 function buildProfilesAndSelfImprovementPolicy() {
   return [
@@ -156,6 +157,7 @@ function buildProfilesAndSelfImprovementPolicy() {
     "",
     "## Containers efêmeros",
     "",
+    CONTAINER_OWNERSHIP,
     EPHEMERAL_CONTAINERS,
     CONTAINER_CLEANUP,
     "",
@@ -163,6 +165,7 @@ function buildProfilesAndSelfImprovementPolicy() {
     "",
     SHARED_HOST,
     "Isso inclui a engine de containers, o banco local compartilhado, o túnel e o serviço de sistema. Um serviço iniciado na sessão pode morrer com ela e derrubar builds, testes e containers de outros projetos. A recuperação ocorre fora de workers efêmeros.",
+    "A proibição não se aplica a processo ou container que o worker cria exclusivamente para a tarefa e encerra por conta própria.",
     "",
     "Qualquer surpresa de regra de negócio ou impedimento inesperado durante o desenvolvimento pausa imediatamente o Bot sem adivinhar. O Tech Lead e o PO devem:",
     "",
@@ -265,7 +268,7 @@ function buildInfraSquadPolicy() {
     "",
     "## Ensaio local e isolamento em CI",
     "",
-    "- **Ensaio local.** Em qualquer perfil, só quando a mudança altera a especificação ou os scripts de CI gerenciado em nuvem, o SRE valida localmente antes do primeiro disparo remoto (dry-run ou agente local equivalente) e o Auditor confere. No Simples bastam a validação de sintaxe, a extração dos scripts em arquivo e as checagens locais.",
+    "- **Ensaio local.** Em qualquer perfil, só quando a mudança altera a especificação ou os scripts de CI gerenciado em nuvem, o responsável pela mudança valida localmente antes do primeiro disparo remoto (dry-run ou agente local equivalente). Onde houver Squad Infra, o SRE valida e o Auditor confere. No Simples bastam a validação de sintaxe, a extração dos scripts em arquivo e as checagens locais.",
     "- **Imagem privada ou não reproduzível localmente.** Nessa mudança de CI gerenciado em nuvem, valide localmente tudo o que independe da imagem. Se a organização tem Squad Infra ou o projeto é Padrão ou Complexo, ensaie o restante em projeto ou ambiente isolado com teto rígido de tempo e custo antes de alterar a esteira principal. No Simples sem squad, registre o que não foi ensaiado e escale se houver risco. Gasto novo ou credencial nova exige decisão prévia do titular.",
     "- **Prova de merge.** Em qualquer perfil, só quando o resultado do CI gerenciado em nuvem servir de prova do merge, confira o hash resolvido no checkout e compare os dois pais do commit com os hashes da base e da PR/MR testadas. O nome simbólico da referência não basta. Se o CI rodou só na ponta da branch ou não há commit de merge com dois pais, registre o ocorrido e rejeite o resultado como prova do merge.",
     "- **Isolamento do código de PR.** Se o ambiente ou runner de CI executa código de PR em modo privilegiado ou com acesso ao daemon de containers, trocar apenas para um usuário sem privilégios não garante isolamento. O Auditor exige uma das duas condições abaixo.",
@@ -380,8 +383,8 @@ export function translateJornadaToIcm(input) {
     if (kind === "role" && (key === "po" || key === "sre_infra")) processLines.push("- " + HOST_DISPATCH);
     if (kind === "workflow" && key === "worktree") {
       processLines.push(...DISK_GUARD.map((line) => "- " + line),
-        "- Worker efêmero nunca inicia, para ou reinicia daemons ou serviços compartilhados do host. Em indisponibilidade, pause imediatamente (Anti-Chute), registre e escale ao coordenador/PO sem religar.",
-        "- [Containers efêmeros](../governance/perfis-e-auto-melhoria.md#containers-efêmeros) exigem `--rm` ou remoção garantida, `--memory` e `--cpus` positivos. Proibidos `--restart unless-stopped` e `--restart always`.",
+        "- Worker efêmero nunca inicia, para ou reinicia serviços compartilhados. Na indisponibilidade, pause imediatamente (Anti-Chute), registre e escale ao coordenador/PO sem tentar religar.",
+        "- [Containers efêmeros](../governance/perfis-e-auto-melhoria.md#containers-efêmeros) exigem `--rm` ou remoção garantida, `--memory` e `--cpus` positivos. Nunca use `--restart unless-stopped` nem `--restart always`. Marque containers e volumes com `run_id` no nome/label.",
         "- " + ROUND_CLEANUP);
     }
     if (kind === "workflow" && key === "p02") {
@@ -451,6 +454,7 @@ export function translateJornadaToIcm(input) {
     ...DISK_GUARD,
     "",
     SHARED_HOST,
+    CONTAINER_OWNERSHIP,
     EPHEMERAL_CONTAINERS,
     "",
     ROUND_CLEANUP,
