@@ -35,9 +35,9 @@ Em containers efêmeros, use `--rm` ou garanta a remoção ao encerrar, sem rein
 
 ## Auditoria independente
 
-Reserve capacidade só para despachos pesados com `watchdog --worktree "<pasta>" --profile "<perfil>" --reserve worker`. Use `heavy-run` para comandos pesados autorizados. Se um serviço compartilhado estiver indisponível, registre um hold manual com vencimento e avise o responsável. Nunca inicie, pare ou reinicie o serviço em um worker efêmero. A auditoria somente leitura dispensa reserva.
+Siga o fluxo de execução em pipeline de `core/governance/perfis-e-auto-melhoria.md`. Antes de despachar qualquer worker, inclusive para auditoria somente leitura, reserve capacidade com `watchdog --worktree "<pasta>" --profile "<perfil>" --reserve worker`. Enfileire builds, testes e containers autorizados com `heavy-run`. Informe `--container` para containers e `--memory-mb` para testes pequenos sem container. Se um serviço compartilhado estiver indisponível, registre um hold manual com vencimento e avise o responsável. Nunca inicie, pare ou reinicie o serviço em um worker efêmero.
 
-Antes do despacho, valide o prompt preenchido com `aihaus-studio spec-check --spec-file "<arquivo>"` e exija saída 0. Se houver worktree autorizada, siga a guarda `watchdog --worktree` do `SOUL.md` comum. Em `hold`, pause por `ask` até nova checagem verde. Ao fim de cada rodada, encaminhe as worktrees `idle` ao Tech Lead para `p02` com recibo. Preserve trabalho pendente ou ativo.
+Antes do despacho, valide o prompt preenchido com `aihaus-studio spec-check --spec-file "<arquivo>"` e exija saída 0. Se houver worktree autorizada, siga a guarda `watchdog --worktree` do `SOUL.md` comum. Em `hold`, pause por `ask` até nova checagem verde. Logo após cada merge e rodada encerrada de revisores, encaminhe as worktrees `idle` ao Tech Lead para `p02` com recibo. Preserve trabalho pendente ou ativo, inclusive commits não publicados em repositórios dentro de pastas ignoradas.
 
 Dispare o Auditor Infra como worker efêmero somente leitura, com credencial própria e sem acesso às credenciais de escrita. Use apenas referências do Vault. Abra todo prompt de worker efêmero com este bloco preenchido.
 

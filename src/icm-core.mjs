@@ -604,6 +604,47 @@ export function renderOrcaBlueprint(graph) {
   };
 }
 
+const PIPELINE_POLICY = "core/governance/perfis-e-auto-melhoria.md";
+export const SHARED_HOST = "Em host compartilhado, o worker efêmero nunca inicia, para ou reinicia um daemon ou serviço compartilhado. Se estiver indisponível ou cair, pause imediatamente (Anti-Chute), registre a indisponibilidade e escale ao coordenador ou PO sem tentar religar.";
+export const DISK_GUARD = [
+  "No destino, serialize por repositório `aihaus-studio watchdog --worktree \"<pasta-pai-existente>\" --repo \"<repo>\" --config \"<ficha>\"` e abertura. Use uma worktree por frente, compartilhada em leitura pelos revisores no SHA congelado.",
+  "Antes de instalar, compilar ou testar, repita na worktree sem `--repo`. Exija saída 0, `clean` e `free_bytes` numérico. Disco insuficiente ou indeterminado gera `hold`.",
+  "Em `hold` ou erro, pause, registre SHA e próximo passo, envie `ask` ao PO e encerre o turno. Preserve branch e sessão (evite `Worker stopped without reporting`). Retire de Fazendo. Só responda para retomar após nova checagem verde.",
+];
+export const HOST_GUARD = [
+  "Antes de despachar qualquer worker, inclusive para código ou revisão estática, acrescente `--profile \"<perfil>\" --reserve worker` à guarda. Use o mesmo perfil privado por host.",
+  "Para instalar, compilar, testar ou subir containers de teste, rode `aihaus-studio heavy-run --profile \"<perfil>\" --config \"<ficha>\" --command \"<comando>\"`. Aguarde em segundo plano, com o turno aberto.",
+  "HOLD por disco, worktree ou pausa manual exige `hold --profile \"<perfil>\" --operation set` com motivo, recurso e sessão. Para hold existente, acrescente a sessão com `--operation wait --id <id> --session <sessão> --kind <worker|small|heavy>` conforme o tipo de trabalho. Em espera esgotada ou SHA superado, confira o JSON da saída 75 e avise o PO.",
+  "RELEASE_HOLD exige `hold --profile \"<perfil>\" --operation recheck` para recursos medidos. Com estado `recovered` ou `expired` e guarda verde, o PO responde aos pedidos e fecha com `--operation release --id <id>`. Só o hold manual admite encerramento antecipado. Cada worker repete a guarda e confere o SHA.",
+];
+export const ROUND_CLEANUP = "Logo após cada merge e cada rodada encerrada de revisores, encerre terminais concluídos do alvo. Antes do `p02`, verifique se há commits não publicados, inclusive em repositórios dentro de pastas ignoradas. Se houver, preserve a pasta. O Tech Lead executa `p02` só em auxiliares descartáveis `idle` sem aguardar baixa. Preserve branch e recibo L4. Nunca remova com alterações locais, commits sem branch local ou referência remota, worker ativo, ajuste pendente ou estado incerto.";
+
+export function pipelinePolicySections() {
+  const [dispatch, tests, ...holds] = HOST_GUARD;
+  return [
+    "## Fluxo de execução em pipeline",
+    "- Escrever código e fazer revisão estática sem rodar carga são trabalhos leves. Execute-os em paralelo dentro do teto de worktrees e com o mínimo de disco livre. Se dois cards alteram os mesmos arquivos, o PO define a ordem antes de qualquer trabalho em paralelo.",
+    "- Passe build, suíte, teste pequeno e container pela mesma fila `heavy-run`, um por vez no host.",
+    "- Enquanto um card espera na fila, adiante o código e a revisão estática dos próximos cards liberados até ficarem prontos para teste. Respeite a ordem de merge e nunca pule testes nem revisão independente.",
+    "- Dê prioridade máxima aos ajustes de cards que voltam de teste ou revisão, em paralelo com quem já edita código. Para repetir o teste, use `--priority card-return`. Repita o ciclo até zerar as filas.",
+    "- " + ROUND_CLEANUP,
+    "",
+    "## Guarda de disco e limpeza incremental",
+    "- Por padrão, `max_worktrees` permite 12 auxiliares por repositório, inclusive ociosas, sem contar o checkout principal nem registros `prunable`. Exija pelo menos 10 GB livres por padrão (`min_free_gb`, com 1024³ bytes/GB). A ficha do projeto prevalece e aceita inteiros positivos. Ao atingir o teto, aguarde vaga ou faça a limpeza segura. A guarda de disco continua valendo nas worktrees existentes.",
+    "- " + DISK_GUARD.join(" "),
+    "- " + dispatch,
+    "- " + tests + " A espera padrão na fila é de 120 min. Aplicam-se os seguintes padrões de `host_limits`.",
+    "- Trabalho leve começa abaixo de 90% de RAM. Com teste em execução, nenhum worker novo começa. Se só houver testes esperando, o despacho leve é permitido até o pedido mais antigo completar 30 min de espera.",
+    "- Teste pequeno exige até 1 GB (1024 MiB) declarado com `--memory-mb` e nenhum container. Começa abaixo de 88% de RAM. Se a RAM do host passar de 92%, aborte somente a árvore desse teste.",
+    "- Teste pesado usa container, declara mais de 1 GB ou não declara memória. Só começa abaixo de 80% de RAM. Para qualquer container, informe `--container`.",
+    "- CPU até 80% para todos. Após bloqueio, exija 60 s de medições abaixo do limite de início de cada recurso para o tipo de trabalho.",
+    "- A meta de RAM é 70% para worktrees e código, 20% para testes e 10% de reserva. Essas metas não bloqueiam trabalho.",
+    "- Preserve o que já está rodando, salvo o aborto do teste pequeno. Ao fim do comando, dê até 5 s para os processos restantes saírem e encerre apenas os da própria árvore.",
+    "- " + holds.join(" "),
+    "",
+  ];
+}
+
 const INFRA_POLICY = "core/governance/infra-squad.md";
 
 export function infraPolicySections(productionRule) {
@@ -640,6 +681,15 @@ export function compileGraph(graph) {
       files[contractFileOf(node)] = renderL2Contract(node, graph);
       l2Count += 1;
     }
+  }
+
+  const hasPipelinePolicy = (graph.nodes ?? []).some((node) => node.kind === "policy" && node.icm?.file === PIPELINE_POLICY);
+  if (!hasPipelinePolicy && Object.values(files).some((text) => text.includes("(../governance/perfis-e-auto-melhoria.md#"))) {
+    files["core/governance/CONTEXT.md"] += "- [Fluxo de execução em pipeline](perfis-e-auto-melhoria.md) reúne as regras de despacho, testes e limpeza.\n";
+    files[PIPELINE_POLICY] = [
+      "# Perfis e auto-melhoria", "", ...pipelinePolicySections(),
+      "## Anti-Chute e auto-correção", "", SHARED_HOST, "",
+    ].join("\n");
   }
 
   const hasInfraPolicy = (graph.nodes ?? []).some((node) => node.kind === "policy" && node.icm?.file === INFRA_POLICY);

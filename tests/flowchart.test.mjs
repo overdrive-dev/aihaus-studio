@@ -555,6 +555,61 @@ function assertContainerCleanup(text) {
   assert.match(text, /Preserve .*outras frentes.*outros cards.*origem incerta.*Nunca inicie, pare ou reinicie o daemon compartilhado/);
 }
 
+for (const [version, compile] of [
+  ["v1", () => translateJornadaToIcm(loadJornada())],
+  ["v2", () => translateJornadaToIcm(loadWorkflowV2())],
+  ["v8", () => compileGraph(JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/factory-v8.icm-flow.json"), "utf8")))],
+]) {
+  test(`pipeline: fluxo, limites e contratos no pacote ${version}`, () => {
+    const { files } = compile();
+    const policy = files["core/governance/perfis-e-auto-melhoria.md"];
+    assertPolicy(version, policy, [
+      "Escrever código e fazer revisão estática sem rodar carga são trabalhos leves. Execute-os em paralelo dentro do teto de worktrees e com o mínimo de disco livre. Se dois cards alteram os mesmos arquivos, o PO define a ordem antes de qualquer trabalho em paralelo.",
+      "Passe build, suíte, teste pequeno e container pela mesma fila `heavy-run`, um por vez no host.",
+      "Enquanto um card espera na fila, adiante o código e a revisão estática dos próximos cards liberados até ficarem prontos para teste. Respeite a ordem de merge e nunca pule testes nem revisão independente.",
+      "Dê prioridade máxima aos ajustes de cards que voltam de teste ou revisão, em paralelo com quem já edita código. Para repetir o teste, use `--priority card-return`. Repita o ciclo até zerar as filas.",
+      "Trabalho leve começa abaixo de 90% de RAM. Com teste em execução, nenhum worker novo começa. Se só houver testes esperando, o despacho leve é permitido até o pedido mais antigo completar 30 min de espera.",
+      "Teste pequeno exige até 1 GB (1024 MiB) declarado com `--memory-mb` e nenhum container. Começa abaixo de 88% de RAM. Se a RAM do host passar de 92%, aborte somente a árvore desse teste.",
+      "Teste pesado usa container, declara mais de 1 GB ou não declara memória. Só começa abaixo de 80% de RAM. Para qualquer container, informe `--container`.",
+      "CPU até 80% para todos. Após bloqueio, exija 60 s de medições abaixo do limite de início de cada recurso para o tipo de trabalho.",
+      "A meta de RAM é 70% para worktrees e código, 20% para testes e 10% de reserva. Essas metas não bloqueiam trabalho.",
+      "Preserve o que já está rodando, salvo o aborto do teste pequeno. Ao fim do comando, dê até 5 s para os processos restantes saírem e encerre apenas os da própria árvore.",
+    ]);
+    assert.match(policy, /max_worktrees.*12 auxiliares por repositório.*10 GB livres.*min_free_gb.*A ficha do projeto prevalece/);
+    assert.match(policy, /A espera padrão na fila é de 120 min\./);
+    assert.match(policy, /Antes de despachar qualquer worker.*--reserve worker/);
+    for (const text of [policy, files["core/workflows/p02.md"]]) {
+      assert.match(text, /Logo após cada merge e cada rodada encerrada de revisores.*Antes do `p02`, verifique se há commits não publicados, inclusive em repositórios dentro de pastas ignoradas\. Se houver, preserve a pasta\./);
+    }
+    assert.ok(policy.includes("## Fluxo de execução em pipeline\n"));
+    for (const contract of ["roles/po", "roles/scrum_master", "roles/tech_lead", "roles/dev", "workflows/worktree", "workflows/p02"]) {
+      const text = files[`core/${contract}.md`];
+      assert.ok(text.includes("](../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline)"), contract);
+      assert.ok(estimateTokens(text) <= 500, contract);
+      assert.doesNotMatch(text, /\b(?:80|88|90|92)%|\b12 auxiliares|\b120 min|\b10 GB/, contract);
+    }
+    if (version === "v8") {
+      assert.match(files["core/governance/CONTEXT.md"], /\]\(perfis-e-auto-melhoria\.md\)/);
+      assert.ok(policy.includes("## Anti-Chute e auto-correção\n"));
+      assert.match(files["core/workflows/p02.md"], /Antes do gate, limite a limpeza às auxiliares descartáveis dos revisores\. Para a baixa final, exija o gate 3\/3 do mesmo SHA congelado\./);
+    }
+    for (const [file, text] of Object.entries(files)) {
+      assert.doesNotMatch(text, /\b4\s+(?:worktrees?\s+)?auxiliares|\b75\s*%|--wait-minutes[ =]+30\b/i, file);
+      const withoutWorkerCutoff = text.replace("pedido mais antigo completar 30 min de espera", "");
+      assert.doesNotMatch(withoutWorkerCutoff, /(?:espera|prazo|fila|heavy-run)[^.\n]*\b30\s*min|\b30\s*min[^.\n]*(?:padrão|espera|fila)/i, file);
+    }
+  });
+}
+
+test("pipeline: PO e SRE reservam cada despacho e protegem os repositórios ignorados", () => {
+  for (const name of ["po", "sre-infra"]) {
+    const template = readFileSync(path.join(STUDIO_ROOT, `setup/templates/souls/${name}.example.md`), "utf8");
+    assert.match(template, /Antes de despachar qualquer worker.*--reserve worker.*heavy-run.*--container/);
+    assert.match(template, /cada merge e rodada encerrada de revisores.*commits não publicados em repositórios dentro de pastas ignoradas/);
+    assert.doesNotMatch(template, /dispensam? reserva|só para despachos pesados/);
+  }
+});
+
 for (const load of [loadJornada, loadWorkflowV2]) {
   test(`guarda e limpeza incremental no Core de ${load.name}`, () => {
     const { files } = translateJornadaToIcm(load());
@@ -567,23 +622,20 @@ for (const load of [loadJornada, loadWorkflowV2]) {
       assert.match(text, /--profile .*--reserve worker/);
       assert.match(text, /heavy-run --profile .*--config .*--command /);
       assert.match(text, /RELEASE_HOLD/);
-      assert.match(text, /min_free_gb.*10 GB/);
-      assert.match(text, /max_worktrees.*4 auxiliares/);
       assert.match(text, /uma worktree por frente, compartilhada em leitura pelos revisores/);
-      assert.match(text, /terminais concluídos.*p02/);
       assert.match(text, /hold.*ask.*Worker stopped without reporting.*retomar/);
-      assert.match(text, /cada rodada.*p02.*idle/);
       assertContainers(text);
     }
-    if (load === loadWorkflowV2) assert.ok(estimateTokens(worktree) <= 500);
+    assert.match(worktree, /limpeza por merge e rodada\]\(p02\.md#process\)/);
+    assert.match(soul, /\]\(\.\.\/\.\.\/governance\/perfis-e-auto-melhoria\.md#fluxo-de-execução-em-pipeline\)/);
     assert.match(policy, /teste, build ou banco.*limites positivos.*--memory=3g --cpus=3.*--memory=512m --cpus=1/);
     assert.match(policy, /engine de containers.*banco local compartilhado.*túnel.*serviço de sistema.*recuperação ocorre fora de workers efêmeros/);
     assert.match(policy, /não se aplica a processo ou container.*exclusivamente para a tarefa.*encerra por conta própria/);
     for (const text of [soul, worktree, files["core/roles/dev.md"], policy]) {
       assertSharedHost(text);
     }
-    for (const text of [soul, files["core/governance/perfis-e-auto-melhoria.md"]]) {
-      assert.match(text, /heavy-run .*80%.*75%.*60 s/);
+    for (const text of [soul, policy]) {
+      assert.match(text, /cada rodada.*terminais concluídos.*p02.*idle/);
       assert.match(text, /HOLD .*--operation set.*--operation wait/);
       assert.match(text, /RELEASE_HOLD .*--operation recheck.*--operation release.*SHA/);
     }

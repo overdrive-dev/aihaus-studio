@@ -286,7 +286,7 @@
             "why": "Separar decisões autônomas do agente das reservas ao titular."
           }
         ],
-        "process_step": "Valida escopo, prioridade e autoridade de fila (nativa .aihaus ou externa Linear) e despacha ao Tech Lead e SM.",
+        "process_step": "Valida escopo, prioridade e autoridade de fila (nativa .aihaus ou externa Linear) e despacha ao Tech Lead e SM. Prioriza retornos de teste ou revisão e ordena cards que alteram os mesmos arquivos.",
         "output_artifact": {
           "artifact": "Demanda admitida",
           "location": "Fila autorizada / L4",
@@ -486,13 +486,13 @@
       "id": "n_open_wt_dev",
       "shape": "action",
       "label": "Abre Worktree + Worker Dev",
-      "sublabel": "Branch aihaus/<run_id> de origin/main; Dev implementa e roda fila de testes",
+      "sublabel": "Código e revisão estática em paralelo · testes em fila · retornos primeiro",
       "actor": "Orca Worktree + Worker Dev",
       "actor_color": "#10b981",
       "branch_tags": ["all", "new_task"],
       "x": 760,
       "y": 1365,
-      "orca_action": "watchdog --worktree com --repo antes de orca worktree create + worker-start (codex/claude) + test-queue CLI",
+      "orca_action": "watchdog --worktree com --repo antes de orca worktree create + worker-start (codex/claude) + heavy-run para testes",
       "open_question": null,
       "icm_binding": {
         "role": "dev",
@@ -509,7 +509,7 @@
             "why": "Rodar testes do diff via fila local e entregar SHA limpo."
           }
         ],
-        "process_step": "Cria worktree isolada de origin/main, implementa o escopo aprovado, roda testes pela fila local e congela candidate_sha limpo.",
+        "process_step": "Cria worktree isolada com branch aihaus/<run_id> de origin/main, implementa o escopo aprovado e testa pela fila `heavy-run` do [pipeline](../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline). Enquanto espera, adianta código e revisão estática dos próximos cards liberados. Congela candidate_sha limpo.",
         "output_artifact": {
           "artifact": "Entrega do Dev",
           "location": "Worktree / Estado L4",
@@ -581,7 +581,7 @@
       "id": "n_dec_ciclo3",
       "shape": "decision",
       "label": "Ciclo 3+ sem P0/§4?",
-      "sublabel": "Evita espiral infinita de revisões",
+      "sublabel": "Ajustes voltam primeiro, em paralelo com os demais cards",
       "actor": "Tech Lead / PO",
       "actor_color": "#f59e0b",
       "branch_tags": ["all", "new_task"],
@@ -642,13 +642,13 @@
       "id": "n_p02",
       "shape": "action",
       "label": "Limpeza P0.2 & Baixa Adm.",
-      "sublabel": "Remove worktree descartável, grava recibo L4, SM dá baixa na fila",
+      "sublabel": "p02 após cada merge e rodada de revisores · baixa só com recibo final",
       "actor": "Tech Lead + SM",
       "actor_color": "#10b981",
       "branch_tags": ["all", "new_task"],
       "x": 760,
       "y": 1880,
-      "orca_action": "Encerrar terminais concluídos do alvo + aihaus-studio p02 por rodada + baixa SM após recibo final",
+      "orca_action": "Encerrar terminais concluídos do alvo + aihaus-studio p02 após cada merge e rodada encerrada de revisores + baixa SM após recibo final",
       "open_question": null,
       "icm_binding": {
         "role": "scrum_master",
@@ -660,7 +660,7 @@
             "why": "Separar limpeza técnica (Tech Lead) de baixa administrativa (SM)."
           }
         ],
-        "process_step": "Tech Lead limpa worktree descartável e grava recibo P0.2 preservando branch; só então SM dá baixa na fila.",
+        "process_step": "Após cada merge e rodada de revisores, o Tech Lead limpa worktrees descartáveis e grava recibo P0.2 preservando a branch. O SM só dá baixa com o recibo final.",
         "output_artifact": {
           "artifact": "Recibo Final P0.2",
           "location": "Estado externo L4",

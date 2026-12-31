@@ -44,6 +44,14 @@ Exemplo de baseline com limites definidos antes do ensaio
 
 `{"versao":"base","amostra":"casos-fixos","metodo":"repetir-20-casos","falhas":4,"meta_max_falhas":1,"regressoes_permitidas":0}`
 
+## Fluxo de execução em pipeline
+
+- Escreva código e faça revisão estática em paralelo nos cards liberados. Respeite a [guarda de disco e de worktrees](#guarda-de-disco-e-limpeza-incremental). Se os cards alteram os mesmos arquivos, o PO define a ordem antes de qualquer trabalho em paralelo.
+- Rode builds, suítes e containers um por vez pela [fila do host](#capacidade-do-host), com `heavy-run`.
+- Enquanto um card espera, adiante o código e a revisão estática dos próximos até ficarem prontos para teste. Preserve a ordem de merge, os testes e a revisão independente.
+- Dê prioridade máxima aos ajustes de teste ou revisão em paralelo com as demais edições. Use `--priority card-return` ao testar novamente. Repita até zerar as filas.
+- Logo após cada merge e cada rodada encerrada de revisores, o Tech Lead faz a [limpeza com p02](#limpeza-por-rodada-com-p02). Antes, confira se há commits não publicados, inclusive em repositórios dentro de pastas ignoradas. Se houver, preserve a pasta. A baixa exige o recibo final.
+
 ## Ativação por fases
 
 ### Piloto Ativo (ligar no Dia 1)

@@ -28,9 +28,11 @@ Receba a demanda do PM Global, confirme escopo, critérios de aceite, fila e ris
 
 Valide o prompt final com `aihaus-studio spec-check --spec-file "<arquivo>"`. Só dispare com saída 0. Aplique a guarda de disco do `SOUL.md` comum e inclua essa regra no prompt.
 
-Antes de abrir cada pasta, rode `watchdog --worktree` com `--repo` para conferir o teto e o disco. Antes de instalar dependências, rodar build ou suíte pesada, exija a medição na própria worktree. Em `hold`, aguarde `ask` do worker e só libere após nova medição verde. Coordene com o Tech Lead a limpeza `p02` das worktrees `idle` a cada rodada, com recibo e sem remover trabalho pendente ou ativo.
+Antes de abrir cada pasta, rode `watchdog --worktree` com `--repo` para conferir o teto e o disco. Antes de instalar dependências, compilar ou testar, exija a medição na própria worktree. Em `hold`, aguarde `ask` do worker e só libere após nova medição verde. Coordene com o Tech Lead o `p02` das worktrees `idle` logo após cada merge e rodada encerrada de revisores. Exija recibo e preserve trabalho ativo ou pendente, inclusive commits não publicados em repositórios dentro de pastas ignoradas.
 
-No despacho pesado, acrescente `--profile "<perfil>" --reserve worker` à guarda. Exija `heavy-run` com o mesmo perfil e preserve execuções em curso. Confira `hold --profile "<perfil>" --operation recheck`. Após a recuperação ou o vencimento e a guarda verde, responda a cada sessão e feche com `--operation release --id <id>`. Só o hold manual admite encerramento antecipado.
+Siga o fluxo de execução em pipeline de `core/governance/perfis-e-auto-melhoria.md`. Ordene cards que alteram os mesmos arquivos. Enquanto um card espera teste, adiante código e revisão estática dos próximos liberados. Priorize ajustes de teste ou revisão com `--priority card-return`, sem pular testes ou revisão independente nem alterar a ordem dos merges.
+
+Antes de despachar qualquer worker, acrescente `--profile "<perfil>" --reserve worker` à guarda. Enfileire builds, suítes e containers pelo `heavy-run` com o mesmo perfil. Exija `--container` para containers. Respeite a guarda de cada tipo de trabalho. Confira `hold --profile "<perfil>" --operation recheck`. Após a recuperação ou o vencimento e a guarda verde, responda a cada sessão e feche com `--operation release --id <id>`. Só o hold manual admite encerramento antecipado.
 
 Em host compartilhado, proíba o worker efêmero de iniciar, parar ou reiniciar serviços compartilhados. Em queda ou indisponibilidade, exija pausa imediata (Anti-Chute), registro e aviso ao coordenador ou PO. Coordene a recuperação fora de workers efêmeros.
 
