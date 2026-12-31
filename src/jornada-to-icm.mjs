@@ -2,7 +2,7 @@
  * multi-flowchart JSON into ICM-style instructions (L0, L1, L2, L3 draft)
  * + Orca blueprint. Zero Node-specific imports so it runs in the browser HTML.
  */
-import { estimateTokens, headingKey, lineCount, relativePolicyHref } from "./icm-core.mjs";
+import { estimateTokens, headingKey, infraPolicySections, lineCount, relativePolicyHref } from "./icm-core.mjs";
 
 const ROLE_LABELS = {
   pm_global: "PM Global",
@@ -391,15 +391,7 @@ function buildInfraSquadPolicy() {
     "  2. **100% Sob Demanda em repouso (ex.: Cloud gerenciada):** permanece em repouso com custo ocioso zero e acorda apenas quando um projeto solicita intervenção ou auditoria.",
     "- **Deploy contínuo sem janelas fixas:** mudanças sobem por ordem de prontidão após passar nos gates; nenhuma migração ou dependência congela a fila ou branch por mais de **2 horas**.",
     "",
-    "## Ensaio local e isolamento em CI",
-    "",
-    "- **Ensaio local.** Em qualquer perfil, só quando a mudança altera a especificação ou os scripts de CI gerenciado em nuvem, o responsável pela mudança valida localmente antes do primeiro disparo remoto (dry-run ou agente local equivalente). Onde houver Squad Infra, o SRE valida e o Auditor confere. No Simples bastam a validação de sintaxe, a extração dos scripts em arquivo e as checagens locais.",
-    "- **Imagem privada ou não reproduzível localmente.** Nessa mudança de CI gerenciado em nuvem, valide localmente tudo o que independe da imagem. Se a organização tem Squad Infra ou o projeto é Padrão ou Complexo, ensaie o restante em projeto ou ambiente isolado com teto rígido de tempo e custo antes de alterar a esteira principal. No Simples sem squad, registre o que não foi ensaiado e escale se houver risco. Gasto novo ou credencial nova exige decisão prévia do titular.",
-    "- **Prova de merge.** Em qualquer perfil, só quando o resultado do CI gerenciado em nuvem servir de prova do merge, confira o hash resolvido no checkout e compare os dois pais do commit com os hashes da base e da PR/MR testadas. O nome simbólico da referência não basta. Se o CI rodou só na ponta da branch ou não há commit de merge com dois pais, registre o ocorrido e rejeite o resultado como prova do merge.",
-    "- **Isolamento do código de PR.** Se o ambiente ou runner de CI executa código de PR em modo privilegiado ou com acesso ao daemon de containers, trocar apenas para um usuário sem privilégios não garante isolamento. O Auditor exige uma das duas condições abaixo.",
-    "  1. Bloqueio explícito do acesso do código de PR ao daemon e ao endpoint de metadados do ambiente.",
-    "  2. Execução sem modo privilegiado e sem acesso do código de PR ao daemon.",
-    "",
+    ...infraPolicySections("Aplique a [classificação de produção](#acionamento-sob-demanda-e-gradação-por-ambiente)."),
     "## Acionamento sob demanda e gradação por ambiente",
     "",
     "Projetos acionam o **Squad Infra** via **PM Global** sempre que a tarefa envolve migração de banco, servidor/container, Cloud/IAM, variáveis de ambiente, SSL ou storage (antecipando acessos §4 na Análise Prévia).",
