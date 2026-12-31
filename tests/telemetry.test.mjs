@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { hostLimits } from "../src/runtime/host-limits.mjs";
+import { optimizerReport } from "../src/runtime/optimizer-report.mjs";
 import { readJson, writeJsonAtomic } from "../src/runtime/state-file.mjs";
 import { collectTelemetry, countHeavy } from "../src/runtime/telemetry.mjs";
 import { runWatchdog } from "../src/runtime/watchdog.mjs";
@@ -77,7 +79,9 @@ test("G1 completa apenas o restante de 60 ou 120 s fora da trava depois de uma c
 
 test("G1 o coletor não cria hold por uma leitura de RAM em 81%", (t) => {
   const { opts, host, elapsed } = liveCollection(t, { held: false, ram: 81 });
-  assert.equal(collectTelemetry(opts).host.ram_percent, 81);
+  const observed = collectTelemetry(opts);
+  assert.equal(observed.host.ram_percent, 81);
+  assert.equal(observed.host.capacity, "high");
   assert.deepEqual(readJson(host).holds, []);
   assert.equal(elapsed(), 12000);
 });
@@ -508,7 +512,11 @@ test("falhas e decisões alertam uma vez por ocorrência, mesmo após 60 minutos
   input.reads.one = { result: { entries: [{ role: "assistant", text: "Aprova?" }] } };
   const run = (elapsed) => runWatchdog({ stateFile, observed: collectTelemetry({ input, now: () => ago(-elapsed) }) });
   assert.deepEqual(rules(run(0)), ["agent_failed", "worker_silent", "decision_candidate"]);
+  input.worktrees.result.worktrees[0].agents.push(agent("three", 30));
+  assert.deepEqual(rules(run(15)), ["worker_silent"]);
+  assert.deepEqual(readJson(stateFile).last_alerts.map((a) => a.rule_id), ["agent_failed", "decision_candidate", "worker_silent"]);
   assert.deepEqual(rules(run(61)), ["worker_silent"]);
+  assert.deepEqual(readJson(stateFile).last_alerts.map((a) => a.rule_id), ["worker_silent"]);
   mainAgent.stateStartedAt++;
   chat.updatedAt++;
   assert.deepEqual(rules(run(62)), ["agent_failed", "decision_candidate"]);
@@ -543,7 +551,7 @@ test("BOM, campos de tipo errado e projeto inválido preservam os sinais válido
     flow_watch: { targets: [{ id: "bad", blocked_since: "bad" }] } }));
   const result = runWatchdog({ stateFile, observed: observe(input, profile) });
   assert.equal(result.observed.sources.disk.status, "error");
-  assert.deepEqual(rules(result), ["ghost_doing", "disk_low", "worker_silent", "state_corrupt", "pipeline_stage_failed"]);
+  assert.deepEqual(rules(result), ["ghost_doing", ...Array(4).fill("invalid_project"), "disk_low", "worker_silent", "state_corrupt", "pipeline_stage_failed"]);
   assert.deepEqual(readJson(stateFile).hygiene_watch, hygiene_watch);
   assert.equal(readJson(stateFile).observed_history.length, 1);
   input.host_state = { jobs: "wrong" };
@@ -615,4 +623,190 @@ test("fixtures públicas sem caminho de usuário, e-mail, endereço IP ou prefix
     const raw = readFileSync(path.join(fixtures, name), "utf8");
     assert.doesNotMatch(raw, /(?:[a-z]:[\\/]+Users|\/Users\/|\/home\/|[\w.-]+@[\w.-]+\.[a-z]+|\b(?:\d{1,3}\.){3}\d{1,3}\b|ghp_|gho_|sk-[a-z0-9]{10}|AIza[a-z0-9_-]{10})/i);
   }
+});
+
+test("perfil sem repositório é opcional, aceita ID local e alerta cada recusa na primeira rodada", () => {
+  const input = clean();
+  const projects = [{ id: "skip" }];
+  const profile = { organizations: [{ projects }] };
+  assert.equal(check(input, profile).observed.sources.disk, undefined);
+  const id = "Área um/sub";
+  projects.push({ id, repo_path: "." }, { id: "bad", repo_path: 4 }, { id: "", repo_path: "." });
+  input.disks = { [id]: 1 };
+  const result = check(input, profile);
+  assert.deepEqual(rules(result), ["invalid_project", "invalid_project", "disk_low"]);
+  assert.deepEqual(result.alerts.map((a) => a.target_id), ["org-0-project-2", "org-0-project-3", id]);
+});
+
+test("read_limit marca sucesso antes de três falhas e CPU alta sem hold entra no histórico", (t) => {
+  const { stateFile } = files(t);
+  const input = clean();
+  input.samples[1].cpu = [[81, 0, 0, 19, 0]];
+  const chats = Array.from({ length: 16 }, (_, i) => agent("c" + i, 31, { state: "done" }));
+  bot(input, "sample", chats);
+  for (const chat of chats) input.reads[chat.orcaSessionId] = { result: { entries: [] } };
+  const run = () => runWatchdog({ stateFile, observed: observe(input) });
+  const first = run().observed;
+  assert.equal(first.host.capacity, "high");
+  assert.equal(readJson(stateFile).observed_history[0].capacity, "high");
+  assert.equal(first.sources.reads.code, "read_limit");
+  assert.equal(first.sources.reads.last_ok_at, iso(0));
+  input.reads = {};
+  run();
+  run();
+  assert.deepEqual(rules(run()), ["collector_degraded"]);
+});
+
+test("Otimizador reaproveita até 20 min, não duplica falha e acusa Vigia parado após 45 min", (t) => {
+  const { stateFile, host } = files(t);
+  const input = clean();
+  const observed = check(input).observed;
+  observed.sources.orca = { status: "error", consecutive_failures: 2, last_ok_at: iso(30) };
+  observed.collected_at = iso(20);
+  writeJsonAtomic(stateFile, { observed, last_checked_at: iso(45) });
+  let calls = 0;
+  const opts = { profile: {}, stateFile: host, watchdogFile: stateFile, now: () => ms, collect(options) {
+    calls++;
+    assert.equal(options.dryRun, true);
+    return observe(input);
+  } };
+  const cached = optimizerReport(opts);
+  assert.equal(calls, 0);
+  assert.equal(cached.status, "degraded");
+  assert.deepEqual(cached.bottlenecks, []);
+  observed.collected_at = iso(20.01);
+  writeJsonAtomic(stateFile, { observed, last_checked_at: iso(46) });
+  const report = optimizerReport(opts);
+  assert.equal(calls, 1);
+  assert.equal(report.status, "attention");
+  assert.deepEqual(report.bottlenecks, [{ rule_id: "watcher_stalled", elapsed_minutes: 46 }]);
+  assert.equal(existsSync(host), false);
+  writeFileSync(stateFile, "{");
+  const broken = optimizerReport({ ...opts, collect() { throw new Error("SENTINELA"); } });
+  assert.equal(broken.status, "degraded");
+  assert.equal(broken.sources.watchdog.status, "error");
+  assert.equal(broken.capacity.cpu_percent, null);
+  assert.equal(broken.parallelism.heavy.running, null);
+  assert.equal(readFileSync(stateFile, "utf8"), "{");
+});
+
+test("Otimizador calcula p95 e sugere sem aplicar, com pelo menos 48 amostras", (t) => {
+  const { stateFile } = files(t);
+  const row = { cpu_percent: 40, ram_percent: 50, capacity: "open", heavy_running: 0, heavy_queued: 1, queue_wait_minutes: 3 };
+  const history = Array.from({ length: 47 }, () => ({ ...row }));
+  const profile = { host_limits: { max_ram_percent: 90 } };
+  const report = () => {
+    writeJsonAtomic(stateFile, { last_checked_at: iso(0), observed: observe(clean()), observed_history: history });
+    return optimizerReport({ profile, watchdogFile: stateFile, now: () => ms }).calibration;
+  };
+  assert.equal(report().suggestion, "keep");
+  history.push({ ...row, cpu_percent: 95, heavy_running: 1, queue_wait_minutes: 30 });
+  assert.deepEqual(report(), { samples: 48, cpu_p95: 40, ram_p95: 50, queue_wait_p95_min: 3, held_percent: 0, suggestion: "reserve_less" });
+  history[0].capacity = "held";
+  assert.equal(report().suggestion, "review_baseline");
+  assert.equal(report().held_percent, 100 / 48);
+  history.at(-1).ram_percent = 96;
+  assert.equal(report().suggestion, "reserve_more");
+  history.pop();
+  assert.equal(report().suggestion, "keep");
+  for (const r of history) r.ram_percent = null;
+  history.push({ ...history[1] });
+  history[0].capacity = "open";
+  assert.equal(report().ram_p95, null);
+  assert.equal(report().suggestion, "keep");
+  assert.deepEqual(profile, { host_limits: { max_ram_percent: 90 } });
+});
+
+test("Otimizador preserva os estados, compõe alertas, memória e specs sem expor conteúdo ou caminhos", (t) => {
+  const { stateFile, dir, host } = files(t);
+  const roles = path.join(dir, ".aihaus/memory/roles");
+  const specDir = path.join(dir, "specs");
+  mkdirSync(roles, { recursive: true });
+  mkdirSync(specDir);
+  writeFileSync(path.join(roles, "SENTINELA.md"), "SENTINELA expira: 2000-01-01");
+  writeFileSync(path.join(specDir, "SENTINELA.md"), "C1 papel.md\nSENTINELA");
+  writeFileSync(path.join(specDir, "ok.txt"), "C1 a.md\nC2 b.md\nC3 c.md\nC4 d.md\nworker_done: Lições novas");
+  const profile = { organizations: [{ projects: [{ id: "Área um/sub", repo_path: dir },
+    { id: "gone", repo_path: path.join(dir, "missing") }] }] };
+  const input = clean();
+  bot(input, "SENTINELA", [agent("slow", 31), agent("ask", 31, { state: "done" })],
+    [{ uid: "x", status: "waiting", lastActivityAt: ago(241), title: "SENTINELA" }]);
+  input.reads.ask = { result: { entries: [{ role: "assistant", text: "SENTINELA. Autoriza?" }] } };
+  writeJsonAtomic(stateFile, { hygiene_watch: { worktrees: [{ run_id: "task", run_status: "done", exists: true, path: dir }] } });
+  runWatchdog({ stateFile, observed: observe(input) });
+  const opts = { profile, stateFile: host, watchdogFile: stateFile, specDir, now: () => ms };
+  const before = readFileSync(stateFile);
+  const result = optimizerReport(opts);
+  assert.deepEqual(readFileSync(stateFile), before);
+  assert.equal(result.status, "degraded");
+  assert.equal(result.sources.memory.status, "partial");
+  assert.equal(result.memory[0].project_id, "Área um/sub");
+  assert.equal(result.memory[0].summary.expired_exceptions, 1);
+  assert.equal(result.memory[1].status, "unavailable");
+  assert.equal(result.memory[1].summary, null);
+  assert.equal(result.specs.checked, 2);
+  assert.deepEqual(result.specs.failed[0].missing, ["C2", "C3", "C4", "lessons"]);
+  assert.deepEqual(result.silent_waits.map((a) => a.rule_id), ["worker_silent", "waiting_item", "decision_candidate"]);
+  assert.deepEqual(result.bottlenecks, [{ rule_id: "orphan_worktree", target_id: "task" }]);
+  assert.doesNotMatch(JSON.stringify(result), /SENTINELA|Autoriza|watch test|\.md/);
+  const absent = optimizerReport({ ...opts, specDir: path.join(dir, "missing") });
+  assert.equal(absent.specs, null);
+  assert.equal(absent.sources.specs.status, "unavailable");
+});
+
+test("CLI optimizer-report só grava saída nova separada, inclusive com alias de pasta e --summary", (t) => {
+  const { stateFile, dir, host } = files(t);
+  const profile = path.join(dir, "profile.json");
+  const out = path.join(dir, "report.json");
+  const memory = path.join(dir, ".aihaus/memory");
+  mkdirSync(memory, { recursive: true });
+  const link = path.join(dir, "alias");
+  symlinkSync(memory, link, process.platform === "win32" ? "junction" : "dir");
+  writeJsonAtomic(profile, { host_limits: { state_file: "private.json" } });
+  const now = new Date().toISOString();
+  const observed = { ...observe(clean()), collected_at: now };
+  writeJsonAtomic(stateFile, { last_checked_at: now, observed });
+  const cli = (status, ...extra) => {
+    const r = spawnSync(process.execPath, [path.resolve(import.meta.dirname, "../bin/aihaus-studio.mjs"),
+      "optimizer-report", "--profile", profile, "--state-file", stateFile, ...extra], { encoding: "utf8", timeout: 20000 });
+    assert.equal(r.status, status, r.stderr + r.stdout);
+    assert.doesNotMatch(r.stdout + r.stderr, /watch test/);
+    return r.stdout.trim();
+  };
+  const hashes = () => readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile()).map((e) => [e.name, createHash("sha256").update(readFileSync(path.join(e.parentPath, e.name))).digest("hex")]);
+  const before = hashes();
+  assert.equal(JSON.parse(cli(0)).status, "healthy");
+  for (const target of [profile, stateFile, path.join(dir, "private.json"), path.join(dir, ".aihaus/config.json"),
+    path.join(memory, "new.json"), path.join(link, "new.json"), path.join(dir, "roles.md")]) cli(2, "--out", target);
+  assert.deepEqual(hashes(), before);
+  assert.equal(existsSync(host), false);
+  assert.equal(cli(0, "--out", out, "--summary"), readJson(out).summary_line);
+  cli(2, "--out", out);
+  assert.match(cli(3, "--summary", "--spec-dir", path.join(dir, "missing")), /^degraded [^\r\n]+$/);
+  cli(2, "--unknown");
+});
+
+test("relatório em leitura coleta sem alterar fila nem consumir cooldown e mantém falha parcial visível", (t) => {
+  const { opts, host } = liveCollection(t, { held: false, ram: 85 });
+  const watchdogFile = path.join(path.dirname(host), "watch.json");
+  const state = { last_checked_at: iso(1), hygiene_watch: { tasks: [{ id: "a", status: "doing" }] } };
+  writeJsonAtomic(watchdogFile, state);
+  const before = [host, watchdogFile].map((file) => readFileSync(file));
+  const res = optimizerReport({ ...opts, watchdogFile, collect: (options) => collectTelemetry({ ...opts, ...options }) });
+  assert.equal(res.capacity.state, "high");
+  assert.equal(res.capacity.max, 80);
+  assert.deepEqual([host, watchdogFile].map((file) => readFileSync(file)), before);
+  assert.deepEqual(rules(runWatchdog({ stateFile: watchdogFile })), ["ghost_doing"]);
+  const observed = check(clean()).observed;
+  observed.host.cpu_percent = null;
+  observed.sources.ram = { status: "error", code: "SENTINELA" };
+  observed.sources.workers = { status: "partial" };
+  writeJsonAtomic(watchdogFile, { observed, last_checked_at: iso(0) });
+  const partial = optimizerReport({ profile: {}, watchdogFile, now: () => ms });
+  assert.equal(partial.status, "degraded");
+  assert.equal(partial.sources.cpu.status, "unavailable");
+  assert.equal(partial.capacity.ram_percent, null);
+  assert.equal(partial.parallelism.workers.current, null);
+  assert.doesNotMatch(JSON.stringify(partial), /SENTINELA/);
 });
