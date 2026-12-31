@@ -74,13 +74,17 @@ function runGit(repoDir, args) {
   return res.stdout;
 }
 
+function hasLocalChanges(repo) {
+  return !!runGit(repo, ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]);
+}
+
 export function inspectGitDiff(repoDir, { baseRef = "HEAD~1", headRef = "HEAD", includeWorkingTree = false } = {}) {
   const repo = path.resolve(repoDir);
   const filesMap = new Map();
 
   const resolve = (ref) => runGit(repo, ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`]).trim();
   const baseSha = resolve(baseRef);
-  const dirty = includeWorkingTree && !!runGit(repo, ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]);
+  const dirty = includeWorkingTree && hasLocalChanges(repo);
   const headSha = dirty ? null : resolve(includeWorkingTree ? "HEAD" : headRef);
   const refs = dirty ? [baseSha] : [baseSha, headSha];
   const records = runGit(repo, ["diff", "--numstat", "-z", "-M", ...refs, "--"]).split("\0");
@@ -196,7 +200,7 @@ export function evaluateReviewLevel({
 
 export function runDiffCheck({
   repo = null,
-  baseRef = "HEAD~1",
+  baseRef,
   headRef = "HEAD",
   includeWorkingTree = false,
   snapshot = null,
@@ -212,6 +216,13 @@ export function runDiffCheck({
 } = {}) {
   const patterns = snapshot?.sensitive_paths ?? sensitivePaths;
   if (!Array.isArray(patterns)) throw new Error("sensitive_paths deve ser uma lista.");
+  const green = checksGreen !== false && (snapshot?.checks_green ?? checksGreen) === true;
+  if (repo && green && (typeof baseRef !== "string" || !baseRef.trim())) {
+    throw new Error("Com --checks-green, informe --base <branch de destino> para conferir todos os commits.");
+  }
+  if (green && (snapshot?.dirty || (repo && hasLocalChanges(repo)))) {
+    throw new Error("Há alterações locais. Limpe a árvore e repita build e testes no candidato antes de usar --checks-green.");
+  }
   const diff = snapshot ?? inspectGitDiff(repo, { baseRef, headRef, includeWorkingTree });
   const files = diff.files ?? [];
 
@@ -223,7 +234,7 @@ export function runDiffCheck({
       initialLevel: snapshot?.initial_level ?? initialLevel,
       isComplexBundle: snapshot?.is_complex_bundle ?? isComplexBundle,
       ownerRequestedTribunal: snapshot?.owner_requested_tribunal ?? ownerRequestedTribunal,
-      checksGreen: checksGreen !== false && (snapshot?.checks_green ?? checksGreen),
+      checksGreen: green,
       maxQuickLines,
       maxSingleFiles,
       maxSingleLines,

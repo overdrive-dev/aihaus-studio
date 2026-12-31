@@ -307,7 +307,7 @@ function buildProfilesAndSelfImprovementPolicy() {
     "| **1 — Revisão Leve** | Mudança comum de lógica sem gatilho crítico | 1 Bot Revisor independente |",
     "| **2 — Tribunal 3/3** | Qualquer 1 dos 4 gatilhos obrigatórios abaixo | Revisor + QA + CyberSec em paralelo |",
     "",
-    "Após build e testes verdes, rode `diff-check --checks-green`. Em todos os níveis, o `verify-gate` exige `diffReport` verde no SHA candidato, `devActor` e um parecer independente por papel no mesmo SHA. Respeite o nível mínimo do diff. Bloqueie reprovações, salvo P1 fora de §4 com waiver do PO no mesmo SHA a partir da 3ª rodada. O waiver nunca libera P0 nem falta de parecer.",
+    "Após build e testes verdes, rode `diff-check --base <branch de destino> --config <ficha> --checks-green` com `--repo <worktree>`. Em todos os níveis, o `verify-gate` exige `diffReport` verde no SHA candidato, `devActor` e um parecer independente por papel no mesmo SHA. Respeite o nível mínimo do diff. Bloqueie reprovações, salvo P1 fora de §4 com waiver do PO no mesmo SHA a partir da 3ª rodada. O waiver nunca libera P0 nem falta de parecer.",
     "",
     "**Gatilhos obrigatórios do Tribunal 3/3:**",
     "",

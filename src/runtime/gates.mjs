@@ -41,6 +41,7 @@ export function verifyGate({
 } = {}) {
   const violations = [];
   const sha = typeof expectedSha === "string" ? expectedSha.toLowerCase() : "";
+  const baseSha = diffReport?.base_sha;
   const matchesSha = (value) => typeof value === "string" && value.toLowerCase() === sha;
   if (!SHA40_RE.test(sha)) {
     violations.push({ code: "invalid_expected_sha", message: "Informe o SHA completo do candidato em expectedSha." });
@@ -64,8 +65,11 @@ export function verifyGate({
     } else if (!matchesSha(diffReport.head_sha)) {
       violations.push({ code: "diff_sha_mismatch", message: "Refaça diff-check no candidato. head_sha deve ser igual a expectedSha." });
     }
+    if (typeof baseSha !== "string" || !SHA40_RE.test(baseSha) || matchesSha(baseSha)) {
+      violations.push({ code: "invalid_base_sha", message: "Refaça diff-check com --base <branch de destino>. Informe um base_sha completo e diferente do candidato." });
+    }
     if (diffReport.checks_green !== true) {
-      violations.push({ code: "checks_not_green", message: "Após build e testes verdes, repita diff-check com --checks-green." });
+      violations.push({ code: "checks_not_green", message: "Após build e testes verdes, repita diff-check com --base <branch de destino> --checks-green." });
     }
     const level = diffReport.level;
     if (typeof level !== "string" || !Object.hasOwn(LEVEL_RANK, level) ||
@@ -112,7 +116,7 @@ export function verifyGate({
   const blocking = [];
   const notes = [];
   for (const v of byRole.values()) {
-    if (v.findings !== undefined && !Array.isArray(v.findings)) {
+    if (v.findings != null && !Array.isArray(v.findings)) {
       violations.push({ code: "invalid_findings", role: v.role, message: "Envie os achados em uma lista em findings." });
       continue;
     }
@@ -155,6 +159,7 @@ export function verifyGate({
     status,
     review_level: reviewLevel,
     expected_sha: expectedSha,
+    base_sha: baseSha ?? null,
     waiver_applied: waiverApplied,
     violations,
     notes,

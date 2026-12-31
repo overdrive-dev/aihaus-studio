@@ -477,7 +477,7 @@ export async function main(argv) {
       const sensitivePaths = flags.sensitive ? String(flags.sensitive).split(",").map((s) => s.trim()).filter(Boolean) : [];
       const res = runDiffCheck({
         repo: flags.repo || null,
-        baseRef: flags.base || "HEAD~1",
+        baseRef: flags.base,
         headRef: flags.head || "HEAD",
         includeWorkingTree: Boolean(flags["working-tree"]),
         snapshot,
@@ -761,7 +761,7 @@ export async function main(argv) {
         "serve-flowchart --graph <jornada.json> [--port 4174]",
         "vault <init|set|get|list|delete|check-expiry|rotate-passphrase|doctor> [--vault <dir>] [--precheck]",
         "spec-check --spec-file <arquivo>",
-        "diff-check (--repo <dir> | --input <snapshot.json>) [--checks-green] [--sensitive a,b] [--config <project-config.json>] [--initial-level quick_path|single_reviewer|tribunal_3_3]",
+        "diff-check (--repo <dir> [--base <destino>] | --input <snapshot.json>) [--checks-green] [--sensitive a,b] [--config <project-config.json>] [--initial-level quick_path|single_reviewer|tribunal_3_3]",
         "observability-validate --config <config.json>",
         "model-validate --hierarchy <file.json>",
         "model-resolve --hierarchy <file.json> --role <role> --input <state.json>",

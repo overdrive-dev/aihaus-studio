@@ -778,16 +778,21 @@ for (const reviewLevel of ["quick_path", "single_reviewer", "tribunal_3_3"]) {
   for (const [name, change, code] of [
     ["sem parecer", { verdicts: [] }, "missing_verdict"],
     ["sem papel", { verdicts: review({ role: undefined }) }, "missing_verdict"],
+    ["papel desconhecido", { verdicts: [...gate.verdicts, { ...reviewer, role: "outro", actor: "extra" }] }, "invalid_verdict"],
     ...(others.length ? [
       ["sem QA", { verdicts: [reviewer, others[1]] }, "missing_verdict"],
       ["sem CyberSec", { verdicts: [reviewer, others[0]] }, "missing_verdict"],
       ["mesmo autor em dois papéis", { verdicts: review({ actor: " QA " }) }, "review_not_independent"],
+      ["waiver de P1 com P0 do QA", { ...waived, verdicts: [
+        waived.verdicts[0], { ...others[0], findings: [{ severity: "P0" }] }, others[1],
+      ] }, "blocking_findings"],
     ] : [["sem revisor", { verdicts: review({ role: "qa" }) }, "missing_verdict"]]),
     ["sem veredito", { verdicts: review({ verdict: undefined }) }, "invalid_verdict"],
     ["veredito desconhecido", { verdicts: review({ verdict: "reprovado" }) }, "invalid_verdict"],
     ["sem SHA", { verdicts: review({ sha: undefined }) }, "verdict_sha_mismatch"],
     ["SHA curto", { verdicts: review({ sha: sha.slice(0, 7) }) }, "verdict_sha_mismatch"],
     ["outro SHA", { verdicts: review({ sha: other }) }, "verdict_sha_mismatch"],
+    ["SHA candidato inválido", { expectedSha: "g".repeat(40) }, "invalid_expected_sha"],
     ["sem Dev", { devActor: undefined }, "missing_dev_actor"],
     ["Dev vazio", { devActor: " " }, "missing_dev_actor"],
     ["autorrevisão", { devActor: " REV " }, "review_not_independent"],
@@ -803,6 +808,7 @@ for (const reviewLevel of ["quick_path", "single_reviewer", "tribunal_3_3"]) {
     ["P0", { verdicts: review({ findings: [{ severity: "P0" }] }) }, "blocking_findings"],
     ["P0 com waiver", { ...waived, verdicts: finding(" P0") }, "blocking_findings"],
     ["P1 no ciclo 2", { ...waived, cycle: 2 }, "blocking_findings"],
+    ["ciclo em texto", { ...waived, cycle: "3" }, "blocking_findings"],
     ["waiver de outro SHA", { ...waived, waiver: { ...waiver, sha: other } }, "blocking_findings"],
     ["waiver do Dev", { ...waived, waiver: { ...waiver, approved_by: "dev" } }, "blocking_findings"],
     ["reserva do titular", { ...waived, verdicts: finding("P1", { owner_reserved: true }) }, "blocking_findings"],
@@ -810,9 +816,15 @@ for (const reviewLevel of ["quick_path", "single_reviewer", "tribunal_3_3"]) {
     ["sem relatório", { diffReport: null }, "missing_diff_report"],
     ["relatório sem SHA", report({ head_sha: undefined }), "diff_sha_mismatch"],
     ["relatório de outro SHA", report({ head_sha: other }), "diff_sha_mismatch"],
+    ["base ausente", report({ base_sha: undefined }), "invalid_base_sha"],
+    ["base inválida", report({ base_sha: "g".repeat(40) }), "invalid_base_sha"],
+    ["base em lista", report({ base_sha: [other] }), "invalid_base_sha"],
+    ["base igual ao candidato", report({ base_sha: sha.toUpperCase() }), "invalid_base_sha"],
     ["checks omitidos", report({ checks_green: undefined }), "checks_not_green"],
     ["checks vermelhos", report({ checks_green: false }), "checks_not_green"],
+    ["checks em texto", report({ checks_green: "true" }), "checks_not_green"],
     ["nível desconhecido", { reviewLevel: "constructor" }, "invalid_review_level"],
+    ["nível em lista", { reviewLevel: [reviewLevel] }, "invalid_review_level"],
     ["nível do diff inválido", report({ level: "constructor" }), "invalid_review_level"],
     ...["CRITICAL", "grave", "P4", "", undefined].map((severity) =>
       [`severidade ${severity}`, { ...waived, verdicts: finding(severity) }, "invalid_severity"]),
@@ -826,6 +838,8 @@ for (const reviewLevel of ["quick_path", "single_reviewer", "tribunal_3_3"]) {
 
   test(`verify-gate: ${reviewLevel} aceita aprovação, notas e waiver de P1 no ciclo 3`, () => {
     assert.equal(verifyGate(gate).status, "pass");
+    assert.equal(verifyGate({ ...gate, verdicts: review({ findings: null }) }).status, "pass");
+    assert.equal(verifyGate({ ...gate, ...waived, cycle: 4 }).waiver_applied, true);
     const result = verifyGate({ ...gate, ...waived });
     assert.equal(result.status, "pass_with_notes");
     assert.equal(result.waiver_applied, true);
@@ -847,6 +861,28 @@ for (const reviewLevel of ["quick_path", "single_reviewer", "tribunal_3_3"]) {
   });
 }
 
+test("CLI diff-check: a base explícita inclui o arquivo sensível do primeiro commit", (t) => {
+  const repo = tempDir("base-");
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = initGitRepo(repo);
+  const base = git("rev-parse", "HEAD");
+  for (const file of ["restrito.js", "guia.md"]) {
+    writeFileSync(path.join(repo, file), "texto\n");
+    git("add", file);
+    git("commit", "-m", file);
+  }
+  const args = ["diff-check", "--repo", repo, "--sensitive", "restrito.js"];
+  const preview = runCli(0, ...args);
+  assert.equal(preview.base_sha, git("rev-parse", "HEAD~1"));
+  assert.deepEqual(preview.files.map((f) => f.path), ["guia.md"]);
+  assert.match(runCli(2, ...args, "--checks-green").error, /--base/);
+  assert.match(runCli(2, ...args, "--checks-green", "--base").error, /--base/);
+  const diff = runCli(0, ...args, "--checks-green", "--base", base);
+  assert.equal(diff.base_sha, base);
+  assert.equal(diff.level, "tribunal_3_3");
+  assert.deepEqual(diff.triggers[0].files, ["restrito.js"]);
+});
+
 test("CLI diff-check → verify-gate: vincula a base e o candidato com checks explícitos", (t) => {
   const dir = tempDir("gate-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -860,16 +896,18 @@ test("CLI diff-check → verify-gate: vincula a base e o candidato com checks ex
   const sha = git("rev-parse", "HEAD");
   const input = path.join(dir, "gate.json");
   const diff = (...args) => runCli(0, "diff-check", "--repo", repo, ...args);
-  const verify = (status, diffReport) => {
-    writeFileSync(input, JSON.stringify({ expectedSha: sha, reviewLevel: diffReport.level, devActor: "dev",
-      diffReport, verdicts: [{ role: "reviewer", actor: "rev", verdict: "pass", sha }] }));
+  const verify = (status, diffReport, expectedSha = sha) => {
+    writeFileSync(input, JSON.stringify({ expectedSha, reviewLevel: diffReport.level, devActor: "dev",
+      diffReport, verdicts: [{ role: "reviewer", actor: "rev", verdict: "pass", sha: expectedSha }] }));
     return runCli(status, "verify-gate", "--input", input, "--repo", repo);
   };
-  const green = diff("--checks-green");
+  const green = diff("--base", base, "--checks-green");
   assert.equal(green.base_sha, base);
   assert.equal(green.head_sha, sha);
   assert.equal(green.level, "quick_path");
-  assert.equal(verify(0, green).status, "pass");
+  const approved = verify(0, green);
+  assert.equal(approved.status, "pass");
+  assert.equal(approved.base_sha, base);
   for (const args of [[], ["--checks-green", "false"]]) {
     const result = diff(...args);
     assert.equal(result.checks_green, false);
@@ -879,8 +917,13 @@ test("CLI diff-check → verify-gate: vincula a base e o candidato com checks ex
   const previous = diff("--base", sha, "--head", base, "--checks-green", "true");
   assert.equal(previous.head_sha, base);
   assert.equal(verify(2, previous).violations[0].code, "diff_sha_mismatch");
+  assert.equal(verify(2, previous, base).violations[0].code, "head_mismatch");
   writeFileSync(path.join(repo, "local.md"), "local");
-  const local = diff("--working-tree", "--checks-green");
+  assert.equal(verify(2, green).violations[0].code, "dirty_worktree");
+  for (const args of [[], ["--working-tree"]]) {
+    assert.match(runCli(2, "diff-check", "--repo", repo, "--base", base, "--checks-green", ...args).error, /alterações locais/);
+  }
+  const local = diff("--working-tree");
   assert.equal(local.head_sha, null);
   rmSync(path.join(repo, "local.md"));
   assert.equal(verify(2, local).violations[0].code, "dirty_diff");
@@ -909,7 +952,7 @@ test("gates: verifyGate, planBundle, verifyBundle, testQueue e p02 em Git real",
     const shaA = git("rev-parse", "HEAD");
 
     // verifyGate passes 3/3 independent
-    const diffReport = runDiffCheck({ repo, checksGreen: true });
+    const diffReport = runDiffCheck({ repo, baseRef: baseSha, checksGreen: true });
     const okGate = verifyGate({
       repo,
       diffReport,
