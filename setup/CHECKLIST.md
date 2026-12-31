@@ -32,7 +32,8 @@
 - [ ] Simule um handoff antigo exigindo `Needs you` para merge verde em dev/homologação fora de §4. O PO segue sozinho ou pede segunda conferência técnica ao PM Global, sem envolver o Titular. Handoffs novos nunca exigem esse card.
 - [ ] Durante o teste de 7 dias, confirme `Needs you` antes de mudar o Core (C1). Confira baseline JSON, isolamento, Tribunal 3/3, testes determinísticos, recibo antes/depois e critério de consolidação ou reversão. Sem prova ou com troca ambígua, exija nova decisão.
 - [ ] 1 projeto piloto escolhido (recomendado: **Simples** ou **Padrão**)
-- [ ] Somente rotinas do **Piloto Ativo** ligadas (PM Global diário 18h, Vigia 10–30m, Otimizador diário + Prune 0-IA)
+- [ ] Somente rotinas do **Piloto Ativo** autorizadas pelo Titular. PM Global às 18h e Vigia de projeto a cada 10–30 min.
+- [ ] Conferidos os [três modelos do blueprint](harnesses/orca.md#5-iniciar-o-piloto). O Otimizador roda `optimizer-report --summary` a cada hora, em leitura, com uma linha se saudável. Às 21h só a diária audita L4, sessões autorizadas, lições e `memory-prune`. Propostas vão para `Needs you` com 3 opções.
 - [ ] Rotinas da **Fase 2** mantidas desligadas até o piloto completar 1 semana estável
 - [ ] No Orca, `watchdog-state.json` inicializado e alimentado com os dados do piloto
 - [ ] Uma [coleta do Vigia](../docs/ROUTINES-AND-GOVERNANCE.md#coleta-do-vigia) por host com `--collect --precheck`, timeout de 180 s e perfil privado. Confira `observed.sources`, `last_alerts` e o silêncio na repetição. Mantenha os Vigias por projeto sem `--collect`.
@@ -40,4 +41,4 @@
 - [ ] Defina um perfil compartilhado por host, com `host_limits` e estado privado fora do Git. Confira `hold --profile "<perfil.json>" --operation status`, a reserva de worker pesado e o uso de `heavy-run`.
 - [ ] Teste ponta a ponta com uma tarefa trivial via PM Global → PO e uma consulta de acompanhamento sem acionar workers
 - [ ] Cada prompt de worker começou pelas quatro camadas (C1 papel, C2 organização, C3 projeto, C4 memória do papel no projeto) e o `worker_done` incluiu **Lições novas**
-- [ ] No Orca, Titular ativou **Agent Session History**, `orca search --index-status --json` confirmou a indexação e o Otimizador encontrou a sessão do piloto com `orca search`
+- [ ] No Orca, o Otimizador só buscou sessões autorizadas após `orca search --index-status --json` indicar `enabled: true` e indexação concluída. Sem índice, registrou a lacuna e prosseguiu com L4.

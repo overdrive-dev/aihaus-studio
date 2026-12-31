@@ -34,7 +34,7 @@ Cole este prompt no seu agente preferido:
 
 ---
 
-## O que vem pronto nas 7 abas do workflow (`v3.1.0`)
+## O que vem pronto nas 7 abas do workflow (`v3.2.0`)
 
 | Aba | O que cobre |
 | --- | --- |
@@ -43,7 +43,7 @@ Cole este prompt no seu agente preferido:
 | `3. Fluxo de Status` | 6 etapas base + extras de perfil (`Pré-buffer`, `Homologação / Lote`) + desvios laterais e `Via Rápida` |
 | `4. Regras, Perfis & Ciclos` | 7 colunas: **A)** Fila · **B)** Perfis · **C)** Ciclos 1/2/3+ · **D)** Tribunal × Via Rápida · **E)** Prune & Conflito de Memória · **F)** Cota & Backup de Modelos · **G)** Squad Infra (Dev/Homolog paralelo × Prod 1 GO + Pacote Único) |
 | `5. Rotinas por Agente` | Tarefas agendadas por escopo (**Global** → **Org Horizontal** → **Projeto**) + intervenção **Squad Infra sob demanda**, distinguindo Piloto Ativo vs Fase 2 |
-| `6. Motor: Vigia & Otimizador` | Vigia silencioso (zero IA em rodada limpa), poda sem conflito e [evolução medida do Core com decisão humana](docs/ROUTINES-AND-GOVERNANCE.md#autonomia-e-evolução-do-core) |
+| `6. Motor: Vigia & Otimizador` | Vigia silencioso, [relatório horário e auditoria às 21h](docs/ROUTINES-AND-GOVERNANCE.md#relatório-do-otimizador), poda sem conflito e [evolução medida do Core com decisão humana](docs/ROUTINES-AND-GOVERNANCE.md#autonomia-e-evolução-do-core) |
 | `7. Core × Org × Projeto & Memória` | As 4 camadas + Vault local cifrado + 4 exemplos de organização + aprendizado em 3 alcances + Prune/Precedência |
 
 ---
@@ -80,6 +80,7 @@ node bin/aihaus-studio.mjs model-resolve --hierarchy ~/.aihaus-agency/model-hier
 node bin/aihaus-studio.mjs memory-prune --repo <repo> [--org-dir <org>] [--core-dir <core>]
 node bin/aihaus-studio.mjs watchdog --state-file state.json --dry-run [--precheck] # --precheck: exit 0 = acordar LLM, 1 = silêncio
 node bin/aihaus-studio.mjs watchdog --collect --profile "<perfil.json>" --state-file "<privado>/watchdog-state.json" --precheck
+node bin/aihaus-studio.mjs optimizer-report --profile "<perfil.json>" --state-file "<privado>/watchdog-state.json" --summary
 node bin/aihaus-studio.mjs watchdog --worktree "<pasta-pai>" --repo "<repo>" --config config.json # antes de criar
 node bin/aihaus-studio.mjs watchdog --worktree "<wt>" --config config.json # antes de instalar, compilar ou testar em carga
 node bin/aihaus-studio.mjs watchdog --worktree "<wt>" --profile "<perfil.json>" --config config.json --reserve worker
@@ -93,11 +94,13 @@ node bin/aihaus-studio.mjs p02 --repo <repo> --worktree <wt> --run-id <id> --inp
 node bin/aihaus-studio.mjs kanban <init|create|move|list|next> --repo <repo>
 node bin/aihaus-studio.mjs doctor --dir ~/.aihaus-agency/compiled-icm
 
-# Testes locais e no CI (6 suítes: studio, flowchart, vault, runtime, host, telemetry)
+# As 6 suítes locais e do CI incluem o Otimizador em telemetry e flowchart
 node --run test
 ```
 
 Agende a [coleta do Vigia](docs/ROUTINES-AND-GOVERNANCE.md#coleta-do-vigia) uma vez por host. Ela mede o host e consulta o Orca local sem IA. Use `--dry-run` para inspecionar as fontes sem alterar os estados. O agente acordado lê `last_alerts`. Os Vigias de projeto continuam sem `--collect`.
+
+O pacote traz os três modelos em `adapters/orca/blueprint.json`. A instalação não agenda nada. Com aval do Titular, siga o [guia do Orca](setup/harnesses/orca.md#5-iniciar-o-piloto). O Otimizador mede a carga e propõe ajustes em `Needs you`. O relatório não muda os limites.
 
 > Os testes opcionais de paridade com o antigo `aihaus-factory` em `tests/studio.test.mjs` são ignorados automaticamente em clones standalone.
 

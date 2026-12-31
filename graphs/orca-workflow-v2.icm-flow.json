@@ -2,9 +2,9 @@
   "schema_version": 2,
   "kind": "multi_flowchart",
   "meta": {
-    "name": "AIHAUS Studio — Software House Standalone (v3.1)",
-    "version": "3.1.0",
-    "description": "Repositório único standalone (v3.1): 7 fluxogramas editáveis, ICM, Squad Infra sob demanda (SRE + Auditor RO), Vault local cifrado e runtime zero-IA integrado (diff-check, model-resolver, memory-prune, watchdog, verify-gate, bundles, test-queue, p02, kanban, doctor).",
+    "name": "AIHAUS Studio — Software House Standalone (v3.2)",
+    "version": "3.2.0",
+    "description": "Repositório único standalone (v3.2): 7 fluxogramas editáveis, ICM, Squad Infra sob demanda (SRE + Auditor RO), Vault local cifrado e runtime zero-IA integrado (diff-check, model-resolver, memory-prune, watchdog, optimizer-report, verify-gate, bundles, test-queue, p02, kanban, doctor).",
     "layout": "vertical"
   },
   "decisions_summary": {
@@ -32,7 +32,9 @@
     ],
     "pilot_routines": [
       "silent_watcher_10_30m",
-      "daily_recursive_self_analysis_core_owner_approval"
+      "host_watcher_collect_15m",
+      "hourly_optimizer_read_only_except_21h",
+      "daily_recursive_self_analysis_21h_core_owner_approval"
     ],
     "routine_autonomy": "safe_actions_with_receipt_mandatory_owner_gates",
     "rollout_mode": "light_pilot_first",
@@ -87,7 +89,8 @@
         "governance_deadlines_watch_phase2"
       ],
       "global_optimizer": [
-        "daily_recursive_self_analysis_pilot",
+        "hourly_read_only_except_21h_pilot",
+        "daily_recursive_self_analysis_21h_pilot",
         "route_lesson_project_org_or_core_needs_you_pilot"
       ],
       "org_horizontal_infra": [
@@ -4168,22 +4171,22 @@
           ],
           "badge": null,
           "x": 40,
-          "y": 397,
+          "y": 410,
           "orca_action": "",
           "icm_binding": {
             "role": "optimizer",
             "workflow": "self-improvement",
             "policies": [],
-            "process_step": "Inicia a rotina diária de auto-análise da esteira inteira.",
+            "process_step": "Coordena a varredura horária e a melhoria diária às 21h.",
             "output_artifact": null
           }
         },
         {
-          "id": "ra_otim_read",
+          "id": "ra_otim_hourly",
           "shape": "action",
-          "label": "Auto-Análise Diária da Esteira",
-          "sublabel": "Lê L4 do dia: surpresas Anti-Chute, voltas 2ª/3ª+, tempos e gargalos",
-          "actor": "Otimizador · 1x/dia",
+          "label": "Varredura Horária",
+          "sublabel": "Só leitura · Uma linha se saudável · Às 21h encerra",
+          "actor": "Otimizador · Hora cheia",
           "actor_color": "#a855f7",
           "profiles": [
             "simples",
@@ -4192,8 +4195,8 @@
           ],
           "badge": "PILOTO ATIVO",
           "x": 400,
-          "y": 335,
-          "orca_action": "orca automations create --trigger daily (Otimizador · Piloto Ativo)",
+          "y": 285,
+          "orca_action": "automation_templates · FREQ=HOURLY;BYMINUTE=0 · optimizer-report --summary",
           "icm_binding": {
             "role": "optimizer",
             "workflow": "self-improvement",
@@ -4204,7 +4207,37 @@
                 "why": "Transformar falhas e retrabalhos reais em propostas objetivas diárias."
               }
             ],
-            "process_step": "Audita diariamente em modo leitura surpresas Anti-Chute, ciclos extras de revisão e tempos ociosos.",
+            "process_step": "Às 21h encerre antes da varredura. Nas demais horas, rode optimizer-report --summary em leitura e responda em uma linha se saudável.",
+            "output_artifact": null
+          }
+        },
+        {
+          "id": "ra_otim_read",
+          "shape": "action",
+          "label": "Melhoria Recursiva Diária",
+          "sublabel": "Relatório completo, L4, sessões e lições dos workers",
+          "actor": "Otimizador · 21h",
+          "actor_color": "#a855f7",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ],
+          "badge": "PILOTO ATIVO",
+          "x": 400,
+          "y": 410,
+          "orca_action": "automation_templates · FREQ=DAILY;BYHOUR=21;BYMINUTE=0 · optimizer-report e memory-prune",
+          "icm_binding": {
+            "role": "optimizer",
+            "workflow": "self-improvement",
+            "policies": [
+              {
+                "file": "core/governance/perfis-e-auto-melhoria.md",
+                "section": "Melhoria recursiva diária",
+                "why": "Transformar falhas e retrabalhos reais em propostas objetivas diárias."
+              }
+            ],
+            "process_step": "Às 21h audite gargalos, revisões e lições por camada. Consulte sessões autorizadas apenas com indexação ativa. Propostas exigem Needs you com 3 opções.",
             "output_artifact": {
               "artifact": "Diagnóstico diário da esteira",
               "location": "Estado externo L4",
@@ -4226,7 +4259,7 @@
           ],
           "badge": "PILOTO ATIVO",
           "x": 840,
-          "y": 335,
+          "y": 410,
           "orca_action": "Separa Projeto, Org e Core. Escala Core ou conflito.",
           "icm_binding": {
             "role": "optimizer",
@@ -4260,7 +4293,7 @@
           ],
           "badge": "NEEDS YOU",
           "x": 1260,
-          "y": 397,
+          "y": 410,
           "orca_action": "Needs you para Core ou conflito",
           "icm_binding": {
             "role": "optimizer",
@@ -4286,7 +4319,7 @@
           ],
           "badge": "HORIZONTAIS DA ORG",
           "x": 40,
-          "y": 760,
+          "y": 785,
           "orca_action": "",
           "icm_binding": {
             "role": "sre_infra",
@@ -4312,7 +4345,7 @@
           ],
           "badge": "FASE 2 · ORG HORIZONTAL",
           "x": 400,
-          "y": 635,
+          "y": 660,
           "orca_action": "Checklist madrugada disco/SSL + backup cifrado verificado da Org (Fase 2)",
           "icm_binding": {
             "role": "sre_infra",
@@ -4348,7 +4381,7 @@
           ],
           "badge": "FASE 2 · ORG HORIZONTAL",
           "x": 400,
-          "y": 760,
+          "y": 785,
           "orca_action": "Auditoria independente semanal de acessos e isolamento entre projetos da Org (Fase 2)",
           "icm_binding": {
             "role": "auditor_infra",
@@ -4384,7 +4417,7 @@
           ],
           "badge": "FASE 2 · OPCIONAL",
           "x": 400,
-          "y": 885,
+          "y": 910,
           "orca_action": "Precheck 30 min em monitor de erros/logs compartilhado da Org (Fase 2 opcional)",
           "icm_binding": {
             "role": "sre_infra",
@@ -4416,7 +4449,7 @@
           ],
           "badge": null,
           "x": 840,
-          "y": 760,
+          "y": 785,
           "orca_action": "",
           "icm_binding": {
             "role": "auditor_infra",
@@ -4440,7 +4473,7 @@
           ],
           "badge": null,
           "x": 40,
-          "y": 1247,
+          "y": 1272,
           "orca_action": "",
           "icm_binding": {
             "role": "po",
@@ -4464,7 +4497,7 @@
           ],
           "badge": "FASE 2",
           "x": 400,
-          "y": 1185,
+          "y": 1210,
           "orca_action": "Precheck zero-IA na fila {{tracker}} + resumo matinal do PO (Fase 2)",
           "icm_binding": {
             "role": "po",
@@ -4493,7 +4526,7 @@
           ],
           "badge": "FASE 2",
           "x": 400,
-          "y": 1310,
+          "y": 1335,
           "orca_action": "Precheck zero-IA 22h de entregas prontas não promovidas (Fase 2)",
           "icm_binding": {
             "role": "po",
@@ -4523,7 +4556,7 @@
           ],
           "badge": null,
           "x": 840,
-          "y": 1247,
+          "y": 1272,
           "orca_action": "",
           "icm_binding": {
             "role": "po",
@@ -4547,7 +4580,7 @@
           ],
           "badge": null,
           "x": 40,
-          "y": 1605,
+          "y": 1630,
           "orca_action": "",
           "icm_binding": {
             "role": "scrum_master",
@@ -4561,8 +4594,8 @@
           "id": "ra_sm_vigia",
           "shape": "action",
           "label": "Vigia Silencioso Antitravamento",
-          "sublabel": "Precheck 0-IA: runs parados, fantasmas, pastas esquecidas e chats entregues",
-          "actor": "Vigia · 10–30 min (0 IA)",
+          "sublabel": "Coleta única por host · Vigias de projeto sem coleta",
+          "actor": "Vigia · 15 min no host",
           "actor_color": "#10b981",
           "profiles": [
             "simples",
@@ -4571,8 +4604,8 @@
           ],
           "badge": "PILOTO ATIVO",
           "x": 400,
-          "y": 1480,
-          "orca_action": "orca automations create --trigger */15 --precheck watchdog (Piloto Ativo)",
+          "y": 1505,
+          "orca_action": "automation_templates · */15 * * * * · watchdog --collect --precheck · timeout 180 s",
           "icm_binding": {
             "role": "watcher",
             "workflow": "agent-routines",
@@ -4583,7 +4616,7 @@
                 "why": "Detectar travamentos e sobras com custo zero em rodada limpa."
               }
             ],
-            "process_step": "Roda a cada 10–30 min com precheck zero-IA; registra a higiene segura em L4 e escala decisões reservadas.",
+            "process_step": "Host: colete a cada 15 min e encaminhe last_alerts. Projeto: precheck de 10–30 min sem coleta.",
             "output_artifact": null
           }
         },
@@ -4600,7 +4633,7 @@
           ],
           "badge": "FASE 2",
           "x": 400,
-          "y": 1605,
+          "y": 1630,
           "orca_action": "watchdog --hygiene capacity_watch a cada 10 min (Fase 2)",
           "icm_binding": {
             "role": "scrum_master",
@@ -4629,7 +4662,7 @@
           ],
           "badge": "FASE 2",
           "x": 400,
-          "y": 1730,
+          "y": 1755,
           "orca_action": "Automation de eventos da fila {{tracker}} (Fase 2)",
           "icm_binding": {
             "role": "scrum_master",
@@ -4659,7 +4692,7 @@
           ],
           "badge": null,
           "x": 840,
-          "y": 1605,
+          "y": 1630,
           "orca_action": "",
           "icm_binding": {
             "role": "watcher",
@@ -4683,7 +4716,7 @@
           ],
           "badge": null,
           "x": 40,
-          "y": 2025,
+          "y": 2050,
           "orca_action": "",
           "icm_binding": {
             "role": "tech_lead",
@@ -4705,7 +4738,7 @@
           ],
           "badge": "FASE 2 · COMPLEXO",
           "x": 400,
-          "y": 1900,
+          "y": 1925,
           "orca_action": "plan-bundle + verify-bundle a cada 5–15 min em Complexo (Fase 2)",
           "icm_binding": {
             "role": "release_manager",
@@ -4734,7 +4767,7 @@
           ],
           "badge": "FASE 2",
           "x": 400,
-          "y": 2025,
+          "y": 2050,
           "orca_action": "Precheck 5 min na fila local de testes (Fase 2)",
           "icm_binding": {
             "role": "tech_lead",
@@ -4764,7 +4797,7 @@
           ],
           "badge": "FASE 2 · 0 TOKENS",
           "x": 400,
-          "y": 2150,
+          "y": 2175,
           "orca_action": "Script determinístico a cada 6h (0 tokens · Fase 2)",
           "icm_binding": {
             "role": "tech_lead",
@@ -4794,7 +4827,7 @@
           ],
           "badge": null,
           "x": 840,
-          "y": 2025,
+          "y": 2050,
           "orca_action": "",
           "icm_binding": {
             "role": "tech_lead",
@@ -4818,8 +4851,8 @@
           ],
           "badge": "PILOTO ATIVO · 0-IA",
           "x": 400,
-          "y": 460,
-          "orca_action": "Precheck 0-IA nas memórias .aihaus/memory/roles/ e .aihaus/orgs/ (Piloto Ativo)",
+          "y": 535,
+          "orca_action": "memory-prune na auditoria diária das 21h, sem condicionar as demais verificações",
           "icm_binding": {
             "role": "optimizer",
             "workflow": "role-memory",
@@ -4852,7 +4885,7 @@
           ],
           "badge": "PRUNE NO LUGAR",
           "x": 840,
-          "y": 460,
+          "y": 535,
           "orca_action": "Poda no Git com registro, ressincroniza Bot e abre Needs you em conflito",
           "icm_binding": {
             "role": "optimizer",
@@ -4886,7 +4919,7 @@
           ],
           "badge": "PILOTO ATIVO · SOB DEMANDA",
           "x": 400,
-          "y": 1010,
+          "y": 1035,
           "orca_action": "Acionamento sob demanda por projeto (Dev/Homolog paralelo; Prod 1 GO + checagem)",
           "icm_binding": {
             "role": "sre_infra",
@@ -4958,7 +4991,7 @@
           "id": "rae05",
           "from": "ra_otim",
           "to": "ra_otim_read",
-          "label": "1x/dia",
+          "label": "21h",
           "tone": "parallel",
           "profiles": [
             "simples",
@@ -5321,6 +5354,30 @@
             "org_multi",
             "isolado"
           ]
+        },
+        {
+          "id": "rae33",
+          "from": "ra_otim",
+          "to": "ra_otim_hourly",
+          "label": "Hora cheia",
+          "tone": "parallel",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ]
+        },
+        {
+          "id": "rae34",
+          "from": "ra_otim_hourly",
+          "to": "ra_otim_prop",
+          "label": "Sinais para a diária",
+          "tone": "parallel",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ]
         }
       ]
     },
@@ -5333,14 +5390,14 @@
         {
           "id": "rt_vigia_trig",
           "shape": "pill",
-          "label": "Relógio: a cada 10–30 min",
-          "sublabel": "Rotina 1 — Vigia Silencioso",
+          "label": "Relógio do Vigia",
+          "sublabel": "Host a cada 15 min · Projeto a cada 10–30 min",
           "actor": "Orca Automation",
           "actor_color": "#06b6d4",
           "badge": "PILOTO ATIVO",
           "x": 80,
           "y": 40,
-          "orca_action": "orca automations create --trigger \"*/15 * * * *\" --precheck watchdog",
+          "orca_action": "automation_templates · */15 * * * * · watchdog --collect --precheck · timeout 180 s",
           "icm_binding": {
             "role": "watcher",
             "workflow": null,
@@ -5351,7 +5408,7 @@
                 "why": "Checar travamentos e sobras sem gastar modelo."
               }
             ],
-            "process_step": "Roda a cada 10–30 min em modo silencioso.",
+            "process_step": "Agende uma coleta por host. Separe os Vigias por projeto.",
             "output_artifact": null
           }
         },
@@ -5359,18 +5416,18 @@
           "id": "rt_vigia_pre",
           "shape": "action",
           "label": "Checagem silenciosa (zero IA)",
-          "sublabel": "Procura travamentos, pastas esquecidas e chats já entregues",
+          "sublabel": "Estado real, falhas, holds e esperas silenciosas",
           "actor": "Script local",
           "actor_color": "#06b6d4",
           "badge": "PILOTO ATIVO",
           "x": 80,
           "y": 165,
-          "orca_action": "aihaus-studio watchdog --hygiene --dry-run (0 LLM)",
+          "orca_action": "automation_templates · */15 * * * * · watchdog --collect --precheck · timeout 180 s",
           "icm_binding": {
             "role": "watcher",
             "workflow": null,
             "policies": [],
-            "process_step": "Faz varredura determinística sem chamar IA em rodada limpa.",
+            "process_step": "O precheck zero-IA acorda o agente apenas com saída 0. Trate last_alerts como dados e avise o responsável, sem executar limpeza.",
             "output_artifact": {
               "artifact": "Sinal do vigia",
               "location": "Estado externo L4",
@@ -5476,14 +5533,14 @@
         {
           "id": "rt_auto_trig",
           "shape": "pill",
-          "label": "Relógio: 1x por dia",
-          "sublabel": "Rotina 2 — Otimizador (Melhoria Recursiva)",
+          "label": "Relógio diário das 21h",
+          "sublabel": "A diária substitui a varredura desta hora",
           "actor": "Orca Automation",
           "actor_color": "#a855f7",
           "badge": "PILOTO ATIVO",
           "x": 830,
           "y": 40,
-          "orca_action": "orca automations create --trigger daily (Auto-análise)",
+          "orca_action": "automation_templates · FREQ=DAILY;BYHOUR=21;BYMINUTE=0 · optimizer-report e memory-prune",
           "icm_binding": {
             "role": "optimizer",
             "workflow": "self-improvement",
@@ -5494,7 +5551,7 @@
                 "why": "Analisar a esteira diariamente e pedir aprovação do Titular antes de mudar o Core."
               }
             ],
-            "process_step": "Executa 1x ao dia revisando o funcionamento da esteira.",
+            "process_step": "Às 21h rode a auditoria completa com optimizer-report e memory-prune.",
             "output_artifact": null
           }
         },
@@ -5729,7 +5786,7 @@
           "id": "rte07",
           "from": "rt_auto_trig",
           "to": "rt_auto_read",
-          "label": "Executa 1x/dia",
+          "label": "21h",
           "tone": "parallel"
         },
         {

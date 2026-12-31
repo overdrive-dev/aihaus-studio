@@ -1,0 +1,178 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import { checkSpec } from "../spec-check.mjs";
+import { hostLimits } from "./host-limits.mjs";
+import { scanMemory } from "./memory-prune.mjs";
+import { readJson } from "./state-file.mjs";
+import { collectTelemetry, profileProjects } from "./telemetry.mjs";
+import { runWatchdog } from "./watchdog.mjs";
+
+const minute = 60000;
+const number = (value) => Number.isFinite(value) && value >= 0 ? value : null;
+const percent = (value) => number(value) !== null && value <= 100 ? value : null;
+const timestamp = (value) => typeof value === "string" ? Date.parse(value) : NaN;
+const record = (value) => value && typeof value === "object" && !Array.isArray(value);
+const projectId = (value) => typeof value === "string" && /^[\p{L}\d_.-][\p{L}\p{M}\d_./ -]*$/u.test(value) &&
+  !value.split("/").some((s) => s === "." || s === "..") ? value : null;
+
+function calibrate(history) {
+  const rows = history.filter((r) => record(r) && (percent(r.cpu_percent) !== null || percent(r.ram_percent) !== null));
+  function p95(key, valid = percent) {
+    const values = rows.map((r) => valid(r[key])).filter((v) => v !== null).sort((a, b) => a - b);
+    return values[Math.ceil(values.length * 0.95) - 1] ?? null;
+  }
+  const cpu = p95("cpu_percent");
+  const ram = p95("ram_percent");
+  const measured = rows.filter((r) => ["held", "open", "high"].includes(r.capacity));
+  const held = measured.filter((r) => r.capacity === "held");
+  let suggestion = "keep";
+  if (rows.length >= 48) {
+    if (rows.some((r) => number(r.heavy_running) > 0 && (percent(r.cpu_percent) > 95 || percent(r.ram_percent) > 95))) {
+      suggestion = "reserve_more";
+    } else if (held.some((r) => r.heavy_running === 0)) suggestion = "review_baseline";
+    else if (cpu !== null && ram !== null && cpu < 60 && ram < 60 && rows.some((r) => number(r.heavy_queued) > 0)) {
+      suggestion = "reserve_less";
+    }
+  }
+  return { samples: rows.length, cpu_p95: cpu, ram_p95: ram,
+    held_percent: measured.length ? 100 * held.length / measured.length : null,
+    queue_wait_p95_min: p95("queue_wait_minutes", number), suggestion };
+}
+
+function scanSpecs(dir, sources) {
+  const result = { checked: 0, failed: [] };
+  if (!dir) return result;
+  try {
+    const names = readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name).sort();
+    sources.specs = { status: "ok" };
+    for (const [i, name] of names.entries()) {
+      try {
+        const { ok, missing } = checkSpec(readFileSync(path.join(dir, name), "utf8"));
+        result.checked++;
+        if (!ok) result.failed.push({ id: i + 1, missing: missing.map((code) => code.startsWith("worker_done") ? "lessons" : code) });
+      } catch { sources.specs.status = "partial"; }
+    }
+    return result;
+  } catch {
+    sources.specs = { status: "unavailable" };
+    return null;
+  }
+}
+
+function memoryReport(profile, now, sources) {
+  const { projects, rejected } = profileProjects(profile);
+  const memory = projects.map(({ id, repo_path: repoDir }) => {
+    const project_id = projectId(id);
+    try {
+      if (statSync(repoDir).isDirectory()) {
+        const { status, summary } = scanMemory({ repoDir, now });
+        return { project_id, status, summary };
+      }
+    } catch { /* Um projeto inacessível não interrompe os demais. */ }
+    return { project_id, status: "unavailable", summary: null };
+  });
+  const missing = memory.filter((m) => !m.summary).length;
+  sources.memory = { status: missing || rejected.length ? (memory.length > missing ? "partial" : "unavailable") : "ok" };
+  return memory;
+}
+
+const silent = new Set(["queue_deadlock", "queue_freeze", "ghost_doing", "idle_chat_no_outcome", "worker_silent",
+  "worker_exited", "decision_candidate", "waiting_item", "hold_expired", "hold_recovered"]);
+
+function finding({ rule_id, target_id, elapsed_minutes, since, updated_at }) {
+  const pattern = rule_id === "hold_recovered" || rule_id === "hold_expired" ? /^[\w:.-]+\/[\w:.-]+$/ : /^[\w:.-]+$/;
+  const id = rule_id === "disk_low" ? projectId(target_id) :
+    typeof target_id === "string" && pattern.test(target_id) ? target_id : null;
+  const result = { rule_id, target_id: id };
+  if (number(elapsed_minutes) !== null) result.elapsed_minutes = elapsed_minutes;
+  if (number(since ?? updated_at) !== null) result.since = since ?? updated_at;
+  return result;
+}
+
+const sourceCodes = new Set(["ETIMEDOUT", "ENOENT", "offline", "not_configured", "invalid_json", "read_failed",
+  "incomplete", "scope", "cursor", "bot_failed", "read_limit", "invalid_project"]);
+
+function telemetrySources(observed, sources) {
+  for (const key of ["cpu", "ram", "processes", "docker", "queue", "disk", "orca", "worktrees", "workers", "bots", "items", "reads"]) {
+    const src = observed?.sources?.[key];
+    if ((!src || src.consulted === false) && ["reads", "disk"].includes(key)) continue;
+    const status = ["ok", "partial", "timeout", "error", "unavailable"].includes(src?.status) ? src.status : "unavailable";
+    sources[key] = { status: src?.consulted === false ? "unavailable" : status };
+    if (sourceCodes.has(src?.code)) sources[key].code = src.code;
+  }
+}
+
+export function optimizerReport({ profile, stateFile, watchdogFile, specDir, now = Date.now, collect = collectTelemetry }) {
+  const limits = hostLimits(profile);
+  const sources = {};
+  let state = {};
+  try {
+    const saved = readJson(watchdogFile);
+    if (!record(saved)) throw new SyntaxError();
+    state = saved;
+    sources.watchdog = { status: "ok" };
+  } catch (err) {
+    sources.watchdog = { status: err.code === "ENOENT" ? "unavailable" : "error" };
+  }
+  let observed = state.observed;
+  const age = now() - timestamp(observed?.collected_at);
+  if (!(age >= 0 && age <= 20 * minute && record(observed.host) && record(observed.orca) && record(observed.sources))) {
+    try { observed = collect({ profile, stateFile, watchdogFile, dryRun: true, now }); }
+    catch { observed = null; sources.collector = { status: "error" }; }
+  }
+  const ms = now();
+  const generated_at = new Date(ms).toISOString();
+  const bottlenecks = [];
+  const silent_waits = [];
+  const elapsed = ms - timestamp(state.last_checked_at);
+  if (!Number.isFinite(elapsed) || elapsed < 0) {
+    if (sources.watchdog.status === "ok") sources.watchdog.status = "unavailable";
+  } else if (elapsed > 45 * minute) bottlenecks.push({ rule_id: "watcher_stalled", elapsed_minutes: Math.floor(elapsed / minute) });
+
+  // A análise inclui problemas em cooldown sem consumir a próxima notificação.
+  try {
+    const snapshot = { ...state, alert_history: {}, capacity_alert_history: {} };
+    const watch = runWatchdog({ snapshot, observed, now: generated_at, dryRun: true });
+    for (const alert of watch.alerts) {
+      if (alert.rule_id === "state_corrupt") sources.watchdog.status = "error";
+      (silent.has(alert.rule_id) ? silent_waits : bottlenecks).push(finding(alert));
+    }
+  } catch { sources.watchdog.status = "error"; }
+  telemetrySources(observed, sources);
+  const host = observed?.host;
+  const orca = observed?.orca;
+  function metric(key, value) {
+    if (sources[key].status !== "ok") return null;
+    if (value === null) sources[key].status = "unavailable";
+    return value;
+  }
+  const cpu_percent = metric("cpu", percent(host?.cpu_percent));
+  const ram_percent = metric("ram", percent(host?.ram_percent));
+  const parallelism = {
+    workers: { current: metric("workers", number(orca?.workers_active)), limit: limits.max_workers },
+    heavy: { running: metric("queue", number(host?.heavy_running)), queued: metric("queue", number(host?.heavy_queued)),
+      observed: metric("processes", number(host?.heavy_observed)), limit: limits.max_heavy_tests },
+    worktrees: { idle: metric("worktrees", Array.isArray(orca?.idle_worktrees) ? orca.idle_worktrees.length : null) },
+  };
+  const capacity = host?.capacity === "held" ? "held" :
+    cpu_percent > limits.max_cpu_percent || ram_percent > limits.max_ram_percent ? "high" :
+    cpu_percent === null || ram_percent === null || host?.capacity !== "open" ? "unmeasured" : "open";
+  const history = Array.isArray(state.observed_history) ? state.observed_history.slice(-96) : [];
+  const calibration = calibrate(history);
+  if (state.observed_history !== undefined && (!Array.isArray(state.observed_history) || calibration.samples < history.length)) {
+    sources.history = { status: calibration.samples ? "partial" : "unavailable" };
+  }
+  const memory = memoryReport(profile, generated_at, sources);
+  const specs = scanSpecs(specDir, sources);
+  const degraded = Object.values(sources).some((s) => s.status !== "ok");
+  const attention = bottlenecks.length || silent_waits.length || specs?.failed.length ||
+    memory.some((m) => m.status !== "healthy") || calibration.suggestion !== "keep" || capacity === "held";
+  const status = degraded ? "degraded" : attention ? "attention" : "healthy";
+  return {
+    schema_version: 1, kind: "optimizer_report", status, generated_at,
+    summary_line: `${status} cpu=${cpu_percent} ram=${ram_percent} bottlenecks=${bottlenecks.length} silent_waits=${silent_waits.length} suggestion=${calibration.suggestion}`,
+    capacity: { cpu_percent, ram_percent, max: limits.max_cpu_percent === limits.max_ram_percent ? limits.max_cpu_percent : null,
+      max_cpu_percent: limits.max_cpu_percent, max_ram_percent: limits.max_ram_percent, state: capacity },
+    parallelism, calibration, bottlenecks, silent_waits, memory, specs, sources, model_calls: 0, network_calls: 0,
+  };
+}

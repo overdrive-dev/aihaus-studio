@@ -291,7 +291,26 @@ function collectHost({ input, stateFile, dryRun, limits, sources, orca, first, c
     host.cpu_percent = cpuDelta(first, current);
     if (host.cpu_percent !== null) host.cpu_window_seconds = span / 1000;
   }
+  if (host.capacity !== "held" &&
+      (host.cpu_percent > limits.max_cpu_percent || host.ram_percent > limits.max_ram_percent)) host.capacity = "high";
   return host;
+}
+
+export function profileProjects(profile) {
+  const projects = [];
+  const rejected = [];
+  if (profile.organizations !== undefined && !Array.isArray(profile.organizations)) rejected.push("organizations");
+  for (const [i, org] of (Array.isArray(profile.organizations) ? profile.organizations : []).entries()) {
+    if (!Array.isArray(org?.projects)) { rejected.push(`org-${i}`); continue; }
+    for (const [j, project] of org.projects.entries()) {
+      if (project && typeof project === "object" && !Array.isArray(project) && project.repo_path === undefined) continue;
+      if (!label(project?.id) || !project.id.trim() || typeof project.repo_path !== "string" || !project.repo_path.trim() ||
+          [project.min_free_gb, project.max_worktrees].some((v) => v !== undefined && !(Number.isSafeInteger(v) && v > 0))) {
+        rejected.push(`org-${i}-project-${j}`);
+      } else projects.push(project);
+    }
+  }
+  return { projects, rejected };
 }
 
 export function collectTelemetry({
@@ -301,17 +320,8 @@ export function collectTelemetry({
 }) {
   const limits = hostLimits(profile);
   const sources = {};
-  const projects = [];
-  const invalid = () => { sources.disk = { status: "error", code: "invalid_project" }; };
-  if (profile.organizations !== undefined && !Array.isArray(profile.organizations)) invalid();
-  for (const org of Array.isArray(profile.organizations) ? profile.organizations : []) {
-    if (!Array.isArray(org?.projects)) { invalid(); continue; }
-    for (const project of org.projects) {
-      if (!id(project?.id) || typeof project.repo_path !== "string" || !project.repo_path.trim() ||
-          [project.min_free_gb, project.max_worktrees].some((v) => v !== undefined && !(Number.isSafeInteger(v) && v > 0))) invalid();
-      else projects.push(project);
-    }
-  }
+  const { projects, rejected } = profileProjects(profile);
+  if (rejected.length) sources.disk = { status: "error", code: "invalid_project", rejected };
   const read = reader({ run, input, now, platform });
   const sample = (index) => {
     if (!input) return sampleHost({ platform, system, run: read, now });
