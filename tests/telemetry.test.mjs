@@ -292,6 +292,145 @@ test("ociosas por idade, conjunto e teto do repositório, excluindo principais, 
   assert.deepEqual(rules(check(input, profile)), ["idle_worktrees"]);
 });
 
+function idleRounds(t) {
+  const { stateFile } = files(t);
+  const input = clean();
+  const trees = input.worktrees.result.worktrees;
+  const tree = (worktreeId, repoId = worktreeId) => ({ workspaceKind: "git", repoId, worktreeId,
+    isMainWorktree: false, isPinned: false, isArchived: false, lastActivityAt: ago(360), agents: [] });
+  trees.push(tree("a"), tree("b"), tree("c"));
+  const run = (elapsed, dryRun = false, profile) => runWatchdog({ stateFile, dryRun,
+    observed: collectTelemetry({ input, profile, now: () => ago(-elapsed) }) });
+  const notified = (elapsed, dryRun) => run(elapsed, dryRun).alerts.find((a) => a.rule_id === "idle_worktrees")
+    ?.worktrees.map((w) => w.repo_id) ?? [];
+  return { stateFile, input, trees, tree, run, notified };
+}
+
+test("idle_worktrees conta todas as ociosas e renova cada aviso em 24 h desde a emissão real", (t) => {
+  const { stateFile, trees, tree, notified } = idleRounds(t);
+  assert.deepEqual(notified(0), ["a", "b", "c"]);
+  assert.deepEqual(notified(61), []);
+  trees.push(tree("d"));
+  const saved = readJson(stateFile);
+  assert.deepEqual(notified(65, true), ["d"]);
+  assert.deepEqual(readJson(stateFile), saved);
+  assert.deepEqual(notified(70), ["d"]);
+  trees[0].lastActivityAt++;
+  assert.deepEqual(notified(75), ["a"]);
+  assert.deepEqual(notified(1439), []);
+  assert.deepEqual(notified(1440), ["b", "c"]);
+  assert.deepEqual(notified(1511), ["d"]);
+  assert.deepEqual(notified(1515), ["a"]);
+});
+
+test("idle_worktrees avisa pasta nova dentro da hora e a primeira passagem ao teto por par", (t) => {
+  const { stateFile, trees, tree, notified } = idleRounds(t);
+  assert.deepEqual(notified(0), ["a", "b", "c"]);
+  trees.push(tree("d"));
+  assert.deepEqual(notified(5), ["d"]);
+  assert.deepEqual(readJson(stateFile).last_alerts.map((a) => a.emitted_at), [iso(0), iso(-5)]);
+  const extras = [1, 2, 3].map((n) => ({ ...tree("extra" + n, "a"), isPinned: true }));
+  trees.push(...extras);
+  assert.deepEqual(notified(10), ["a"]);
+  trees.pop();
+  assert.deepEqual(notified(20), []);
+  trees.push(extras[2]);
+  assert.deepEqual(notified(80), []);
+  assert.deepEqual(notified(1440), ["b", "c"]);
+  assert.deepEqual(notified(1450), ["a", "d"]);
+});
+
+test("idle_worktrees mantém o aviso no teto após renovar fora dele até a atividade mudar", (t) => {
+  const { input, trees, tree, notified } = idleRounds(t);
+  const extras = [1, 2, 3].map((n) => ({ ...tree("extra" + n, "a"), isPinned: true }));
+  trees.push(...extras);
+  assert.deepEqual(notified(0), ["a", "b", "c"]);
+  trees.pop();
+  assert.deepEqual(notified(1440), ["a", "b", "c"]);
+  trees.push(extras[2]);
+  assert.deepEqual(notified(1455), []);
+  trees.pop();
+  input.worktrees.result.truncated = true;
+  trees[0].lastActivityAt++;
+  assert.deepEqual(notified(1460), ["a"]);
+  input.worktrees.result.truncated = false;
+  trees.push(extras[2]);
+  assert.deepEqual(notified(1470), ["a"]);
+});
+
+test("idle_worktrees preserva a mesma atividade durante um turno de agente", (t) => {
+  const { trees, notified } = idleRounds(t);
+  assert.deepEqual(notified(0), ["a", "b", "c"]);
+  trees[0].agents.push(agent("worker", 0));
+  assert.deepEqual(notified(15), []);
+  trees[0].agents.pop();
+  assert.deepEqual(notified(30), []);
+});
+
+test("idle_worktrees tolera recuo de até 10 s e rejeita emissão além dessa margem", (t) => {
+  const { run } = idleRounds(t);
+  assert.deepEqual(rules(run(0)), ["idle_worktrees"]);
+  for (const seconds of [1, 10]) assert.deepEqual(rules(run(-seconds / 60)), []);
+  assert.deepEqual(rules(run(-11 / 60)), ["idle_worktrees", "state_corrupt"]);
+});
+
+test("idle_worktrees preserva histórico em falha ou leitura parcial e remove saídas e atividade confirmadas", (t) => {
+  const { stateFile, input, trees, notified } = idleRounds(t);
+  assert.deepEqual(notified(0), ["a", "b", "c"]);
+  const history = readJson(stateFile).idle_worktree_history;
+  const listing = input.worktrees;
+  delete input.worktrees;
+  assert.deepEqual(notified(10), []);
+  assert.deepEqual(readJson(stateFile).idle_worktree_history, history);
+  input.worktrees = listing;
+  listing.result.truncated = true;
+  const removed = trees.pop();
+  assert.deepEqual(notified(20), []);
+  assert.deepEqual(readJson(stateFile).idle_worktree_history, history);
+  listing.result.truncated = false;
+  const cached = collectTelemetry({ input, now: () => ago(-25) });
+  cached.sources.worktrees.consulted = false;
+  runWatchdog({ stateFile, observed: cached });
+  assert.deepEqual(readJson(stateFile).idle_worktree_history, history);
+  trees.push(removed);
+  trees[1].isPinned = true;
+  assert.deepEqual(notified(30), []);
+  trees[1].isPinned = false;
+  assert.deepEqual(notified(61), []);
+  trees.pop();
+  trees[0].lastActivityAt = ms;
+  assert.deepEqual(notified(65), []);
+  assert.equal(Object.keys(readJson(stateFile).idle_worktree_history).length, 1);
+  trees.push(removed);
+  assert.deepEqual(notified(120), ["a", "c"]);
+});
+
+test("idle_worktrees aceita estado legado e não silencia aviso por histórico inválido", (t) => {
+  const { stateFile, run } = idleRounds(t);
+  run(0);
+  const { idle_worktree_history, ...legacy } = readJson(stateFile);
+  writeJsonAtomic(stateFile, legacy);
+  assert.deepEqual(rules(run(5)), ["idle_worktrees"]);
+  const [id, entry] = Object.entries(idle_worktree_history)[0];
+  for (const invalid of [null, [], { [id]: null }, { [id]: { ...entry, emitted_at: "invalid" } },
+    { [id]: { ...entry, emitted_at: iso(-60) } }, { invalid: entry },
+    { [id]: { ...entry, at_limit: 1 } }, { [id]: { ...entry, last_activity_at: "invalid" } }]) {
+    writeJsonAtomic(stateFile, { ...legacy, idle_worktree_history: invalid });
+    const result = run(10);
+    assert.deepEqual(rules(result), ["idle_worktrees", "state_corrupt"]);
+    assert.equal(result.alerts[0].worktrees.length, 3);
+  }
+});
+
+test("idle_worktrees não altera o intervalo de disk_low", (t) => {
+  const { input, run } = idleRounds(t);
+  const profile = { organizations: [{ projects: [{ id: "p", repo_path: "." }] }] };
+  input.disks = { p: 1 };
+  assert.deepEqual(rules(run(0, false, profile)), ["disk_low", "idle_worktrees"]);
+  assert.deepEqual(rules(run(59, false, profile)), []);
+  assert.deepEqual(rules(run(60, false, profile)), ["disk_low"]);
+});
+
 test("waiting, adiamento, Needs you, janela de decisão, última frase e limite de leituras", () => {
   const input = clean();
   const waiting = { status: "waiting", lastActivityAt: ago(240), title: "SENTINELA" };
@@ -319,6 +458,85 @@ test("waiting, adiamento, Needs you, janela de decisão, última frase e limite 
   }
   assert.equal(check(input).observed.orca.skipped_reads, 5);
   assert.equal(check(input).observed.orca.decision_candidates.length, 15);
+});
+
+const reminder = { kind: "automation", ref: "example", name: "Lembrete", active: true, wakesAt: ms + 1 };
+const waitingItem = { uid: "item", status: "waiting", lastActivityAt: ago(360), wait: { at: ago(240) } };
+
+test("waiting_item respeita qualquer lembrete ativo até o despertar e mantém a idade da espera", () => {
+  const input = clean();
+  const links = [null, { ...reminder, kind: "pr" }, reminder, { ...reminder, wakesAt: ms }];
+  bot(input, "sample", [agent("linked", 40, { state: "done" }), agent("other", 40, { state: "done" })],
+    [{ ...waitingItem, chat: { id: "linked" }, links }]);
+  input.reads.other = { result: { entries: [{ role: "assistant", text: "Autoriza?" }] } };
+  const before = check(input);
+  assert.deepEqual(rules(before), ["decision_candidate"]);
+  assert.equal(before.alerts[0].target_id, "other");
+  assert.equal(before.observed.sources.items.status, "ok");
+  assert.equal(before.observed.sources.reads.status, "ok");
+  for (const offset of [0, 1, 86400000]) {
+    const observed = collectTelemetry({ input, now: () => reminder.wakesAt + offset });
+    const [alert] = runWatchdog({ observed }).alerts;
+    assert.equal(alert.rule_id, "waiting_item");
+    assert.equal(alert.since, waitingItem.wait.at);
+  }
+});
+
+test("waiting_item volta se o lembrete vencer durante a coleta", (t) => {
+  const { opts, input } = liveCollection(t, { held: false });
+  input.items.sample.result.items.push({ ...waitingItem, links: [reminder] });
+  const observed = collectTelemetry(opts);
+  assert.ok(Date.parse(observed.collected_at) > reminder.wakesAt);
+  assert.deepEqual(rules(runWatchdog({ observed })), ["waiting_item"]);
+});
+
+test("waiting_item ignora vínculos inválidos, encerrados ou de outro tipo sem degradar a fonte", () => {
+  const input = clean();
+  const item = { ...waitingItem };
+  bot(input, "sample", [], [item]);
+  for (const links of [undefined, null, reminder, [], [null], [{ kind: "automation", active: false }],
+    [{ ...reminder, active: false }], [{ ...reminder, active: 1 }], [{ ...reminder, kind: "dispatch" }],
+    [{ ...reminder, kind: "pr" }], ...[undefined, null, -1, NaN, Infinity, ms + 0.5, String(ms + 1), ms - 1]
+      .map((wakesAt) => [{ ...reminder, wakesAt }])]) {
+    item.links = links;
+    const result = check(input);
+    assert.deepEqual(rules(result), ["waiting_item"]);
+    assert.equal(result.observed.sources.items.status, "ok");
+  }
+});
+
+test("waiting_item retira só o aviso agendado após leitura completa e conta 60 min da emissão real", (t) => {
+  const { stateFile } = files(t);
+  const input = clean();
+  const item = { ...waitingItem };
+  bot(input, "sample", [], [item, { ...waitingItem, uid: "other" }]);
+  const run = (elapsed) => runWatchdog({ stateFile, observed: collectTelemetry({ input, now: () => ago(-elapsed) }) });
+  assert.deepEqual(rules(run(0)), ["waiting_item", "waiting_item"]);
+  const original = readJson(stateFile);
+  item.links = [{ ...reminder, wakesAt: ago(-45) }];
+  const listing = input.items.sample;
+  delete input.items.sample;
+  run(5);
+  assert.deepEqual(readJson(stateFile).last_alerts, original.last_alerts);
+  input.items.sample = listing;
+  listing.result.truncated = true;
+  assert.equal(run(10).observed.sources.items.status, "partial");
+  assert.deepEqual(readJson(stateFile).last_alerts, original.last_alerts);
+  listing.result.truncated = false;
+  input.bots.result.truncated = true;
+  assert.equal(run(12).observed.sources.bots.status, "partial");
+  assert.deepEqual(readJson(stateFile).last_alerts, original.last_alerts);
+  input.bots.result.truncated = false;
+  assert.equal(run(15).status, "clean");
+  assert.deepEqual(readJson(stateFile).last_alerts, [original.last_alerts[1]]);
+  assert.deepEqual(readJson(stateFile).alert_history, original.alert_history);
+  runWatchdog({ stateFile, now: iso(-30) });
+  assert.equal(run(45).suppressed_count, 2);
+  assert.equal(run(59).alert_count, 0);
+  assert.deepEqual(run(60).alerts.map((a) => a.target_id), ["item", "other"]);
+  item.links = [{ ...reminder, wakesAt: ago(-150) }];
+  assert.equal(run(125).alerts[0].target_id, "other");
+  assert.deepEqual(run(150).alerts.map((a) => a.target_id), ["item"]);
 });
 
 test("processos nos três sistemas contam só a raiz e excluem MCP, shells e o coletor", () => {
@@ -1133,6 +1351,35 @@ test("teto de 256 KiB por memória ou spec mantém os demais arquivos", (t) => {
     assert.equal(result.specs.checked, 1);
     assert.doesNotMatch(JSON.stringify(result), /SENTINELA|watch test/);
     rmSync(path.join(folder, "SENTINELA.md"));
+  }
+});
+
+test("Otimizador inclui idle_worktrees logo após o aviso sem consumir o histórico", (t) => {
+  const { stateFile, run } = idleRounds(t);
+  assert.deepEqual(rules(run(0)), ["idle_worktrees"]);
+  const saved = readJson(stateFile);
+  for (const elapsed of [5, 20]) {
+    const report = optimizerReport({ profile: {}, watchdogFile: stateFile, now: () => ago(-elapsed), collect: () => null });
+    assert.equal(report.parallelism.worktrees.idle, 3);
+    assert.equal(report.status, "attention");
+    assert.deepEqual(report.bottlenecks, [{ rule_id: "idle_worktrees", target_id: "host" }]);
+  }
+  assert.deepEqual(readJson(stateFile), saved);
+  assert.deepEqual(rules(run(21)), []);
+});
+
+test("Otimizador recupera waiting_item quando o último lembrete vence após a amostra", (t) => {
+  const { stateFile } = files(t);
+  const input = clean();
+  bot(input, "sample", [], [{ ...waitingItem, links: [
+    { ...reminder, wakesAt: ago(-125) }, { ...reminder, wakesAt: ago(-122) },
+  ] }]);
+  const observed = collectTelemetry({ input, now: () => ago(-120) });
+  assert.deepEqual(rules(runWatchdog({ stateFile, observed })), []);
+  const report = (elapsed) => optimizerReport({ profile: {}, watchdogFile: stateFile, now: () => ago(-elapsed), collect: () => null });
+  assert.equal(report(124).status, "healthy");
+  for (const elapsed of [125, 135]) {
+    assert.deepEqual(report(elapsed).silent_waits, [{ rule_id: "waiting_item", target_id: "item", since: waitingItem.wait.at }]);
   }
 });
 
