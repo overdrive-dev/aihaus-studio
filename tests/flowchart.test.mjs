@@ -579,19 +579,47 @@ function assertQueueBlueprint(files) {
     edge.kind === "uses_tool" && edge.label === "testa pela fila única"));
 }
 
-test("pipeline: o importador usa heavy-run mesmo sem o Factory externo", (t) => {
+function assertCleanupBlueprint(files) {
+  const { bots, tools, transitions } = JSON.parse(files["adapters/orca/blueprint.json"]);
+  const scrum = bots.find((bot) => bot.id === "scrum_master");
+  assert.equal(scrum.purpose, "Opera a fila e o estado administrativo. Despacha o próximo card em outra worktree com reserva própria, sem operar Git, alterar worktrees ou editar código.");
+  const round = tools.find((tool) => tool.id === "tool_p02_worktree");
+  const final = tools.find((tool) => tool.id === "tool_p02");
+  assert.equal(round.command, 'aihaus-studio p02 --worktree "$worktree" --repo "$repo" --run-id "$runId" --config "$cfg" --input "$state" --dry-run');
+  assert.equal(final.name, "CLI: p02 do Factory só para baixa final após o gate");
+  assert.match(final.command, /aihaus-factory\.mjs p02 .*--run-id .*--dry-run$/);
+  for (const [from, tool, label] of [["tech_lead", round, "limpeza por merge e rodada"], ["p02", final, "baixa final após o gate"]]) {
+    assert.ok(transitions.some((edge) => edge.from === from && edge.to === tool.id && edge.kind === "uses_tool" && edge.label === label));
+  }
+  assert.ok(transitions.some((edge) => edge.from === "p02" && edge.to === "scrum_master" && edge.label === "baixa com recibo final"));
+}
+
+test("pipeline: aplicar, importar e recompilar sem Factory externo preserva a rota, a política própria e as ferramentas", (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), "pipeline-import-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const dir of ["roles/templates", "workflows", "governance", "models"]) {
-    mkdirSync(path.join(root, "core", dir), { recursive: true });
+  writeFileSync(path.join(root, "manifest.json"), "{}");
+  function apply(graph) {
+    const { files } = compileGraph(graph);
+    for (const [file, text] of Object.entries(files)) {
+      const target = path.join(root, file);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, text);
+    }
+    return files;
   }
-  for (const file of ["manifest.json", "core/models/hierarchy.json"]) writeFileSync(path.join(root, file), "{}");
-  for (const dir of ["core", "core/roles", "core/workflows", "core/governance", "core/models"]) {
-    writeFileSync(path.join(root, dir, "CONTEXT.md"), "# Índice\n");
-  }
-  writeFileSync(path.join(root, "core/roles/templates/AGENTS.md"), "# Instruções\n");
-  writeFileSync(path.join(root, "core/roles/dev.md"), "# Dev\n");
-  assertQueueBlueprint(compileGraph(importFactoryGraph(root)).files);
+  const first = apply(JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/factory-v8.icm-flow.json"), "utf8")));
+  const policy = "core/governance/perfis-e-auto-melhoria.md";
+  const target = path.join(root, policy);
+  const custom = first[policy] + "\n## Regra própria\n\nPreserve este texto.\n";
+  writeFileSync(target, custom);
+  const second = apply(importFactoryGraph(root));
+  assert.ok(!Object.hasOwn(second, policy));
+  assert.equal(readFileSync(target, "utf8"), custom);
+  assert.equal(second["core/governance/CONTEXT.md"].match(/\]\(perfis-e-auto-melhoria\.md\)/g)?.length, 1);
+  assert.ok(second["core/CONTEXT.md"].includes("[pipeline](governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline)"));
+  assert.ok(second["core/roles/tech_lead.md"].includes("](../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline)"));
+  assertQueueBlueprint(second);
+  assertCleanupBlueprint(second);
 });
 
 const factoryDir = process.env.AIHAUS_FACTORY_DIR || path.resolve(STUDIO_ROOT, "../aihaus-factory");
@@ -613,7 +641,7 @@ for (const [version, compile] of [
     assertPolicy(version, pipeline, [
       "Escrever código e fazer revisão estática sem rodar carga são trabalhos leves. Execute-os em paralelo dentro do teto de worktrees e com o mínimo de disco livre. Se dois cards alteram os mesmos arquivos, o PO define a ordem antes de qualquer trabalho em paralelo.",
       "Passe build, suíte, teste pequeno e container pela mesma fila `heavy-run`, um por vez no host.",
-      frozenWorktree, runningJobs,
+      frozenWorktree + " O PO define a ordem dos cards. Quem despacha registra o worker no card antes de iniciá-lo. Não despache novamente um card com worker registrado.", runningJobs,
       returnPriority,
     ]);
     assertPolicy(version, policy, [
@@ -655,6 +683,7 @@ for (const [version, compile] of [
     }
     if (version === "v8") {
       assertQueueBlueprint(files);
+      assertCleanupBlueprint(files);
       const allRoles = "Qualquer papel que testar no host deve usar `heavy-run` conforme o [pipeline]";
       assert.ok(files["core/roles/templates/AGENTS.md"].includes(allRoles + "({{core_context}})."));
       assert.ok(files["core/CONTEXT.md"].includes("[pipeline](governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline)"));
@@ -662,17 +691,22 @@ for (const [version, compile] of [
       assert.ok(release.includes(allRoles + "(../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline)."));
       assert.ok(estimateTokens(release) <= 500);
       assert.ok(files["core/roles/scrum_master.md"].includes("Enquanto um card espera teste, despache o próximo em outra worktree, com reserva própria, para código e revisão estática."));
-      assert.ok(files["core/roles/tech_lead.md"].includes("Depois do gate, conduza o P0.2 final, autorize a limpeza seletiva e confirme o recibo final."));
-      assertPolicy(version, pipeline, ["O `heavy-run` prevalece no host. A fila por lane do Factory só ordena cards e nunca libera execução."]);
+      assert.ok(files["core/roles/tech_lead.md"].includes("Só depois do gate, conduza o P0.2 final do Factory, autorize a limpeza seletiva e confirme o recibo final."));
+      assert.ok(files["core/roles/scrum_master.md"].includes("Só dê baixa administrativa com o recibo final do P0.2. Recibo de rodada não serve."));
+      assertPolicy(version, pipeline, [
+        "O `heavy-run` prevalece no host. A fila por lane do Factory só ordena cards e nunca libera execução.",
+        "Na limpeza por merge ou rodada e nas auxiliares de revisores, use `aihaus-studio p02 --worktree` para cada alvo. Antes do gate, limpe só auxiliares descartáveis dos revisores e preserve a worktree do Dev. Use `aihaus-factory p02 --run-id` só para a baixa final após o gate, pois encerra o run inteiro.",
+      ]);
       assert.ok(dev.includes("Na fila, mantenha o turno aberto. Só com `hold` ou prazo de espera esgotado devolva o estado e encerre o turno."));
       const qa = files["core/roles/qa.md"];
       assert.ok(estimateTokens(qa) <= 500);
       assert.ok(qa.includes("siga o [pipeline](../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline) e use `heavy-run` mesmo com vaga na lane."));
-      assert.ok(files["core/roles/tech_lead.md"].includes("execute `p02` logo após cada merge e rodada encerrada de revisores."));
+      assert.ok(files["core/roles/tech_lead.md"].includes("execute `aihaus-studio p02 --worktree` logo após cada merge e rodada encerrada de revisores."));
       assert.ok(files["core/workflows/worktree.md"].includes("](../governance/perfis-e-auto-melhoria.md#guarda-de-disco-e-limpeza-incremental)"));
       assert.match(files["core/governance/CONTEXT.md"], /\]\(perfis-e-auto-melhoria\.md\)/);
       assert.ok(policy.includes("## Anti-Chute e auto-correção\n"));
-      assert.match(files["core/workflows/p02.md"], /Antes do gate, limite a limpeza às auxiliares descartáveis dos revisores\. Para a baixa final, exija o gate 3\/3 do mesmo SHA congelado\./);
+      assert.match(files["core/workflows/p02.md"], /Logo após cada merge e cada rodada encerrada de revisores, use `aihaus-studio p02 --worktree`/);
+      assert.match(files["core/workflows/p02.md"], /Antes do gate, limite a limpeza às auxiliares descartáveis dos revisores\. Use `aihaus-factory p02 --run-id` só na baixa final após o gate 3\/3 do mesmo SHA congelado\./);
     }
     for (const [file, text] of Object.entries(files)) {
       assert.doesNotMatch(text, /\b4\s+(?:worktrees?\s+)?auxiliares|\b75\s*%|--wait-minutes[ =]+30\b/i, file);

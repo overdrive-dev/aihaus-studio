@@ -829,7 +829,7 @@
         "route_key": "scrum_master",
         "inputs_notes": "Receba a fila autorizada, estados dos runs, dependências declaradas, decisões do PO e alertas locais do vigia. Confirme os registros antes de atualizar o estado.",
         "process": "Mantenha a fila coerente com o que está em execução. Vincule run, card e próximo responsável. Leve ao PO alertas de dependência parada ou circular e registre a decisão de liberar o pré-requisito ou estacionar o dependente. Siga os gatilhos da operação contínua. Diante de alerta de vaga livre ou de etapa com falha, reponha a frente com o próximo card pronto ou registre o motivo da espera, respeitando a guarda do [pipeline](../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline). Enquanto um card espera teste, despache o próximo em outra worktree, com reserva própria, para código e revisão estática. Priorize os retornos.\n\nReúna as ressalvas e ajude o PO a transformá-las em backlog rastreável. Preserve a autoridade da fila e a continuidade dos itens independentes. Para retomadas, registre o tópico que já pertence ao run.\n\nQuando um alerta pedir decisão, reúna a dependência, seu dono e o evento de retomada no próprio registro do card.",
-        "outputs_notes": "Entregue fila reconciliada, decisões registradas e próximos responsáveis. Confirme a evidência de P0.2 antes da baixa administrativa. A decisão técnica e os veredictos continuam com os papéis responsáveis."
+        "outputs_notes": "Entregue fila reconciliada, decisões registradas e próximos responsáveis. Só dê baixa administrativa com o recibo final do P0.2. Recibo de rodada não serve. A decisão técnica e os veredictos continuam com os papéis responsáveis."
       },
       "model": {
         "agent_tier": "standard",
@@ -866,7 +866,7 @@
         "code_work": "self",
         "automation_trigger": null,
         "precheck_cmd": null,
-        "purpose": "Opera fila e estado administrativo (nunca toca Git, worktrees ou código)."
+        "purpose": "Opera a fila e o estado administrativo. Despacha o próximo card em outra worktree com reserva própria, sem operar Git, alterar worktrees ou editar código."
       }
     },
     {
@@ -904,8 +904,8 @@
         "file": "core/roles/tech_lead.md",
         "route_key": "tech_lead",
         "inputs_notes": "Receba critérios do PO, base aceita, ambiente, limites de autorização e dependências. Identifique a superfície do diff e a política de risco aplicável.",
-        "process": "Escreva o checklist do pré-voo e reúna, quando aplicável, as três leituras independentes numa rodada. Feche o contrato de aceite antes da execução. Registre run, worktree, branch, base, dono e tópicos. Despache o escopo aprovado e reabra o mesmo tópico nos ajustes. No [pipeline](../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline), priorize retornos e execute `p02` logo após cada merge e rodada encerrada de revisores. Mantenha de 2 a 3 cards prontos em pré-buffer e um tópico isolado por frente. Acate o aviso do vigia sobre tópico órfão e trate a escalação da segunda cobrança.\n\nConfira os testes e aplique o tribunal 3/3 ao SHA congelado. Encaminhe divergências de regra ao PO e matérias reservadas ao PM Global. Coordene correções Delta-Only e encaminhe ressalvas com as respectivas referências.",
-        "outputs_notes": "Entregue o resultado do gate com o SHA exato, os pareceres e o estado da worktree. Depois do gate, conduza o P0.2 final, autorize a limpeza seletiva e confirme o recibo final. A aprovação técnica segue separada das permissões de publicação.\n\nVincule correções e pareceres posteriores à rodada que os originou."
+        "process": "Escreva o checklist do pré-voo e reúna, quando aplicável, as três leituras independentes numa rodada. Feche o contrato de aceite antes da execução. Registre run, worktree, branch, base, dono e tópicos. Despache o escopo aprovado e reabra o mesmo tópico nos ajustes. No [pipeline](../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline), priorize retornos e execute `aihaus-studio p02 --worktree` logo após cada merge e rodada encerrada de revisores. Mantenha de 2 a 3 cards prontos em pré-buffer e um tópico isolado por frente. Acate o aviso do vigia sobre tópico órfão e trate a escalação da segunda cobrança.\n\nConfira os testes e aplique o tribunal 3/3 ao SHA congelado. Encaminhe divergências de regra ao PO e matérias reservadas ao PM Global. Coordene correções Delta-Only e encaminhe ressalvas com as respectivas referências.",
+        "outputs_notes": "Entregue o resultado do gate com o SHA exato, os pareceres e o estado da worktree. Só depois do gate, conduza o P0.2 final do Factory, autorize a limpeza seletiva e confirme o recibo final. A aprovação técnica segue separada das permissões de publicação.\n\nVincule correções e pareceres posteriores à rodada que os originou."
       },
       "model": {
         "agent_tier": "standard",
@@ -1738,8 +1738,8 @@
         "file": "core/workflows/p02.md",
         "route_key": "p02",
         "summary_line": "fecha o run e preserva o recibo.",
-        "inputs_notes": "Receba o registro do run, a worktree, os tópicos e a lista de descartáveis autorizados. Antes do gate, limite a limpeza às auxiliares descartáveis dos revisores. Para a baixa final, exija o gate 3/3 do mesmo SHA congelado.",
-        "process": "Logo após cada merge e cada rodada encerrada de revisores, siga o [pipeline](../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline). Antes do `p02`, confirme que cada commit da worktree está em branch local ou referência remota. Em repositórios Git dentro de pastas ignoradas, exija todos os commits publicados, árvore limpa e nenhum stash. Sem confirmação, preserve a pasta. O Tech Lead simula o plano e confere o alvo e o recuo. A execução autorizada remove somente recursos descartáveis pertencentes ao run. Preserve branch, candidato, evidências, outros runs e checkout principal. Com ajuste pendente ou divergência de SHA, raiz, registro ou estado da árvore, preserve o recurso e registre o motivo.\n\nAplique a política de saneamento vinculada nos Inputs para conferir tópicos, registros administrativos e o estado do fechamento. Verifique os recursos removidos e preservados. Cada dono encerra o próprio tópico na origem, sem esperar a varredura central, e o encerramento preserva o histórico. Da segunda cobrança em diante, o vigia escala ao Tech Lead e ao PO.\n\nSe houver impedimento operacional, guarde a referência ao item pendente e mantenha o próximo passo no estado do run.\n\nNa limpeza `p02`, remova apenas containers e volumes temporários do próprio card com vínculo comprovado ao `run_id` e sem uso por worker ativo. Preserve os de outras frentes, de outros cards ou de origem incerta. Nunca inicie, pare ou reinicie o daemon compartilhado.",
+        "inputs_notes": "Receba o registro do run, a worktree, os tópicos e a lista de descartáveis autorizados. Antes do gate, limite a limpeza às auxiliares descartáveis dos revisores. Use `aihaus-factory p02 --run-id` só na baixa final após o gate 3/3 do mesmo SHA congelado.",
+        "process": "Logo após cada merge e cada rodada encerrada de revisores, use `aihaus-studio p02 --worktree` conforme o [pipeline](../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline). Antes do `p02`, confirme que cada commit da worktree está em branch local ou referência remota. Em repositórios Git dentro de pastas ignoradas, exija todos os commits publicados, árvore limpa e nenhum stash. Sem confirmação, preserve a pasta. O Tech Lead simula o plano e confere o alvo e o recuo. A execução autorizada remove somente recursos descartáveis pertencentes ao run. Preserve branch, candidato, evidências, outros runs e checkout principal. Com ajuste pendente ou divergência de SHA, raiz, registro ou estado da árvore, preserve o recurso e registre o motivo.\n\nConfira tópicos, registros administrativos e fechamento pela política de saneamento dos Inputs. Verifique os recursos removidos e preservados. Cada dono encerra o próprio tópico na origem, sem esperar a varredura central, e o encerramento preserva o histórico. Da segunda cobrança em diante, o vigia escala ao Tech Lead e ao PO.\n\nCom impedimento operacional, registre referência à pendência e próximo passo no estado do run.\n\nNa limpeza `p02`, remova apenas containers e volumes temporários do próprio card com vínculo comprovado ao `run_id` e sem uso por worker ativo. Preserve os de outras frentes, de outros cards ou de origem incerta. Nunca inicie, pare ou reinicie o daemon compartilhado.",
         "outputs_notes": "Emita um recibo final com SHA, versão, resultado, evidência de saúde quando aplicável, descartáveis removidos, recursos preservados e ressalvas. Guarde-o fora do repositório no espaço do run. O checklist e o recibo formam os dois artefatos principais."
       },
       "model": null,
@@ -2295,10 +2295,33 @@
       "model": null
     },
     {
+      "id": "tool_p02_worktree",
+      "kind": "tool",
+      "layer": "runtime",
+      "label": "CLI: p02 do Studio por worktree",
+      "lane": "hygiene",
+      "icm": {
+        "command": "aihaus-studio p02 --worktree \"$worktree\" --repo \"$repo\" --run-id \"$runId\" --config \"$cfg\" --input \"$state\" --dry-run",
+        "zero_llm": true
+      },
+      "orca": {
+        "agent_cli": null,
+        "questions_mode": null,
+        "code_work": null,
+        "automation_trigger": null,
+        "precheck_cmd": null,
+        "runtime_kind": "cli_tool",
+        "purpose": "Simula a limpeza de uma auxiliar descartável por merge ou rodada sem encerrar o run."
+      },
+      "x": 544,
+      "y": 1112,
+      "model": null
+    },
+    {
       "id": "tool_p02",
       "kind": "tool",
       "layer": "runtime",
-      "label": "CLI: p02",
+      "label": "CLI: p02 do Factory só para baixa final após o gate",
       "lane": "hygiene",
       "icm": {
         "command": "node bin/aihaus-factory.mjs p02 --config $cfg --run-id $runId --dry-run",
@@ -2311,7 +2334,7 @@
         "automation_trigger": null,
         "precheck_cmd": null,
         "runtime_kind": "cli_tool",
-        "purpose": "Remove worktree descartável e grava recibo preservando branch."
+        "purpose": "Simula a baixa final do run após o gate, nunca a limpeza de rodada."
       },
       "x": 296,
       "y": 1112,
@@ -3691,11 +3714,19 @@
       "condition": null
     },
     {
+      "id": "e_tool_133",
+      "from": "tech_lead",
+      "to": "tool_p02_worktree",
+      "kind": "uses_tool",
+      "label": "limpeza por merge e rodada",
+      "condition": null
+    },
+    {
       "id": "e_tool_115",
       "from": "p02",
       "to": "tool_p02",
       "kind": "uses_tool",
-      "label": "limpa worktree",
+      "label": "baixa final após o gate",
       "condition": null
     },
     {
@@ -3703,7 +3734,7 @@
       "from": "p02",
       "to": "scrum_master",
       "kind": "flow",
-      "label": "baixa adm.",
+      "label": "baixa com recibo final",
       "condition": null
     },
     {
