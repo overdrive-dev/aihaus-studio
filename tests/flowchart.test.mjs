@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { compileGraph, headingKey } from "../src/icm-core.mjs";
+import { compileGraph, estimateTokens, headingKey } from "../src/icm-core.mjs";
 import { translateJornadaToIcm } from "../src/jornada-to-icm.mjs";
 import { buildFlowchartHtml } from "../src/build-flowchart-html.mjs";
 
@@ -35,12 +35,29 @@ function assertPolicyTargets(graph, files) {
   }
 }
 
+function assertSharedHost(text) {
+  assert.match(text, /worker efêmero nunca inicia, para ou reinicia.*compartilhado.*pause imediatamente.*Anti-Chute.*registre.*coordenador.*PO sem tentar religar/i);
+}
+
+function assertContainers(text) {
+  assert.match(text, /--rm.*remoção.*Nunca use `--restart unless-stopped` nem `--restart always`/);
+  assert.match(text, /--memory.*--cpus/);
+  assert.match(text, /containers e volumes.*`run_id`.*nome.*label/);
+}
+
+function assertContainerCleanup(text) {
+  assert.match(text, /remova apenas containers e volumes temporários do próprio card.*vínculo comprovado ao `run_id`.*sem uso por worker ativo/);
+  assert.match(text, /Preserve .*outras frentes.*outros cards.*origem incerta.*Nunca inicie, pare ou reinicie o daemon compartilhado/);
+}
+
 for (const load of [loadJornada, loadWorkflowV2]) {
   test(`guarda e limpeza incremental no Core de ${load.name}`, () => {
     const { files } = translateJornadaToIcm(load());
     const soul = files["core/roles/templates/SOUL.md"];
     assert.match(soul, /spec-check --spec-file/);
-    for (const text of [soul, files["core/workflows/worktree.md"], files["core/governance/perfis-e-auto-melhoria.md"]]) {
+    const worktree = files["core/workflows/worktree.md"];
+    const policy = files["core/governance/perfis-e-auto-melhoria.md"];
+    for (const text of [soul, worktree, policy]) {
       assert.match(text, /watchdog --worktree .*--repo .*--config/);
       assert.match(text, /--profile .*--reserve worker/);
       assert.match(text, /heavy-run --profile .*--config .*--command /);
@@ -51,6 +68,14 @@ for (const load of [loadJornada, loadWorkflowV2]) {
       assert.match(text, /terminais concluídos.*p02/);
       assert.match(text, /hold.*ask.*Worker stopped without reporting.*retomar/);
       assert.match(text, /cada rodada.*p02.*idle/);
+      assertContainers(text);
+    }
+    if (load === loadWorkflowV2) assert.ok(estimateTokens(worktree) <= 500);
+    assert.match(policy, /teste, build ou banco.*limites positivos.*--memory=3g --cpus=3.*--memory=512m --cpus=1/);
+    assert.match(policy, /engine de containers.*banco local compartilhado.*túnel.*serviço de sistema.*recuperação ocorre fora de workers efêmeros/);
+    assert.match(policy, /não se aplica a processo ou container.*exclusivamente para a tarefa.*encerra por conta própria/);
+    for (const text of [soul, worktree, files["core/roles/dev.md"], policy]) {
+      assertSharedHost(text);
     }
     for (const text of [soul, files["core/governance/perfis-e-auto-melhoria.md"]]) {
       assert.match(text, /heavy-run .*80%.*75%.*60 s/);
@@ -58,6 +83,9 @@ for (const load of [loadJornada, loadWorkflowV2]) {
       assert.match(text, /RELEASE_HOLD .*--operation recheck.*--operation release.*SHA/);
     }
     const p02 = files["core/workflows/p02.md"];
+    for (const text of [p02, soul, policy]) {
+      assertContainerCleanup(text);
+    }
     assert.match(p02, /idle.*alterações locais.*commits sem branch local ou referência remota.*worker ativo/);
     assert.match(p02, /--input .*p02_regenerable_dirs[\s\S]*--execute --receipt-out.*recibo pendente/);
   });
@@ -231,15 +259,44 @@ test("translateJornadaToIcm(v2): Core 100% agnóstico (:AIH), memória por papel
   assert.ok(res.files["core/roles/optimizer.md"]);
   assert.ok(res.files["core/governance/perfis-e-auto-melhoria.md"]);
   const infra = res.files["core/governance/infra-squad.md"];
+  assert.match(infra, /responsável pela mudança valida localmente.*Onde houver Squad Infra, o SRE valida e o Auditor confere/);
   const factory = compileGraph(JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/factory-v8.icm-flow.json"), "utf8")));
+  assertSharedHost(factory.files["core/roles/dev.md"]);
+  assertSharedHost(factory.files["core/workflows/worktree.md"]);
+  assertContainers(factory.files["core/workflows/worktree.md"]);
+  assertContainerCleanup(factory.files["core/workflows/p02.md"]);
+  for (const [role, policy, section] of [
+    ["dev", "perfis-e-auto-melhoria", "Anti-Chute e auto-correção"],
+    ["sre_infra", "infra-squad", "Ensaio local e isolamento em CI"],
+    ["auditor_infra", "infra-squad", "Ensaio local e isolamento em CI"],
+  ]) {
+    assert.ok(res.files[`core/governance/${policy}.md`].includes(`## ${section}\n`));
+    assert.ok(factory.files[`core/roles/${role}.md`].includes(`](../governance/${policy}.md#${headingKey(section)})`));
+  }
+  for (const role of ["po", "sre_infra"]) {
+    const template = readFileSync(path.join(STUDIO_ROOT, "setup/templates/souls", role.replace("_", "-") + ".example.md"), "utf8");
+    assert.match(template, /containers efêmeros.*--rm.*sem reinício automático.*--memory.*--cpus.*run_id.*nome.*label.*p02.*containers e volumes temporários do próprio card.*vínculo comprovado.*sem uso por worker ativo/);
+    const contracts = [res, factory].map(({ files }) => files[`core/roles/${role}.md`]);
+    for (const text of [template, ...contracts]) {
+      assert.match(text, /host compartilhado.*iniciar, parar ou reiniciar serviços compartilhados.*Anti-Chute.*recuperação .*fora de workers efêmeros/);
+    }
+  }
   const sre = [res, factory].map(({ files }) => files["core/roles/sre_infra.md"]);
   const auditor = [res, factory].map(({ files }) => files["core/roles/auditor_infra.md"]);
   for (const text of [infra, ...sre, ...auditor]) {
     assert.match(text, /antes do primeiro disparo remoto/i);
+    assert.match(text, /qualquer perfil, só .*especificação ou os scripts de CI gerenciado em nuvem/);
+    assert.doesNotMatch(text, /execução paga em nuvem/);
+  }
+  for (const text of [infra, ...sre]) {
     assert.match(text, /dry-run ou agente local equivalente/);
-    assert.match(text, /novas? ou alteradas? de pipeline\/CI .*automaç.*novas? ou alteradas? .*execução paga em nuvem/);
+    assert.match(text, /Simples bastam .*sintaxe.*scripts .*em arquivo.*checagens locais/);
+    assert.match(text, /privada ou não reproduzível localmente.*independe.*Squad Infra ou .*Padrão ou Complexo.*isolado.*teto rígido de tempo e custo antes de alterar a esteira principal/);
+    assert.match(text, /Simples sem squad, registre .*escale se houver risco.*Gasto novo ou credencial nova exige decisão prévia do titular/);
   }
   for (const text of [infra, ...auditor]) {
+    assert.match(text, /CI gerenciado em nuvem .*prova .*merge.*hash resolvido no checkout.*dois pais.*base e .*PR\/MR/);
+    assert.match(text, /simbólic.*não basta.*ponta da branch.*dois pais.*registre.*(rejeite|recuse)/);
     assert.match(text, /código de PR em modo privilegiado ou com acesso ao daemon de containers/);
     assert.match(text, /usuário sem privilégios não (garante isolamento|basta)/);
     assert.match(text, /bloqueio explícito do acesso .*ao daemon e ao endpoint de metadados do ambiente/i);
@@ -258,6 +315,8 @@ test("translateJornadaToIcm(v2): Core 100% agnóstico (:AIH), memória por papel
     assert.ok(!/(ghp_|gho_|sk-[A-Za-z0-9]{10}|AIza[A-Za-z0-9_-]{10})/.test(content), `Prefixo de segredo vazou em ${label}`);
   }
   const pol = res.files["core/governance/perfis-e-auto-melhoria.md"];
+  assert.match(pol, /comum a todos os projetos irmãos.*Camada 2/);
+  assert.match(pol, /só parte dos projetos .*ferramenta ou esteira de CI.*Camada 3/);
   assert.match(res.files["core/roles/templates/AGENTS.md"], /spec-check --spec-file/);
   assert.match(pol, /spec-check --spec-file .*worker_done.*Lições novas/);
   assert.ok(pol.includes(":AIH"));

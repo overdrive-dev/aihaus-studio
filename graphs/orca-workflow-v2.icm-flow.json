@@ -3664,7 +3664,7 @@
                 "why": "Garantir SRE escreve, Auditor RO isolado e zero edição de código de produto."
               }
             ],
-            "process_step": "Recebe acionamento de projeto da mesma Organização respeitando deploy contínuo por prontidão e limite de 2h sem congelar fila. Antes do primeiro disparo remoto, o SRE valida localmente (dry-run ou agente local equivalente) toda especificação nova ou alterada de pipeline/CI e toda automação nova ou alterada que consuma execução paga em nuvem.",
+            "process_step": "Recebe acionamento de projeto da mesma Organização respeitando deploy contínuo por prontidão e limite de 2h sem congelar fila. Em qualquer perfil, só se mudar a especificação ou os scripts de CI gerenciado em nuvem, valide localmente antes do primeiro disparo remoto (dry-run ou agente local equivalente). No Simples bastam sintaxe, scripts extraídos em arquivo e checagens locais. Se a imagem for privada ou não reproduzível localmente, valide o que independe dela. Com Squad Infra ou em projeto Padrão ou Complexo, ensaie o restante em ambiente isolado com teto rígido de tempo e custo antes de alterar a esteira principal. No Simples sem squad, registre o que faltou ensaiar e escale se houver risco. Gasto novo ou credencial nova exige decisão prévia do titular.",
             "output_artifact": null
           }
         },
@@ -3689,7 +3689,7 @@
                 "why": "Evitar deadlock em dev/staging mantendo rigor de produção."
               }
             ],
-            "process_step": "Define se aplica modo paralelo autônomo (dev/homolog) ou 1 GO único consolidado (produção). O Auditor confere a validação local (dry-run ou agente local equivalente) antes do primeiro disparo remoto de toda especificação nova ou alterada de pipeline/CI e de toda automação nova ou alterada com execução paga em nuvem. Se o ambiente de CI executa código de PR em modo privilegiado ou com acesso ao daemon de containers, trocar apenas para um usuário sem privilégios não garante isolamento. Exige (a) bloqueio explícito do acesso ao daemon e ao endpoint de metadados do ambiente ou (b) execução sem modo privilegiado e sem acesso ao daemon.",
+            "process_step": "Define se aplica modo paralelo autônomo (dev/homolog) ou 1 GO único consolidado (produção). Em qualquer perfil, só se mudar a especificação ou os scripts de CI gerenciado em nuvem, confira o ensaio local antes do primeiro disparo remoto e o tratamento da imagem privada ou não reproduzível. Só aceite o CI gerenciado em nuvem como prova de merge se o hash resolvido no checkout identificar um commit com dois pais conferidos contra a base e a PR/MR. Referência simbólica não basta. Se rodou só na ponta da branch ou faltou o merge com dois pais, registre e recuse a prova. Se o ambiente de CI executa código de PR em modo privilegiado ou com acesso ao daemon de containers, trocar apenas para um usuário sem privilégios não garante isolamento. Exige (a) bloqueio explícito do acesso ao daemon e ao endpoint de metadados do ambiente ou (b) execução sem modo privilegiado e sem acesso ao daemon.",
             "output_artifact": null
           }
         },

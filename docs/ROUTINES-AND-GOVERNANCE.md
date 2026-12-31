@@ -24,7 +24,7 @@ Mantenha o perfil e o estado fora do Git. Todos os projetos no mesmo host devem 
 | --- | --- | --- |
 | `max_cpu_percent`, `max_ram_percent` | 80, 80 | Admita até o limite inclusive, somando as reservas anteriores. |
 | `resume_percent` | 75 | Deve ser menor que ambos os máximos. Para liberar, a média de CPU e todas as leituras de RAM da janela precisam estar nesse valor ou abaixo. |
-| `cpu_window_seconds` | 60 | Janela de 1 a 180 s. Sem histórico, meça até 15 s e complete a janela antes de reter por CPU alta. |
+| `cpu_window_seconds` | 60 | Janela de 1 a 120 s. Descarte pares separados por mais de 180 s. Sem histórico, meça até 15 s e complete a janela antes de reter por CPU alta. |
 | `heavy_cost`, `worker_cost` | CPU/RAM de 20/10 e 5/4 | Estimativas em pontos percentuais. Ajuste `cpu` e `ram` conforme o host. |
 | `max_heavy_tests`, `max_workers` | `null`, `null` | Limites opcionais de comandos em execução e reservas de despacho vigentes. |
 
@@ -38,13 +38,17 @@ aihaus-studio heavy-run --profile "<perfil.json>" --config "<ficha.json>" --comm
 
 O comando verifica o disco e espera na fila `heavy`, com as prioridades de `test-queue` (`prod`, `staging`, `dev-int`, `card-dev`) e nova tentativa a cada 5 s. Somente a carga medida acima do máximo cria um hold de capacidade. Se o excesso vier das reservas, basta aguardar. Com CPU em 40% e RAM suficiente, três comandos entram e o quarto espera. A reserva dura uma janela mais 30 s (90 s por padrão). Uma carga que demore mais para aparecer pode ultrapassar a estimativa. Preserve o que já está rodando.
 
-Se CPU ou RAM estiver indisponível e a outra não exceder o limite, `capacity: unmeasured` permite um pesado por vez. O disco continua obrigatório. No Windows, a contribuição do WSL aos contadores de CPU pode ser subestimada. A fila é cooperativa e não controla comandos externos. O limite de workers cobre reservas recentes, sem inventário de processos externos.
+Se CPU ou RAM estiver indisponível e a outra não exceder o limite, `capacity: unmeasured` permite um pesado por vez. Para sair de um hold de capacidade nesse modo, a métrica disponível deve respeitar `resume_percent` por uma janela inteira. O disco continua obrigatório. No Windows, a contribuição do WSL aos contadores de CPU pode ser subestimada. A fila é cooperativa e não controla comandos externos. O limite de workers cobre reservas recentes, sem inventário de processos externos.
 
-O filho herda `AIHAUS_HEAVY_SLOT` para reutilizar a vaga em chamadas aninhadas. Não defina essa variável manualmente. Ao terminar, o invólucro devolve o código do filho. Prazo esgotado, SHA superado e bloqueios que exigem intervenção geram saída 75 com JSON em `stderr`. Confira o motivo e o SHA antes de tentar novamente. Um dono morto perde a vaga, salvo se o filho ainda estiver vivo. Após mais de 10 min sem atualização, a vaga é recuperada mesmo em outra plataforma.
+O filho herda `AIHAUS_HEAVY_SLOT` para reutilizar uma vaga ainda em execução na mesma fila. Não defina essa variável manualmente. Ao terminar, o invólucro devolve o código do filho mesmo se a baixa falhar. Nesse caso, avisa em `stderr` e tenta gravar mais uma vez. Na fila, uma trava ocupada aguarda nova tentativa. Prazo esgotado, SHA superado e bloqueios que exigem intervenção geram saída 75 com JSON em `stderr`. Confira o motivo, o `last_reason` da espera, o ID do hold quando houver e o SHA antes de tentar novamente.
+
+O invólucro registra um heartbeat por minuto. No Windows, se ele morrer após registrar o PID do filho, a vaga permanece ocupada até passar de 10 min sem heartbeat. O shell pode morrer junto e deixar o comando ativo. No Linux e no macOS, um dono morto perde a vaga quando o filho também morre, e `SIGHUP` recebe o mesmo tratamento de `SIGTERM`. Após mais de 10 min sem atualização, a vaga é recuperada mesmo em outra plataforma.
 
 ### HOLD e RELEASE_HOLD
 
-Ao pausar por disco ou teto de worktrees, registre o motivo da guarda com a mesma pasta e ficha. Para `worktree_limit` ou `worktree_count_unavailable`, inclua também `--repo`. O mesmo motivo e recurso reutilizam o ID. Para pausa manual, use `--reason manual` e confira o vencimento (`--expires-minutes 120` por padrão). O escopo manual pode ser `all`, `heavy` ou `worker`. Use `count_limit` apenas com o limite de contagem ativo e `--scope heavy` ou `--scope worker`.
+Ao pausar por disco, informe uma pasta existente e a mesma ficha da guarda. O hold grava a raiz do volume para poder medir mesmo após a remoção da pasta. Para `worktree_limit` ou `worktree_count_unavailable`, informe `--repo` e a ficha. A reavaliação consulta o inventário do repositório. O mesmo motivo e recurso reutilizam o ID. Use `count_limit` apenas com o limite de contagem ativo e `--scope heavy` ou `--scope worker`.
+
+Para pausa manual, use `--reason manual` e confira o vencimento (`--expires-minutes 120` por padrão). O escopo manual pode ser `all`, `heavy` ou `worker`. Repetir `set` mantém o maior vencimento. Se a causa já foi resolvida, o PO pode encerrar a pausa manual ativa com `release`. Holds medidos ativos exigem recuperação antes do encerramento.
 
 ```sh
 aihaus-studio hold --profile "<perfil.json>" --operation set --reason disk_low --worktree "<pasta>" --config "<ficha.json>" --session "<sessão>"
@@ -135,5 +139,5 @@ Confira autorização, caminho e SHA do run. Atualize o estado imediatamente ant
 
 ### Ensaio local e isolamento em CI
 
-- **Antes do primeiro disparo remoto**, o SRE valida localmente (dry-run ou agente local equivalente) toda especificação nova ou alterada de pipeline/CI e toda automação nova ou alterada que consuma execução paga em nuvem. O Auditor confere essa validação.
+- **CI gerenciado em nuvem, em qualquer perfil.** Mudanças na especificação ou nos scripts exigem ensaio local antes do primeiro disparo remoto. No Simples bastam sintaxe, scripts extraídos em arquivo e checagens locais. Consulte `core/governance/infra-squad.md` para o alcance por perfil, o tratamento de imagens privadas ou não reproduzíveis e o uso do resultado como prova de merge.
 - **Se o ambiente de CI executa código de PR em modo privilegiado ou com acesso ao daemon de containers**, trocar apenas para um usuário sem privilégios não garante isolamento. O Auditor exige (a) bloqueio explícito do acesso do código ao daemon e ao endpoint de metadados do ambiente ou (b) execução sem modo privilegiado e sem acesso ao daemon.

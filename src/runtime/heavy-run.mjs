@@ -50,33 +50,46 @@ export async function heavyRun(options) {
   const onTerm = () => interrupt("SIGTERM");
   process.on("SIGINT", onInt);
   process.on("SIGTERM", onTerm);
+  if (process.platform !== "win32") process.on("SIGHUP", onTerm);
   let status = "cancelled";
   try {
-    if (!env.AIHAUS_HEAVY_SLOT) {
-      const sha = head(cwd);
-      seq = queue("enqueue", { priority, cwd, sha, owner: { ...localOwner, child_pid: null } }).job.seq;
-      timer = setInterval(() => {
-        try { queue("heartbeat"); } catch (err) { heartbeatError = err; }
-      }, 60_000);
-      for (;;) {
-        if (heartbeatError) throw heartbeatError;
-        const result = await checkHostCapacity({ ...options, worktreePath, seq, deadline, delay: pause });
-        if (result.job) {
-          if (sha !== head(cwd)) return refuse("superseded_sha");
-          break;
+    const sha = head(cwd);
+    let last;
+    for (;;) {
+      let result;
+      try {
+        if (!seq) {
+          const entry = queue("enqueue", {
+            priority, cwd, sha, slot: env.AIHAUS_HEAVY_SLOT, owner: { ...localOwner, child_pid: null },
+          });
+          if (entry.nested) break;
+          seq = entry.job.seq;
+          timer = setInterval(() => {
+            try { queue("heartbeat"); } catch (err) { heartbeatError = err; }
+          }, 60_000);
         }
-        if (result.reason === "hold" || result.reason === "superseded_sha" || result.reason === "owner_dead" ||
-            result.reason.startsWith("disk_")) return refuse(result.reason, result);
-        if (result.reason === "timeout" || now() >= deadline) {
-          return refuse("timeout", { last_reason: result.reason, id: result.id });
-        }
-        await pause(Math.min(5000, deadline - now()));
+        if (heartbeatError && heartbeatError.code !== "LOCK_BUSY") throw heartbeatError;
+        result = await checkHostCapacity({ ...options, worktreePath, seq, deadline, delay: pause });
+      } catch (err) {
+        if (err.code !== "LOCK_BUSY") throw err;
+        result = { reason: "lock_busy" };
       }
+      if (result.job) {
+        if (sha !== head(cwd)) return refuse("superseded_sha");
+        break;
+      }
+      if (result.reason === "hold" || result.reason === "superseded_sha" || result.reason === "owner_dead" ||
+          result.reason.startsWith("disk_")) return refuse(result.reason, result);
+      if (result.reason !== "timeout") last = result;
+      if (result.reason === "timeout" || now() >= deadline) {
+        return refuse("timeout", { last_reason: last?.reason ?? result.last_reason, id: last?.id ?? result.id });
+      }
+      await pause(Math.min(5000, deadline - now()));
     }
     status = "failed";
     child = spawn(command, {
       cwd, shell: true, stdio: "inherit", detached: process.platform !== "win32",
-      env: { ...env, AIHAUS_HEAVY_SLOT: env.AIHAUS_HEAVY_SLOT || String(seq) },
+      env: { ...env, AIHAUS_HEAVY_SLOT: String(seq ?? env.AIHAUS_HEAVY_SLOT) },
     });
     if (seq && child.pid) {
       try { queue("heartbeat", { child_pid: child.pid }); } catch (err) { heartbeatError = err; }
@@ -92,6 +105,15 @@ export async function heavyRun(options) {
     clearInterval(timer);
     process.off("SIGINT", onInt);
     process.off("SIGTERM", onTerm);
-    if (seq) queue(status === "cancelled" ? "cancel" : "complete", { status });
+    if (process.platform !== "win32") process.off("SIGHUP", onTerm);
+    // Uma falha na baixa não substitui o resultado do comando.
+    for (let attempt = 1; seq && attempt <= 2; attempt++) {
+      try {
+        queue(status === "cancelled" ? "cancel" : "complete", { status });
+        break;
+      } catch (err) {
+        stderr.write(JSON.stringify({ error: err.message, seq, attempt }) + "\n");
+      }
+    }
   }
 }

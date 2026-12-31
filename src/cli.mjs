@@ -42,7 +42,10 @@ function parseArgs(argv) {
   const flags = Object.create(null);
   for (let i = start; i < argv.length; i += 1) {
     const token = argv[i];
-    if (!token.startsWith("--")) continue;
+    if (!token.startsWith("--")) {
+      if (["heavy-run", "hold"].includes(cmd)) subcmd = token || "<vazio>";
+      continue;
+    }
     if ((["diff-check", "p02"].includes(cmd) && token.startsWith("--config=")) ||
         (cmd === "watchdog" && /^--(?:config|worktree|repo|profile|reserve)=/.test(token)) ||
         (["heavy-run", "hold"].includes(cmd) && token.includes("="))) {

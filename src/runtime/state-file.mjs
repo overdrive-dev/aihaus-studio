@@ -115,7 +115,7 @@ export function withFileLock(file, fn, { timeoutMs = 5000, isAlive = pidAlive } 
       try { recover(file, owner, isAlive); } catch (e) {
         if (!busy(e)) throw e;
       }
-      if (Date.now() >= until) throw new Error("Lock ocupado: " + file);
+      if (Date.now() >= until) throw Object.assign(new Error("Lock ocupado: " + file), { code: "LOCK_BUSY" });
       pause(50);
     }
   }

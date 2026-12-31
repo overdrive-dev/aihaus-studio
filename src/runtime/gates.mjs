@@ -282,11 +282,20 @@ export function withQueueState({ stateFile, now = Date.now, isAlive = pidAlive, 
     const state = readJson(abs, { schema_version: 1, seq: 0, lanes: {}, jobs: [] });
     let dirty = operation !== "status";
     for (const job of state.jobs) {
+      if (job.reserve && Date.parse(job.admitted_at) > nowMs) {
+        delete job.reserve;
+        dirty = true;
+      }
       const owner = job.owner;
       if (!owner || !["running", "queued"].includes(job.status)) continue;
+      if (Date.parse(job.heartbeat_at) > nowMs) {
+        job.heartbeat_at = new Date(nowMs).toISOString();
+        dirty = true;
+      }
       const local = owner.host === localOwner.host && owner.platform === localOwner.platform;
+      // No Windows o cmd.exe pode morrer com o invólucro e deixar o comando em execução.
       if (nowMs - Date.parse(job.heartbeat_at) > 600_000 ||
-          (local && !isAlive(owner.pid) && !(owner.child_pid && isAlive(owner.child_pid)))) {
+          (local && !isAlive(owner.pid) && !(owner.child_pid && (owner.platform === "win32" || isAlive(owner.child_pid))))) {
         job.status = "cancelled";
         job.cancelled_reason = "owner_dead";
         delete job.reserve;
@@ -294,7 +303,8 @@ export function withQueueState({ stateFile, now = Date.now, isAlive = pidAlive, 
       }
     }
     if (state.workers) {
-      const active = state.workers.filter((w) => Date.parse(w.expires_at) > nowMs);
+      const active = state.workers.filter((w) => Date.parse(w.expires_at) > nowMs &&
+        (w.admitted_at ? Date.parse(w.admitted_at) <= nowMs : Date.parse(w.expires_at) <= nowMs + 90_000));
       dirty ||= active.length !== state.workers.length;
       state.workers = active;
     }
@@ -323,6 +333,10 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
     }
     if (operation === "enqueue") {
       if (!PRIORITIES.includes(input.priority)) throw new Error(`Prioridade inválida: ${input.priority}`);
+      if (lane === "heavy" && input.slot && state.jobs.some((j) =>
+        j.lane === lane && j.status === "running" && String(j.seq) === input.slot)) {
+        return save({ nested: true });
+      }
       const sha = String(input.sha || "").toLowerCase();
       const cwd = path.resolve(input.cwd || ".");
       const cancelled = [];

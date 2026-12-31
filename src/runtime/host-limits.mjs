@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { testQueue, withQueueState } from "./gates.mjs";
-import { checkResources, recheckHolds } from "./holds.mjs";
+import { checkResources, recheckHolds, refreshHolds } from "./holds.mjs";
+import { readJson } from "./state-file.mjs";
 import { checkWorktreeCapacity } from "./watchdog.mjs";
 
 const schema = JSON.parse(readFileSync(new URL("../../schema/host-limits.schema.json", import.meta.url), "utf8"));
@@ -101,8 +102,12 @@ export function hostUsage(samples, current, limits, held = false) {
   const ram = current.ram;
   const high = cpu > limits.max_cpu_percent && elapsed >= window ? "cpu" :
     ram > limits.max_ram_percent ? "ram" : null;
-  const recovered = elapsed >= window && cpu <= limits.resume_percent && ram !== null && ram <= limits.resume_percent &&
-    history.every((s) => age(s) > elapsed || (s.ram !== null && s.ram <= limits.resume_percent));
+  // Sem CPU, a própria série de RAM precisa cobrir a janela de retomada.
+  const ramStart = history.findLast((s) => age(s) >= window && s.ram !== null);
+  const span = elapsed || (ramStart ? age(ramStart) : 0);
+  const recovered = span >= window && (cpu !== null || ram !== null) &&
+    (cpu === null || cpu <= limits.resume_percent) && (ram === null || ram <= limits.resume_percent) &&
+    history.every((s) => age(s) > span || (s.ram === null ? cpu !== null : s.ram <= limits.resume_percent));
   return { cpu, ram, elapsed, high, recovered };
 }
 
@@ -112,8 +117,9 @@ export async function measureHost(options) {
   const window = limits.cpu_window_seconds * 1000;
   for (let attempt = 0; ; attempt++) {
     const current = sample(options);
-    const wait = withQueueState(options, (state) => {
-      state.samples ??= [];
+    const wait = withQueueState(options, (state, now) => {
+      refreshHolds(state, now);
+      state.samples = (state.samples ?? []).filter((s) => s.at <= now);
       const lastCpu = state.samples.findLast((s) => s.cpu);
       if (lastCpu && current.cpu && current.at - lastCpu.at >= 1000 &&
           (current.at - lastCpu.at > 180_000 || cpuDelta(lastCpu, current) === null)) state.samples = [];
@@ -123,9 +129,11 @@ export async function measureHost(options) {
       if (!previous || current.at - previous.at >= 10_000) {
         state.samples = [...state.samples.slice(-19), current];
       }
-      if (!current.cpu || usage.high || attempt >= 2) return 0;
-      if (options.recheck && held && current.ram !== null && current.ram <= limits.resume_percent &&
+      if (usage.high || (usage.recovered && !current.cpu) || attempt >= 2) return 0;
+      if (options.recheck && held && (current.cpu || current.ram !== null) &&
+          (current.ram === null || current.ram <= limits.resume_percent) &&
           usage.elapsed < window) return window - usage.elapsed;
+      if (!current.cpu) return 0;
       if (usage.cpu === null) return attempt ? 0 : Math.min(window, 15_000);
       if (usage.cpu > limits.max_cpu_percent) return window - usage.elapsed;
       return 0;
@@ -170,17 +178,21 @@ export function admitHost(state, now, { limits, current, resources, kind = "heav
 
 export async function checkHostCapacity(options) {
   const { reserve, seq, recheck, deadline = Infinity, now = Date.now } = options;
+  const timeout = (state) => {
+    const h = state.holds?.find((item) => item.status === "active" && ["all", "heavy"].includes(item.scope));
+    return { ok: false, reason: "timeout", last_reason: h?.reason ?? "measurement", id: h?.id };
+  };
   if (!recheck && seq === undefined) {
     const disk = checkWorktreeCapacity(options);
     if (!disk.ok) return disk;
   }
   const current = await measureHost(options);
-  if (!current || now() > deadline) return { ok: false, reason: "timeout" };
+  if (!current || now() > deadline) return timeout(readJson(options.stateFile, {}));
   const resources = checkResources(options);
   const disk = recheck ? {} : checkWorktreeCapacity(options);
   if (!recheck && !disk.ok) return disk;
   const kind = seq === undefined ? "worker" : "heavy";
-  const admit = (state, ms) => ms > deadline ? { ok: false, reason: "timeout" } :
+  const admit = (state, ms) => ms > deadline ? timeout(state) :
     admitHost(state, ms, { ...options, current, resources, kind });
   if (seq !== undefined) {
     return testQueue({ ...options, operation: "claim", input: { lane: "heavy", seq }, admit });
@@ -190,7 +202,7 @@ export async function checkHostCapacity(options) {
     if (recheck) return result;
     if (reserve && result.ok) {
       state.workers ??= [];
-      state.workers.push({ reserve: result.reserve, expires_at: result.reserve.expires_at });
+      state.workers.push({ admitted_at: new Date(ms).toISOString(), reserve: result.reserve, expires_at: result.reserve.expires_at });
     } else delete result.reserve;
     return { ...disk, ...result };
   });
