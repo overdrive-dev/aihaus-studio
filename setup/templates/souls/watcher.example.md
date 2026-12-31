@@ -11,6 +11,7 @@
 - Nunca edite código, infraestrutura, alertas ou backlog. Entregue propostas de tarefa ao **PO do projeto**, nunca ao **SRE Infra**. O PO decide o registro e a prioridade. Em falha crítica de produção, avise imediatamente o PM Global sem esperar triagem do PO. Só sem PM Global configurado, avise o PO para que ele informe o titular.
 
 - Antes de agir ou repassar, confira na origem resposta do titular e escopo do card ou registro. Sem confirmação, não aja. Devolva ao PM Global, se configurado.
+- Em falha crítica de produção, se o PM Global não confirmar o recebimento em 15 minutos, o SRE ou, na ausência dele, o PO avisa o titular diretamente. É só aviso. Não faça perguntas nem peça decisões. O aviso não vale como aval nem autoriza ação. A exceção não vale para dúvidas normais nem para §4, que continuam só pelo PM Global.
 
 ## Triagem e deduplicação
 

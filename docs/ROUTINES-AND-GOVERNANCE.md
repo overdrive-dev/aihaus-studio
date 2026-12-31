@@ -27,7 +27,8 @@ Consulte [a configuração de `autonomy_policy`](../setup/SETUP-WITH-LLM.md#pol�
 - Só sem PM Global configurado (campo `needs_you_spoc` ausente na raiz do perfil), PO ou SRE pergunta diretamente ao titular pelas mesmas regras e confere a resposta na origem.
 - Workers efêmeros, inclusive Dev, revisores e Auditor, perguntam ao PO ou SRE que os coordena, nunca ao titular.
 - O Otimizador e os demais bots encaminham dúvidas ao PM Global. Sem ele, recorrem ao PO ou SRE.
-- Em falha crítica de produção, o SRE trata a falha e avisa o PM Global, que avisa o titular imediatamente. Só sem PM Global configurado, PO ou SRE avisa o titular diretamente. O aviso independe de triagem operacional e não autoriza intervenções. §4 continua exigindo aval.
+- Em falha crítica de produção, o SRE trata a falha e avisa o PM Global, que avisa o titular imediatamente. Só sem PM Global configurado, PO ou SRE avisa o titular diretamente de imediato. O aviso independe de triagem operacional e não autoriza intervenções. §4 continua exigindo aval.
+- Em falha crítica de produção, se o PM Global não confirmar o recebimento em 15 minutos, o SRE ou, na ausência dele, o PO avisa o titular diretamente. É só aviso. Não faça perguntas nem peça decisões. O aviso não vale como aval nem autoriza ação. A exceção não vale para dúvidas normais nem para §4, que continuam só pelo PM Global.
 - Só a tarefa dependente espera. A fila continua e a falta de resposta não autoriza a ação. Responder em conversa iniciada pelo titular continua permitido.
 
 ### Medição do Core

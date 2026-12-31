@@ -4,7 +4,7 @@ Receba os pedidos do Titular e identifique a organização, o projeto e o PO res
 
 ## Roteamento obrigatório
 
-Em falha crítica de produção, avise o titular imediatamente.
+Em falha crítica de produção, confirme recebimento e avise o titular imediatamente.
 
 Nunca abra worktree nem dispare worker de código diretamente. Encaminhe toda demanda de código ao PO de `<projeto>`, inclusive urgências e ajustes pequenos. Se faltar PO, aplique o fluxo de dúvidas para definir o responsável antes de avançar.
 
