@@ -41,11 +41,13 @@ function buildShingles(words, size = 12) {
 
 function checkGitStale(repoDir, filePath, commit, run, timeout) {
   if (!existsSync(path.join(repoDir, filePath))) return "missing";
-  if (timeout <= 0) return "unverified";
+  if (timeout <= 0) return "git_budget";
   const res = run("git", ["-C", repoDir, "diff", "--name-only", `${commit}..HEAD`, "--", filePath], {
     ...(process.platform === "win32" ? { cwd: path.dirname(process.execPath) } : {}),
-    encoding: "utf8", windowsHide: true, timeout,
+    encoding: "utf8", windowsHide: true, timeout, env: { ...process.env, LC_ALL: "C" },
   });
+  if (timeout < 5000 && res.error?.code === "ETIMEDOUT") return "git_budget";
+  if (res.status === 128 && /bad revision|bad object|invalid revision range/i.test(res.stderr)) return "unknown_commit";
   if (res.error || res.status !== 0) return "unverified";
   return res.stdout.trim().length > 0 ? "modified" : null;
 }
@@ -56,6 +58,7 @@ export function scanMemory({
   coreDir = null,
   maxRoleLines = 150,
   maxProjectLines = 250,
+  report = false,
   readText = readFileSync,
   run = spawnSync,
   clock = () => performance.now(),
@@ -79,17 +82,18 @@ export function scanMemory({
   const idsSeen = new Map();
   let files_scanned = 0;
   let partial = false;
+  let budget = false;
   let gitDeadline;
+  const checked = new Map();
   const usable = (line) => {
-    if (Buffer.byteLength(line) <= 4096) return true;
+    if (!report || Buffer.byteLength(line) <= 4096) return true;
     partial = true;
     return false;
   };
   function index(files) {
     const shingles = new Set();
     for (const file of files) {
-      const lines = readFileSync(file, "utf8").split(/\r?\n/);
-      const words = lines.filter(usable).flatMap(normalizeWords);
+      const words = normalizeWords(readFileSync(file, "utf8"));
       for (const s of buildShingles(words)) shingles.add(s);
     }
     return shingles;
@@ -123,11 +127,18 @@ export function scanMemory({
       const srcMatch = SOURCE_RE.exec(line);
       if (srcMatch && existsSync(path.join(repo, ".git"))) {
         const [, sourcePath, commit] = srcMatch;
-        const start = clock();
-        gitDeadline ??= start + 5000;
-        const staleReason = checkGitStale(repo, sourcePath, commit, run, Math.ceil(gitDeadline - start));
-        if (staleReason === "unverified") {
-          partial = true;
+        const key = sourcePath + "@" + commit;
+        if (!checked.has(key)) {
+          const start = clock();
+          gitDeadline ??= start + 5000;
+          const timeout = report ? Math.ceil(gitDeadline - start) : 5000;
+          checked.set(key, checkGitStale(repo, sourcePath, commit, run, timeout));
+        }
+        const reason = checked.get(key);
+        const staleReason = !report && reason === "unverified" ? "unknown_commit" : reason;
+        if (staleReason === "unverified" || staleReason === "git_budget") {
+          if (staleReason === "git_budget") budget = true;
+          else partial = true;
           findings.push({ code: "source_unverified", severity: "review", layer, file: relPath, line: lineNo });
         } else if (staleReason) {
           findings.push({
@@ -231,12 +242,12 @@ export function scanMemory({
 
   const conflicts = findings.filter((f) => f.severity === "conflict");
   const pruneItems = findings.filter((f) => f.severity === "prune");
-  const status = conflicts.length > 0 ? "conflict_needs_you" : pruneItems.length > 0 ? "needs_prune" : partial ? "partial" : "healthy";
+  const status = conflicts.length > 0 ? "conflict_needs_you" : pruneItems.length > 0 ? "needs_prune" : partial || budget ? "partial" : "healthy";
 
   return {
     ok: status === "healthy",
     status,
-    partial,
+    ...(report ? { partial: partial || budget, budget_only: budget && !partial } : {}),
     checked_at: nowDate.toISOString(),
     files_scanned,
     summary: {
@@ -244,7 +255,7 @@ export function scanMemory({
       conflicts: conflicts.length,
       prune_items: pruneItems.length,
       stale_sources: findings.filter((f) => f.code === "stale_source").length,
-      unverified_sources: findings.filter((f) => f.code === "source_unverified").length,
+      ...(report ? { unverified_sources: findings.filter((f) => f.code === "source_unverified").length } : {}),
       expired_exceptions: findings.filter((f) => f.code === "expired_exception").length,
       line_budget_exceeded: findings.filter((f) => f.code === "line_budget_exceeded").length,
       cross_layer_duplicates: findings.filter((f) => f.code === "cross_layer_duplicate").length,

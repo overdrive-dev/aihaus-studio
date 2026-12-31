@@ -81,8 +81,9 @@ function memoryReport({ projects, rejected }, now, sources) {
   const memory = projects.map(({ report_id: project_id, repo_path: repoDir }) => {
     try {
       if (statSync(repoDir).isDirectory()) {
-        const { status, summary, files_scanned, partial } = scanMemory({ repoDir, now, readText: readReportFile });
-        return { project_id, status: partial ? "partial" : files_scanned ? status : "empty", files_scanned, summary };
+        const { status, summary, files_scanned, partial, budget_only } = scanMemory({ repoDir, now, report: true, readText: readReportFile });
+        return { project_id, status: partial ? "partial" : files_scanned ? status : "empty", files_scanned, summary,
+          ...(budget_only ? { code: "git_budget" } : {}) };
       }
     } catch { /* Um projeto inacessível não interrompe os demais. */ }
     return { project_id, status: "unavailable", files_scanned: 0, summary: null };
@@ -90,6 +91,9 @@ function memoryReport({ projects, rejected }, now, sources) {
   const missing = memory.filter((m) => !m.summary).length;
   const incomplete = missing || rejected.length || memory.some((m) => m.status === "partial");
   sources.memory = { status: incomplete ? (memory.length > missing ? "partial" : "unavailable") : "ok" };
+  if (incomplete && !missing && !rejected.length && memory.every((m) => m.status !== "partial" || m.code === "git_budget")) {
+    sources.memory.code = "git_budget";
+  }
   return memory;
 }
 
@@ -188,7 +192,7 @@ export function optimizerReport({ profile, stateFile, watchdogFile, specDir, now
   }
   const memory = memoryReport(inventory, generated_at, sources);
   const specs = scanSpecs(specDir, sources);
-  const degraded = Object.entries(sources).some(([key, s]) => sourceDegraded(key, s));
+  const degraded = Object.entries(sources).some(([key, s]) => sourceDegraded(key, s) && s.code !== "git_budget");
   const active = bottlenecks.filter((a) => a.rule_id !== "agent_failed" || a.failed_at === undefined || ms - a.failed_at <= 1440 * minute);
   const attention = active.length || silent_waits.length || specs?.failed.length ||
     memory.some((m) => !["healthy", "empty"].includes(m.status)) || calibration.suggestion !== "keep" || capacity === "held";

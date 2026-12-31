@@ -13,6 +13,9 @@ const minute = 60_000;
 const gb = 1024 ** 3;
 const label = (value) => typeof value === "string" && value.length > 0 && value.length <= 256 && !/[\x00-\x1f]/.test(value);
 const id = (value) => label(value) && /^[\w:.-]+$/.test(value);
+// Estados do Orca 1.4.327 e os terminais legados também podem vir sem outcome.
+const workerStates = new Set(["starting", "ready", "start_unknown", "failed", "succeeded", "stopping",
+  "stop_unknown", "stopped", "abandoned", "unsupervised", "cancelled", "exited"]);
 const time = (value) => Number.isSafeInteger(value) && value >= 0;
 const session = (value) => value.replace(/^orca_session_id:/, "");
 const failed = (code) => { throw Object.assign(new Error(), { code }); };
@@ -103,10 +106,10 @@ function inventory(trees, projects, now, limits, sources) {
   for (const tree of trees) {
     if (!Array.isArray(tree?.agents)) { sources.worktrees = partial(); continue; }
     for (const a of tree.agents) {
-      if (a?.state === "done" && (a.orcaSessionId == null || a.orcaSessionId === "")) continue;
-      if (!id(a?.orcaSessionId) || !id(a.state) || !time(a.updatedAt)) { sources.worktrees = partial(); continue; }
-      const main = a.mainAgent;
+      const main = a?.mainAgent;
       const failure = main?.state === "done" && main.outcome === "failure";
+      if (a?.state === "done" && !failure && (a.orcaSessionId == null || a.orcaSessionId === "")) continue;
+      if (!id(a?.orcaSessionId) || !id(a.state) || !time(a.updatedAt)) { sources.worktrees = partial(); continue; }
       if (failure && !time(main.stateStartedAt)) sources.worktrees = partial();
       agents.push({
         id: session(a.orcaSessionId), bot: tree.botHome && label(tree.bot) ? tree.bot : null,
@@ -160,14 +163,11 @@ function collectOrca({ input, read, command, sources, now, projects, limits, pen
       if (page.scope?.source !== "all") sources.workers = partial("scope");
       if (!Array.isArray(page.workers)) failed();
       for (const w of page.workers) {
-        const ended = ["succeeded", "failed", "cancelled", "stopped", "exited"].includes(w?.state);
-        if (!id(w?.dispatchId) || !id(w.liveness) ||
-            (!ended && (!["starting", "ready"].includes(w.state) || !id(w.outcome)))) {
+        if (!id(w?.dispatchId) || !id(w.state) || !id(w.liveness) || (!id(w.outcome) && !workerStates.has(w.state))) {
           sources.workers = partial();
           continue;
         }
-        if (ended) workers.delete(w.dispatchId);
-        else workers.set(w.dispatchId, w);
+        workers.set(w.dispatchId, w);
       }
       cursor = page.nextCursor;
       if (cursor && (typeof cursor !== "string" || cursors.has(cursor) || cursor.startsWith("-"))) {
@@ -358,7 +358,7 @@ export function collectTelemetry({
       // O diagnóstico pode conter caminhos privados. Guarde apenas o código.
       const detail = String(err.stderr ?? "");
       if (!err.code && !/denied|permission|negado/i.test(detail) &&
-          /cannot connect to the docker daemon|connection refused|pipe.*cannot find the file specified/i.test(detail)) failed("offline");
+          /failed to connect to the docker API|cannot connect to the docker daemon|error during connect/i.test(detail)) failed("offline");
       throw err;
     }
     if (typeof output !== "string") failed();

@@ -545,7 +545,7 @@ export async function main(argv) {
       });
       print(res);
       if (flags.precheck) return res.status === "healthy" ? 1 : 0;
-      return res.status === "conflict_needs_you" ? 4 : res.ok ? 0 : 3;
+      return res.status === "conflict_needs_you" ? 4 : res.status === "needs_prune" ? 3 : 0;
     }
 
     if (cmd === "heavy-run" || cmd === "hold") {

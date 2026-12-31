@@ -367,6 +367,7 @@ function observedAlerts(observed, previous, now, invalid) {
 }
 
 const once = (rule) => rule === "agent_failed" || rule === "decision_candidate";
+const owners = new Set(["Tech Lead", "Scrum Master", "PO + Scrum Master", "Scrum Master + PO", "Titular (Needs you)", "Tech Lead + PO"]);
 
 // O precheck não sabe se houve entrega. Preserve a hora original até a leitura do agente.
 function recentAlerts(state, alerts, nowMs, checked_at) {
@@ -377,9 +378,12 @@ function recentAlerts(state, alerts, nowMs, checked_at) {
     const emitted_at = a.emitted_at ?? state.alert_history?.[key]?.emitted_at ??
       state.capacity_alert_history?.[key]?.emitted_at ?? state.last_checked_at;
     const age = nowMs - Date.parse(emitted_at);
-    if (age >= 0 && age < 3600000) recent.push({ ...a, emitted_at });
+    if (age >= -10000 && age < 3600000) recent.push({ ...a, emitted_at });
   }
-  for (const { path, owner, stage, reanchor_head, ...a } of alerts) recent.push({ ...a, emitted_at: checked_at });
+  for (const { path, stage, reanchor_head, ...a } of alerts) recent.push({ ...a, emitted_at: checked_at });
+  for (const a of recent) {
+    if (!owners.has(a.owner) && !(typeof a.owner === "string" && /^[\w:.-]{1,256}$/.test(a.owner))) delete a.owner;
+  }
   return recent;
 }
 

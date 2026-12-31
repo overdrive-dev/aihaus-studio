@@ -227,6 +227,23 @@ test("agente ativo sem sessão e estado desconhecido de worker continuam parciai
   assert.equal(observed.orca.workers_active, null);
   input.worktrees.result.worktrees[0].agents[0].state = "done";
   assert.equal(observe(input).sources.worktrees.status, "ok");
+  input.worktrees.result.worktrees[0].agents[0].mainAgent = { state: "done", outcome: "failure", stateStartedAt: ms };
+  assert.equal(observe(input).sources.worktrees.status, "partial");
+});
+
+test("estados do Orca com e sem outcome preservam o aviso de processo morto em andamento", () => {
+  for (const state of ["starting", "ready", "start_unknown", "failed", "succeeded", "stopping",
+    "stop_unknown", "stopped", "abandoned", "unsupervised", "cancelled", "exited", "other"]) {
+    for (const outcome of [undefined, "succeeded", "in_progress"]) {
+      const input = clean();
+      input.workers[0].result.workers.push({ state, outcome, dispatchId: "d", liveness: "exited" });
+      const { observed, alerts } = check(input);
+      const unknown = state === "other" && !outcome;
+      assert.equal(observed.sources.workers.status, unknown ? "partial" : "ok", state);
+      assert.equal(observed.orca.workers_active, unknown ? null : 0);
+      assert.deepEqual(alerts.map((a) => a.rule_id), outcome === "in_progress" ? ["worker_exited"] : [], state);
+    }
+  }
 });
 
 test("falha por turno, inatividade de agente, ferramenta, filhos, monitoramento e workers paginados", () => {
@@ -513,9 +530,11 @@ test("estado corrompido é arquivado só ao persistir e acorda o Vigia", (t) => 
   assert.equal(retained.rule_id, "state_corrupt");
   assert.equal(retained.emitted_at, iso(0));
   assert.equal(current.rule_id, "worker_silent");
+  runWatchdog({ stateFile, now: iso(-30) });
+  assert.equal(readJson(stateFile).alert_history["state_corrupt/watchdog"].emitted_at, iso(0));
   for (const minutes of [59, 60]) {
     writeJsonAtomic(stateFile, { ...readJson(stateFile), flow_watch: 1 });
-    const res = runWatchdog({ stateFile, observed: observe(input), now: iso(-minutes) });
+    const res = runWatchdog({ stateFile, observed: observe(clean()), now: iso(-minutes) });
     assert.deepEqual(rules(res), minutes === 59 ? [] : ["state_corrupt"]);
   }
 });
@@ -594,6 +613,25 @@ test("leitura tardia preserva a hora dos avisos entre modos até os 60 min exato
   assert.deepEqual(saved.last_alerts.map((a) => a.emitted_at), [iso(0), iso(0), iso(-15)]);
   runWatchdog({ stateFile, now: iso(-60) });
   assert.deepEqual(readJson(stateFile).last_alerts.map((a) => a.rule_id), ["ghost_doing"]);
+});
+
+test("avisos legados usam a hora da rodada e toleram pequeno recuo do relógio", (t) => {
+  const { stateFile } = files(t);
+  const legacy = { rule_id: "ghost_doing", target_id: "t" };
+  writeJsonAtomic(stateFile, { last_checked_at: iso(0), last_alerts: [legacy, null] });
+  for (const elapsed of [-0.1, 59.99, 60]) {
+    runWatchdog({ stateFile, now: iso(-elapsed) });
+    assert.deepEqual(readJson(stateFile).last_alerts, elapsed === 60 ? [] : [{ ...legacy, emitted_at: iso(0) }]);
+  }
+});
+
+test("last_alerts preserva papéis fixos e IDs de responsável, sem texto livre", (t) => {
+  const { stateFile } = files(t);
+  const tasks = [undefined, "team:lead-1", "texto livre", "a/b", "x".repeat(257)]
+    .map((owner, i) => ({ id: "t" + i, owner, status: "doing" }));
+  writeJsonAtomic(stateFile, { hygiene_watch: { tasks } });
+  runWatchdog({ stateFile, now: iso(0) });
+  assert.deepEqual(readJson(stateFile).last_alerts.map((a) => a.owner), ["Scrum Master", "team:lead-1", undefined, undefined, undefined]);
 });
 
 test("sem coleta, alerta manual resolvido pode reaparecer dentro do cooldown", (t) => {
@@ -767,6 +805,11 @@ test("Docker só é opcional com binário ausente ou daemon parado", (t) => {
   const { stateFile } = files(t);
   for (const [output, expected] of [
     [{ code: "ENOENT" }, "healthy"], [{ stderr: "Cannot connect to the Docker daemon" }, "healthy"],
+    [{ stderr: "failed to connect to the docker API at npipe:...: O sistema não pode encontrar o arquivo especificado." }, "healthy"],
+    [{ stderr: "failed to connect to the docker API at unix:...: connect: no such file or directory" }, "healthy"],
+    [{ stderr: "error during connect: daemon indisponível" }, "healthy"],
+    [{ stderr: "error during connect: Acesso negado." }, "degraded"],
+    [{ code: "ENOBUFS", stderr: "failed to connect to the docker API" }, "degraded"],
     [{ code: "EACCES" }, "degraded"], [{ code: "ENOBUFS" }, "degraded"],
     [{ stderr: "permission denied: cannot connect to the Docker daemon" }, "degraded"],
     ["{}", "degraded"], ["{", "degraded"],
@@ -987,6 +1030,50 @@ test("memória limita a linha a 4 KiB sem perder conflitos nas demais", (t) => {
   }
 });
 
+test("memory-prune direto lê linhas longas, inclusive da organização, e mantém a saída do precheck", (t) => {
+  const { dir } = files(t);
+  const roles = path.join(dir, ".aihaus/memory/roles");
+  mkdirSync(roles, { recursive: true });
+  const line = "- [r-1] " + "a".repeat(5000);
+  writeFileSync(path.join(dir, "org.md"), line);
+  const file = path.join(roles, "role.md");
+  const cli = (...args) => spawnSync(process.execPath, [path.resolve(import.meta.dirname, "../bin/aihaus-studio.mjs"),
+    "memory-prune", "--repo", dir, "--org-dir", dir, ...args], { encoding: "utf8", timeout: 20000 });
+  writeFileSync(file, line);
+  const clean = cli();
+  assert.equal(clean.status, 0);
+  assert.equal(cli("--precheck").status, 1);
+  assert.equal("partial" in JSON.parse(clean.stdout), false);
+  assert.equal("unverified_sources" in JSON.parse(clean.stdout).summary, false);
+  writeFileSync(file, line + "b");
+  assert.equal(cli().status, 4);
+  assert.equal(cli("--precheck").status, 0);
+});
+
+test("cada par arquivo e commit é conferido uma vez e só o relatório limita o prazo total", (t) => {
+  const { dir } = files(t);
+  const roles = path.join(dir, ".aihaus/memory/roles");
+  mkdirSync(roles, { recursive: true });
+  mkdirSync(path.join(dir, ".git"));
+  for (const file of ["a", "b"]) writeFileSync(path.join(dir, file), "");
+  const lines = Array.from({ length: 140 }, (_, i) => ["source: a@abc1234", "source: b@abc1234", "source: b@def1234"][i % 3]);
+  writeFileSync(path.join(roles, "role.md"), lines.join("\n"));
+  for (const report of [false, true]) {
+    let elapsed = 0;
+    const scan = scanMemory({ repoDir: dir, report, clock: () => elapsed, run() {
+      elapsed += 3000;
+      return { status: 0, stdout: "" };
+    } });
+    assert.equal(elapsed, report ? 6000 : 9000);
+    assert.equal(scan.status, report ? "partial" : "healthy");
+    if (report) assert.equal(scan.budget_only, true);
+  }
+  const stale = scanMemory({ repoDir: dir, report: true, run: () => ({ status: 128, stderr: "fatal: bad revision" }) });
+  assert.equal(stale.status, "needs_prune");
+  assert.equal(stale.partial, false);
+  assert.equal(stale.summary.stale_sources, 140);
+});
+
 test("Git compartilha 5 s por projeto e falha não inventa commit obsoleto nem apaga achados", (t) => {
   const { dir, stateFile } = files(t);
   const roles = path.join(dir, ".aihaus/memory/roles");
@@ -994,10 +1081,10 @@ test("Git compartilha 5 s por projeto e falha não inventa commit obsoleto nem a
   mkdirSync(path.join(dir, ".git"));
   writeFileSync(path.join(dir, "a"), "");
   const source = "source: a@abc1234";
-  for (const file of ["a.md", "b.md"]) writeFileSync(path.join(roles, file), [source, source].join("\n"));
+  for (const file of ["a.md", "b.md"]) writeFileSync(path.join(roles, file), [source, "source: a@def1234"].join("\n"));
   let elapsed = 0;
   const timeouts = [];
-  const scan = scanMemory({ repoDir: dir, clock: () => elapsed, run(command, args, options) {
+  const scan = scanMemory({ repoDir: dir, report: true, clock: () => elapsed, run(command, args, options) {
     timeouts.push(options.timeout);
     elapsed += 2500;
     return { error: { code: elapsed === 2500 ? "ENOENT" : "ETIMEDOUT" }, status: null };
