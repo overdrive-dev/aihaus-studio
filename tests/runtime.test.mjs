@@ -610,7 +610,7 @@ function scanMemoryItems(t, lines) {
 test("memory-prune: ignora rótulos, datas, seletores, links e IDs fora do início do item", (t) => {
   const tokens = [
     "[Tag]", "[data-attr]", "[2026-11-18]", "[verified]", "[accepted]", "[x]",
-    "`[Tool] Submit`", "[texto](guia.md)", "[mem-001](guia.md)", "[org-001][ref]",
+    "`[Tool] Submit`", "[texto](guia.md)", "[mem-001](guia.md)", "[mem-001][ref]", "[org-001][ref]",
   ];
   const lines = tokens.flatMap((token) => [
     `- ${token} primeiro`, `- ${token} segundo`,
@@ -629,6 +629,15 @@ test("memory-prune: detecta um conflito por ID no início do item com e sem cras
     assert.equal(res.findings[0].item_id, id);
   }
 });
+
+for (const marker of ["[mem-001]:", "`[mem-001]`:", "[mem-001],", "[mem-001].", "[mem-001]—", "[mem-001]*(permanente)*"]) {
+  test(`memory-prune: detecta conflito com ${marker} no início do item`, (t) => {
+    const res = scanMemoryItems(t, [`- ${marker} regra um`, `- ${marker} regra dois`]);
+    assert.equal(res.summary.conflicts, 1);
+    assert.equal(res.findings[0].code, "override_conflict");
+    assert.equal(res.findings[0].item_id, "mem-001");
+  });
+}
 
 test("watchdog: mede o destino, aceita o limiar exato e retém sem medição válida", () => {
   const worktreePath = path.resolve("destino simulado");
