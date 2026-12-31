@@ -451,7 +451,7 @@
                 "why": "Puxar por vaga livre mantendo pré-buffer de 2–3 cards refinados."
               }
             ],
-            "process_step": "Bloqueia retidos, Esperando Você e terceiros; ordena por Prioridade → {{owner_prefix}} → FIFO; mantém pré-buffer de 2–3 prontos.",
+            "process_step": "Bloqueia retidos, Esperando Você e terceiros; ordena por Prioridade → {{owner_prefix}} → FIFO; mantém pré-buffer de 2–3 prontos. Prioriza retornos de teste ou revisão e ordena cards que alteram os mesmos arquivos.",
             "output_artifact": {
               "artifact": "Demanda admitida",
               "location": "Fila autorizada / L4",
@@ -678,7 +678,7 @@
           "id": "j_worktree_dev",
           "shape": "action",
           "label": "Abre Pasta Isolada + Dev",
-          "sublabel": "Bot dedicado com memória do projeto · pasta isolada só pós-Peneiras",
+          "sublabel": "Código e revisão estática em paralelo · testes em fila · retornos primeiro",
           "actor": "Dev — {{project}} · Bot",
           "actor_color": "#10b981",
           "profiles": [
@@ -705,7 +705,7 @@
                 "why": "Rodar testes do que mudou e entregar estado limpo."
               }
             ],
-            "process_step": "Cria pasta isolada após as 2 Peneiras, programa o escopo aprovado e executa os testes afetados.",
+            "process_step": "Crie pasta isolada após as 2 Peneiras, programe o escopo aprovado e execute os testes afetados pela fila `heavy-run` do [pipeline](../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline). Não altere a worktree com teste na fila ou em execução. Não puxe outro card por conta própria. A coordenação despacha o próximo em outra worktree, com reserva própria.",
             "output_artifact": {
               "artifact": "Entrega do Dev",
               "location": "Worktree / L4",
@@ -951,7 +951,7 @@
           "id": "j_retrabalho",
           "shape": "action",
           "label": "Ajuste Focado / Decisão PO",
-          "sublabel": "2ª volta só checa conserto · 3ª+ PO bate martelo + auto-correção",
+          "sublabel": "Retorno primeiro · 2ª só conserto · 3ª+ PO decide + auto-correção",
           "actor": "Dev / PO",
           "actor_color": "#ef4444",
           "profiles": [
@@ -1015,7 +1015,7 @@
           "id": "j_limpeza",
           "shape": "rule",
           "label": "Limpeza Obrigatória + Baixa",
-          "sublabel": "Apaga pasta temporária, salva comprovante e encerra na fila",
+          "sublabel": "p02 após cada merge e rodada de revisores · baixa só com recibo final",
           "actor": "Tech Lead + SM",
           "actor_color": "#10b981",
           "profiles": [
@@ -1026,7 +1026,7 @@
           "badge": "TRAVA",
           "x": 760,
           "y": 2435,
-          "orca_action": "Encerrar terminais concluídos do alvo + aihaus-studio p02 por rodada + baixa SM após recibo final",
+          "orca_action": "Encerrar terminais concluídos do alvo + aihaus-studio p02 após cada merge e rodada encerrada de revisores + baixa SM após recibo final",
           "icm_binding": {
             "role": "scrum_master",
             "workflow": "p02",
@@ -1037,7 +1037,7 @@
                 "why": "Nunca concluir sem limpar pasta temporária e salvar comprovante."
               }
             ],
-            "process_step": "Tech Lead remove pasta descartável e salva comprovante; só depois o SM dá baixa na fila.",
+            "process_step": "Após cada merge e rodada de revisores, o Tech Lead remove pastas descartáveis e salva comprovante. O SM só dá baixa com o comprovante final.",
             "output_artifact": {
               "artifact": "Comprovante de limpeza",
               "location": "Estado externo L4",

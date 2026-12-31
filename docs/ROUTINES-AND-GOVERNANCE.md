@@ -44,6 +44,14 @@ Exemplo de baseline com limites definidos antes do ensaio
 
 `{"versao":"base","amostra":"casos-fixos","metodo":"repetir-20-casos","falhas":4,"meta_max_falhas":1,"regressoes_permitidas":0}`
 
+## Fluxo de execução em pipeline
+
+- Escreva código e faça revisão estática em paralelo nos cards liberados. Respeite a [guarda de disco e de worktrees](#guarda-de-disco-e-limpeza-incremental). Se os cards alteram os mesmos arquivos, o PO define a ordem antes de qualquer trabalho em paralelo.
+- Rode builds, suítes e containers um por vez pela [fila do host](#capacidade-do-host), com `heavy-run`.
+- Não altere a worktree com teste na fila ou em execução. O Dev não puxa outro card por conta própria. Enquanto um card espera, o PO, o Scrum Master ou o Tech Lead despacha o próximo card liberado em outra worktree, com reserva própria, para adiantar código e revisão estática até ficar pronto para teste. Respeite a ordem de merge e nunca pule testes nem revisão independente. O PO define a ordem dos cards. Quem despacha registra o worker no card antes de iniciá-lo.
+- Reserve a prioridade máxima de correção e `--priority card-return` só para cards devolvidos por teste ou revisão, com a referência da devolução. Corrija em paralelo com quem já edita código. Na fila de testes, o retorno pode trocar de posição uma vez com o `card-dev` comum elegível mais antigo do mesmo projeto, respeitando as prioridades de integração e produção. Repita o ciclo até zerar as filas.
+- Logo após cada merge e cada rodada encerrada de revisores, o Tech Lead faz a [limpeza com p02](#limpeza-por-rodada-com-p02). Antes do `p02`, confirme que cada commit da worktree está em branch local ou referência remota. Em repositórios Git dentro de pastas ignoradas, exija todos os commits publicados, árvore limpa e nenhum stash. Sem confirmação, preserve a pasta. A baixa exige o recibo final.
+
 ## Ativação por fases
 
 ### Piloto Ativo (ligar no Dia 1)
@@ -214,7 +222,7 @@ Enquanto o comando espera por CPU ou RAM, mantenha o turno aberto. Após esgotar
 
 Na ficha de projeto, `min_free_gb` e `max_worktrees` são inteiros positivos opcionais. Os padrões são 10 GB livres (10 × 1024³ bytes) e 12 worktrees auxiliares por repositório. Use uma worktree por frente, compartilhada em leitura pelos revisores no SHA congelado. O teto inclui auxiliares ociosas e exclui o checkout principal e os registros `prunable`. Ele é independente das vagas de cards no kanban.
 
-No host de execução, serialize a checagem e a criação de cada worktree, inclusive nos despachos automáticos. Meça a pasta pai já existente no volume de destino. Para instalar dependências, rodar build ou suíte pesada, confira a própria worktree antes de cada operação, omitindo `--repo` para testar só o disco.
+No host de execução, serialize a checagem e a criação de cada worktree, inclusive nos despachos automáticos. Meça a pasta pai já existente no volume de destino. Para instalar dependências, rodar build ou executar qualquer teste, confira a própria worktree antes de cada operação, omitindo `--repo` para testar só o disco.
 
 ```sh
 aihaus-studio watchdog --worktree "<pasta-pai>" --repo "<repo>" --config "<ficha.json>"

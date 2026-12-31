@@ -2,7 +2,7 @@
  * multi-flowchart JSON into ICM-style instructions (L0, L1, L2, L3 draft)
  * + Orca blueprint. Zero Node-specific imports so it runs in the browser HTML.
  */
-import { estimateTokens, headingKey, infraPolicySections, lineCount, relativePolicyHref } from "./icm-core.mjs";
+import { DISK_GUARD, HOST_GUARD, ROUND_CLEANUP, SHARED_HOST, estimateTokens, headingKey, infraPolicySections, lineCount, pipelinePolicySections, relativePolicyHref } from "./icm-core.mjs";
 
 const ROLE_LABELS = {
   pm_global: "PM Global",
@@ -106,23 +106,11 @@ function renderRoleOrWorkflowMd({ title, policies, processLines, outputs, compac
   return lines.join("\n") + "\n";
 }
 
-const SHARED_HOST = "Em host compartilhado, o worker efêmero nunca inicia, para ou reinicia um daemon ou serviço compartilhado. Se estiver indisponível ou cair, pause imediatamente (Anti-Chute), registre a indisponibilidade e escale ao coordenador ou PO sem tentar religar.";
 const HOST_DISPATCH = "Em host compartilhado, proíba workers efêmeros de iniciar, parar ou reiniciar serviços compartilhados. Na indisponibilidade, exija pausa imediata (Anti-Chute), registro, aviso ao coordenador/PO e recuperação fora de workers efêmeros.";
 const EPHEMERAL_CONTAINERS = "Para cada container efêmero de teste, build ou banco, use `--rm` ou garanta a remoção ao encerrar. Nunca use `--restart unless-stopped` nem `--restart always`. Defina limites positivos de `--memory` e `--cpus`, sem `mem=0` ou `cpus=0`. Por exemplo, use `--memory=3g --cpus=3` para runners e builds pesados ou `--memory=512m --cpus=1` para bancos efêmeros.";
 const CONTAINER_OWNERSHIP = "Ao criar containers e volumes temporários, inclua o `run_id` no nome ou em uma label.";
 const CONTAINER_CLEANUP = "Na limpeza `p02`, remova apenas containers e volumes temporários do próprio card com vínculo comprovado ao `run_id` e sem uso por worker ativo. Preserve os de outras frentes, de outros cards ou de origem incerta. Nunca inicie, pare ou reinicie o daemon compartilhado.";
-const DISK_GUARD = [
-  "No destino, serialize por repositório `aihaus-studio watchdog --worktree \"<pasta-pai-existente>\" --repo \"<repo>\" --config \"<ficha>\"` e abertura. `max_worktrees` admite 4 auxiliares, inclusive ociosas, excluindo o checkout principal. Use uma worktree por frente, compartilhada em leitura pelos revisores no SHA congelado.",
-  "Antes de instalar, compilar ou testar em carga, repita na worktree sem `--repo`. Exija saída 0, `clean` e `free_bytes` numérico. Mínimo `min_free_gb` de 10 GB (1024³ bytes/GB). Disco insuficiente ou indeterminado gera `hold`.",
-  "Em `hold` ou erro, pause, registre SHA e próximo passo, envie `ask` ao PO e encerre o turno. Preserve branch e sessão (evite `Worker stopped without reporting`). Retire de Fazendo. Só responda para retomar após nova checagem verde.",
-];
-const HOST_GUARD = [
-  "No despacho de worker pesado acrescente `--profile \"<perfil>\" --reserve worker` à guarda. Leitura, revisão e documentação dispensam reserva. Use o mesmo perfil privado por host.",
-  "Para instalar, compilar, testar em carga ou subir containers de teste, rode `aihaus-studio heavy-run --profile \"<perfil>\" --config \"<ficha>\" --command \"<comando>\"`. Aguarde na fila em segundo plano. Acima de 80% de CPU ou RAM, só novos disparos esperam até ambas ficarem em até 75% por 60 s (padrões de `host_limits`). Preserve o que já está rodando.",
-  "HOLD por disco, worktree ou pausa manual exige `hold --profile \"<perfil>\" --operation set` com motivo, recurso e sessão. Para hold existente, acrescente a sessão com `--operation wait --id <id> --session <sessão>`. Em espera esgotada (30 min) ou SHA superado, confira o JSON da saída 75 e avise o PO.",
-  "RELEASE_HOLD exige `hold --profile \"<perfil>\" --operation recheck` para recursos medidos. Com estado `recovered` ou `expired` e guarda verde, o PO responde aos pedidos e fecha com `--operation release --id <id>`. Só o hold manual admite encerramento antecipado. Cada worker repete a guarda e confere o SHA.",
-];
-const ROUND_CLEANUP = "A cada rodada, encerre terminais concluídos do alvo antes do `p02`. O Tech Lead limpa só auxiliares descartáveis `idle` sem aguardar baixa. Preserve branch e recibo L4. Nunca remova com alterações locais, commits sem branch local ou referência remota, worker ativo ou estado incerto.";
+const PIPELINE = "../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline";
 
 const PRODUCTION = "Ambiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, exija `Needs you`.";
 const PUBLICATION = "Publicação ou merge em produção exige `Needs you` com 3 opções na entrega.";
@@ -267,13 +255,7 @@ function buildProfilesAndSelfImprovementPolicy() {
     "- **Worktree híbrida:** abra Chat/Task na entrada; crie a pasta Git isolada somente após Refinamento e 2 Peneiras.",
     "- **Limpeza obrigatória:** nenhum card vai para *Concluído* sem apagar a pasta descartável e gravar o comprovante.",
     "",
-    "## Guarda de disco e limpeza incremental",
-    "",
-    ...DISK_GUARD,
-    "A ficha de projeto aceita inteiros positivos para os dois limites. Ao atingir o teto, aguarde vaga ou faça a limpeza segura. As operações em worktrees existentes continuam sujeitas à guarda de disco.",
-    ...HOST_GUARD,
-    ROUND_CLEANUP,
-    "",
+    ...pipelinePolicySections(),
     "## Containers efêmeros",
     "",
     CONTAINER_OWNERSHIP,
@@ -519,15 +501,17 @@ export function translateJornadaToIcm(input) {
     if (kind === "role" && key === "watcher") processLines.push("- [Aviso após 15 minutos](../governance/perfis-e-auto-melhoria.md#política-de-autonomia).");
     if (kind === "role" && key === "dev") processLines.push("- " + SHARED_HOST);
     if (kind === "role" && (key === "po" || key === "sre_infra")) processLines.push("- " + HOST_DISPATCH);
+    if (kind === "role" && key === "tech_lead") processLines.push(`- Priorize ajustes e enfileire testes no [pipeline](${PIPELINE}).`);
+    if (kind === "role" && key === "scrum_master") processLines.push(`- No [pipeline](${PIPELINE}), priorize retornos e mantenha os próximos cards prontos para teste.`);
     if (kind === "workflow" && key === "worktree") {
       processLines.push(...DISK_GUARD.map((line) => "- " + line),
-        '- Despacho pesado com `--profile "<perfil>" --reserve worker`. Execute `heavy-run --profile "<perfil>" --config "<ficha>" --command "<comando>"`. Consulte [HOLD e RELEASE_HOLD](../governance/perfis-e-auto-melhoria.md#guarda-de-disco-e-limpeza-incremental).',
+        '- Despache cada worker com `--profile "<perfil>" --reserve worker`. Execute `heavy-run --profile "<perfil>" --config "<ficha>" --command "<comando>"`. Consulte [HOLD e RELEASE_HOLD](../governance/perfis-e-auto-melhoria.md#guarda-de-disco-e-limpeza-incremental).',
         "- Worker efêmero nunca inicia, para ou reinicia serviços compartilhados. Na indisponibilidade, pause imediatamente (Anti-Chute), registre e escale ao coordenador/PO sem tentar religar.",
         "- [Containers efêmeros](../governance/perfis-e-auto-melhoria.md#containers-efêmeros) exigem `--rm` ou remoção garantida, `--memory` e `--cpus` positivos. Nunca use `--restart unless-stopped` nem `--restart always`. Marque containers e volumes com `run_id` no nome/label.",
-        "- " + ROUND_CLEANUP);
+        "- Aplique a [limpeza por merge e rodada](p02.md#process).");
     }
     if (kind === "workflow" && key === "p02") {
-      processLines.push("- " + ROUND_CLEANUP,
+      processLines.push(`- Siga o [pipeline](${PIPELINE}). ${ROUND_CLEANUP}`,
         "- Bloqueie novos despachos ao alvo e confirme o fim dos workers no harness. Atualize as referências remotas e `hygiene_watch.worktrees` em L4 (run_id, path absoluto, head_sha, idle verdadeiro, has_active_worker falso).",
         "- Simule `aihaus-studio p02 --repo \"<repo>\" --worktree \"<alvo>\" --run-id <id> --config \"<ficha>\" --input \"<estado.json>\"`. Confira os ignorados regeneráveis em `p02_regenerable_dirs`. Outros ignorados, merge ou rebase e commits exclusivos do reflog impedem a remoção.",
         "- Reconfira o estado e, se autorizado, repita com `--execute --receipt-out \"<recibo-novo.json>\"` fora da worktree. Em falha parcial, repita com o mesmo recibo pendente. Exija `worktree_removed: true`. Nunca force. A limpeza parcial não encerra o card.",
@@ -579,13 +563,16 @@ export function translateJornadaToIcm(input) {
       if (measurement) outputs.push({ artifact: "Recibo antes/depois do Core", location: "L4", format: "JSON com evidências e decisão" });
       const artifacts = outputs.map((o) => `- ${o.artifact} — ${o.location} (${o.format})`);
       files[stepsFile] += ["", "## " + title, "", ...reasons, "", ...steps.map(resolveCoreText), "", ...artifacts.map(resolveCoreText), ""].join("\n");
-      if (key === "po" || key === "sre_infra") {
+      if (key === "po") {
+        processLines.push("- [Autonomia, aviso após 15 minutos](../governance/perfis-e-auto-melhoria.md#política-de-autonomia).",
+          `- [Ordene cards nos mesmos arquivos](${PIPELINE}).`,
+          `- [Refine na 1ª peneira](${stepsHref}). 2ª com PM Global. Separe execução/revisão.`);
+      } else if (key === "sre_infra") {
         processLines.push(`- [Etapas](${stepsHref}) e [autonomia com aviso após 15 minutos](../governance/perfis-e-auto-melhoria.md#política-de-autonomia).`);
       } else {
         processLines.push(`- Siga as [etapas](${stepsHref}) e a [política de autonomia](../governance/perfis-e-auto-melhoria.md#política-de-autonomia).`);
       }
       if (key === "pm_global") processLines.push("- Consulte L4 antes de pedir status. Encaminhe código ao PO do projeto. Em falha crítica de produção, confirme recebimento e avise o titular imediatamente.");
-      if (key === "po") processLines.push("- Refine na Peneira 1. Peneira 2 com PM Global. Separe execução e revisão.");
       if (key === "optimizer") processLines.push("- Siga o [procedimento](../workflows/self-improvement.md#process) horário e diário. Encaminhe melhorias universais aprovadas ao PO do Core.");
       if (key === "self-improvement") processLines.push("", ...OPTIMIZER_PROCEDURE, "");
       if (key === "pm_global" || key === "po") {
@@ -615,7 +602,7 @@ export function translateJornadaToIcm(input) {
     "Abra [o índice do núcleo]({{core_context}}) e siga o link direto para o contrato L2 do papel ou etapa atual.",
     "Leia o contrato do papel (C1), as regras da organização em `.aihaus/orgs/<org>/README.md` (C2), `.aihaus/config.json` (C3) e `.aihaus/memory/roles/{{role}}.md` (C4).",
     "Antes de cada disparo de worker efêmero, valide o prompt com `aihaus-studio spec-check --spec-file <arquivo>`. Bloqueie o disparo em caso de falha.",
-    "Antes de criar worktree, instalar dependências, compilar ou testar em carga, siga a guarda de disco em `core/workflows/worktree.md`. Aplique `core/workflows/p02.md` ao fim de cada rodada.",
+    "Antes de despachar, criar worktree, instalar dependências, compilar ou testar, siga a guarda de `core/workflows/worktree.md`. Aplique `core/workflows/p02.md` logo após cada merge e cada rodada encerrada de revisores.",
     "Consulte políticas L3 sob demanda. Fatos e histórico vivem no estado externo L4 fora do repositório.",
     "Respeite o despacho e a política de autonomia. Entrega ou merge em dev/homologação exige revisão independente verde.",
     "Classifique como produção o ambiente único, a branch com publicação automática ou o destino com usuários ou dados reais. Em caso de dúvida, exija `Needs you`.",
@@ -634,6 +621,7 @@ export function translateJornadaToIcm(input) {
     "",
     "Respeite os limites do papel. Para cada despacho autorizado, valide o prompt final com `aihaus-studio spec-check --spec-file \"<arquivo>\"`. Exija saída 0, C1 a C4 e `Lições novas para memória do papel` no `worker_done`.",
     "",
+    `Siga o [pipeline](../${PIPELINE}) para priorizar retornos e enfileirar testes. Só a coordenação despacha o próximo card em outra worktree, com reserva própria.`,
     ...DISK_GUARD,
     ...HOST_GUARD,
     "",

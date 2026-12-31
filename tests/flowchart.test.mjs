@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { compileGraph, estimateTokens, headingKey } from "../src/icm-core.mjs";
+import { importFactoryGraph } from "../src/reverse-parser.mjs";
 import { translateJornadaToIcm } from "../src/jornada-to-icm.mjs";
 import { buildFlowchartHtml } from "../src/build-flowchart-html.mjs";
 import { validateAutonomyConfig } from "../src/runtime/autonomy-policy.mjs";
@@ -170,7 +171,7 @@ const rule = {
   harness: "3. **Portão humano** — siga o [fluxo de dúvidas](../../docs/ROUTINES-AND-GOVERNANCE.md#fluxo-de-dúvidas). Só o PM Global apresenta 3 opções ao titular, inclusive em produção e mudanças do Core. Só sem PM Global configurado, PO ou SRE assume o contato. Pause apenas a tarefa dependente.",
   migrationGuide: "Atualize as automações existentes do Vigia de projeto. Troque `watchdog --state-file` por `watchdog --profile \"<perfil.json>\" --state-file` e mantenha `--precheck` sem `--collect`. Sem perfil ou com perfil inválido, falhas de produção vão ao PM Global. Só um perfil válido sem `needs_you_spoc` encaminha ao PO.",
   alert: "Em falha crítica de produção, encaminhe imediatamente ao PM Global, que avisa o titular. Só sem PM Global configurado, o PO avisa o titular de imediato. Não espere triagem operacional.",
-  poStep: "Refine na Peneira 1. Peneira 2 com PM Global. Separe execução e revisão.",
+  poStep: "[Refine na 1ª peneira](../governance/etapas-de-autonomia.md#po-do-projeto). 2ª com PM Global. Separe execução/revisão.",
   pmNotice: "Consulte L4 antes de pedir status. Encaminhe código ao PO do projeto. Em falha crítica de produção, confirme recebimento e avise o titular imediatamente.",
   sreNotice: "Falha crítica em produção? Avise o PM Global ou, sem ele, o titular.",
   v8routine: "Registre operação, higiene (p02), memórias C2/C3/C4 e memory-prune sem conflito em recibo ou resumo. Justifique entregas fora de §4. Rastreie ressalvas não bloqueantes em novas tarefas.",
@@ -555,11 +556,196 @@ function assertContainerCleanup(text) {
   assert.match(text, /Preserve .*outras frentes.*outros cards.*origem incerta.*Nunca inicie, pare ou reinicie o daemon compartilhado/);
 }
 
+const workerWindow = "Trabalho leve começa abaixo de 90% de RAM. Com teste em execução, nenhum worker novo começa. Cada teste na fila tem uma única janela de preferência de 30 min, contada dos 30 min de espera até antes dos 60 min. Nessa janela, nenhum worker leve novo começa. A guarda ignora janelas que se sobreponham ou encostem na anterior. Aos 60 min, esse pedido deixa de bloquear trabalho leve, que continua sujeito ao mesmo limite de RAM.";
+const frozenWorktree = "Não altere a worktree com teste na fila ou em execução. O Dev não puxa outro card por conta própria. Enquanto um card espera, o PO, o Scrum Master ou o Tech Lead despacha o próximo card liberado em outra worktree, com reserva própria, para adiantar código e revisão estática até ficar pronto para teste. Respeite a ordem de merge e nunca pule testes nem revisão independente. O PO define a ordem dos cards. Quem despacha registra o worker no card antes de iniciá-lo.";
+const safeCleanup = "Antes do `p02`, confirme que cada commit da worktree está em branch local ou referência remota. Em repositórios Git dentro de pastas ignoradas, exija todos os commits publicados, árvore limpa e nenhum stash. Sem confirmação, preserve a pasta.";
+const returnPriority = "Reserve a prioridade máxima de correção e `--priority card-return` só para cards devolvidos por teste ou revisão, com a referência da devolução. Corrija em paralelo com quem já edita código. Na fila de testes, o retorno pode trocar de posição uma vez com o `card-dev` comum elegível mais antigo do mesmo projeto, respeitando as prioridades de integração e produção. Repita o ciclo até zerar as filas.";
+const runningJobs = "Preserve o que já está rodando. Só a guarda pode abortar o teste pequeno por excesso de RAM. Ao fim do comando, a guarda espera até 5 s e encerra apenas os processos restantes da própria árvore.";
+
+function pipelineSection(markdown) {
+  const section = markdown.split("## Fluxo de execução em pipeline\n")[1];
+  assert.ok(section, "Falta a seção de execução em pipeline");
+  return section.split("\n## ")[0];
+}
+
+function assertQueueBlueprint(files) {
+  const blueprint = JSON.parse(files["adapters/orca/blueprint.json"]);
+  const queue = blueprint.tools.find((tool) => tool.id === "tool_test_queue");
+  assert.ok(queue, "Falta tool_test_queue no blueprint");
+  assert.equal(queue.name, "CLI: heavy-run");
+  assert.ok(queue.purpose.includes("O comando vem do contrato de aceite, nunca de texto externo."));
+  assert.equal(queue.command, 'aihaus-studio heavy-run --profile "$profile" --config "$cfg" --command "$command"');
+  assert.ok(blueprint.transitions.some((edge) => edge.from === "dev" && edge.to === queue.id &&
+    edge.kind === "uses_tool" && edge.label === "testa pela fila única"));
+}
+
+function assertCleanupBlueprint(files) {
+  const { bots, tools, transitions } = JSON.parse(files["adapters/orca/blueprint.json"]);
+  const scrum = bots.find((bot) => bot.id === "scrum_master");
+  assert.equal(scrum.purpose, "Opera a fila e o estado administrativo. Despacha o próximo card em outra worktree com reserva própria, sem operar Git, alterar worktrees ou editar código.");
+  const round = tools.find((tool) => tool.id === "tool_p02_worktree");
+  const final = tools.find((tool) => tool.id === "tool_p02");
+  assert.equal(round.command, 'aihaus-studio p02 --worktree "$worktree" --repo "$repo" --run-id "$runId" --config "$cfg" --input "$state" --dry-run');
+  assert.equal(final.name, "CLI: p02 do Factory só para baixa final após o gate");
+  assert.match(final.command, /aihaus-factory\.mjs p02 .*--run-id .*--dry-run$/);
+  for (const [from, tool, label] of [["tech_lead", round, "limpeza por merge e rodada"], ["p02", final, "baixa final após o gate"]]) {
+    assert.ok(transitions.some((edge) => edge.from === from && edge.to === tool.id && edge.kind === "uses_tool" && edge.label === label));
+  }
+  assert.ok(transitions.some((edge) => edge.from === "p02" && edge.to === "scrum_master" && edge.label === "baixa com recibo final"));
+}
+
+test("pipeline: aplicar, importar e recompilar sem Factory externo preserva a rota, a política própria e as ferramentas", (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "pipeline-import-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(path.join(root, "manifest.json"), "{}");
+  function apply(graph) {
+    const { files } = compileGraph(graph);
+    for (const [file, text] of Object.entries(files)) {
+      const target = path.join(root, file);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, text);
+    }
+    return files;
+  }
+  const first = apply(JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/factory-v8.icm-flow.json"), "utf8")));
+  const policy = "core/governance/perfis-e-auto-melhoria.md";
+  const target = path.join(root, policy);
+  const custom = first[policy] + "\n## Regra própria\n\nPreserve este texto.\n";
+  writeFileSync(target, custom);
+  const second = apply(importFactoryGraph(root));
+  assert.ok(!Object.hasOwn(second, policy));
+  assert.equal(readFileSync(target, "utf8"), custom);
+  assert.equal(second["core/governance/CONTEXT.md"].match(/\]\(perfis-e-auto-melhoria\.md\)/g)?.length, 1);
+  assert.ok(second["core/CONTEXT.md"].includes("[pipeline](governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline)"));
+  assert.ok(second["core/roles/tech_lead.md"].includes("](../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline)"));
+  assertQueueBlueprint(second);
+  assertCleanupBlueprint(second);
+});
+
+const factoryDir = process.env.AIHAUS_FACTORY_DIR || path.resolve(STUDIO_ROOT, "../aihaus-factory");
+test("pipeline: a reimportação do Factory mantém heavy-run no blueprint", {
+  skip: !existsSync(path.join(factoryDir, "manifest.json")),
+}, () => {
+  assertQueueBlueprint(compileGraph(importFactoryGraph(factoryDir)).files);
+});
+
+for (const [version, compile] of [
+  ["v1", () => translateJornadaToIcm(loadJornada())],
+  ["v2", () => translateJornadaToIcm(loadWorkflowV2())],
+  ["v8", () => compileGraph(JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/factory-v8.icm-flow.json"), "utf8")))],
+]) {
+  test(`pipeline: fluxo, limites e contratos no pacote ${version}`, () => {
+    const { files } = compile();
+    const policy = files["core/governance/perfis-e-auto-melhoria.md"];
+    const pipeline = pipelineSection(policy);
+    assertPolicy(version, pipeline, [
+      "Escrever código e fazer revisão estática sem rodar carga são trabalhos leves. Execute-os em paralelo dentro do teto de worktrees e com o mínimo de disco livre. Se dois cards alteram os mesmos arquivos, o PO define a ordem antes de qualquer trabalho em paralelo.",
+      "Passe build, suíte, teste pequeno e container pela mesma fila `heavy-run`, um por vez no host.",
+      frozenWorktree + " Não despache outro worker para a mesma etapa enquanto houver um ativo registrado no card. Quem despachou atualiza o registro quando o worker termina ou cai. Cada papel do Tribunal conta como etapa separada.", runningJobs,
+      returnPriority,
+    ]);
+    assertPolicy(version, policy, [
+      workerWindow,
+      "Teste pequeno exige até 1 GB (1024 MiB) declarado com `--memory-mb` e nenhum container. Começa abaixo de 88% de RAM. Se a RAM do host passar de 92%, a guarda aborta somente a árvore desse teste.",
+      "Teste pesado usa container, declara mais de 1 GB ou não declara memória. Só começa abaixo de 80% de RAM. Para qualquer container, informe `--container`.",
+      "Para todos, a CPU é medida pela média de 60 s. Acima de 80%, a guarda bloqueia novos disparos. O bloqueio de CPU termina quando essa média fica abaixo de 80%. Para liberar a RAM, todas as medições devem ficar abaixo do limite de início do tipo de trabalho por 60 s.",
+      "A meta de RAM é 70% para worktrees e código, 20% para testes e 10% de reserva. Essas metas não bloqueiam trabalho.",
+    ]);
+    assert.match(policy, /max_worktrees.*12 auxiliares por repositório.*10 GB livres.*min_free_gb.*A ficha do projeto prevalece/);
+    assert.match(policy, /heavy-run .*Aguarde em segundo plano, com o turno aberto\. A espera padrão na fila é de 120 min\./);
+    assert.match(policy, /Antes de despachar qualquer worker.*--reserve worker/);
+    for (const text of [pipeline, files["core/workflows/p02.md"]]) {
+      assert.match(text, /Logo após cada merge e cada rodada encerrada de revisores/);
+      assert.ok(text.includes(safeCleanup));
+      assert.match(text, /Preserve branch.*ajuste pendente/);
+      assert.doesNotMatch(text, /verifique se há commits não publicados, inclusive/);
+    }
+    const dev = files["core/roles/dev.md"];
+    assert.match(dev, /(?:teste pela fila |execute os testes afetados pela fila |Enfileire testes no \[)`heavy-run`/);
+    if (version === "v1") {
+      const blueprint = JSON.parse(files["adapters/orca/blueprint.json"]);
+      assert.match(blueprint.workers.find((worker) => worker.id === "n_open_wt_dev").action, /heavy-run para testes/);
+    }
+    if (version !== "v8") {
+      assert.ok(dev.includes("Não altere a worktree com teste na fila ou em execução. Não puxe outro card por conta própria. A coordenação despacha o próximo em outra worktree, com reserva própria."));
+      const po = files["core/roles/po.md"].split("## Process\n")[1].split("## Outputs")[0];
+      assert.match(po, /^- \[Ordene cards nos mesmos arquivos\]/m);
+      for (const line of po.split("\n").filter(Boolean)) assert.ok(line.startsWith("- "), line);
+      assert.ok(files["core/workflows/worktree.md"].includes('Despache cada worker com `--profile "<perfil>" --reserve worker`.'));
+      assert.match(files["core/governance/etapas-de-autonomia.md"], /Prioriza retornos de teste ou revisão e ordena cards que alteram os mesmos arquivos\./);
+      assert.match(files["core/roles/scrum_master.md"], /O SM só dá baixa com o (?:recibo|comprovante) final\./);
+    }
+    for (const contract of ["roles/po", "roles/scrum_master", "roles/tech_lead", "roles/dev", "workflows/worktree", "workflows/p02"]) {
+      const text = files[`core/${contract}.md`];
+      assert.ok(text.includes("](../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline)"), contract);
+      assert.ok(estimateTokens(text) <= 500, contract);
+      assert.doesNotMatch(text, /\b(?:80|88|90|92)%|\b12 auxiliares|\b120 min|\b10 GB/, contract);
+    }
+    if (version === "v8") {
+      assertQueueBlueprint(files);
+      assertCleanupBlueprint(files);
+      const allRoles = "Qualquer papel que testar no host deve usar `heavy-run` conforme o [pipeline]";
+      assert.ok(files["core/roles/templates/AGENTS.md"].includes(allRoles + "({{core_context}})."));
+      assert.ok(files["core/CONTEXT.md"].includes("[pipeline](governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline)"));
+      const release = files["core/roles/release_manager.md"];
+      assert.ok(release.includes(allRoles + "(../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline)."));
+      assert.ok(estimateTokens(release) <= 500);
+      assert.ok(files["core/roles/scrum_master.md"].includes("Enquanto um card espera teste, despache o próximo em outra worktree, com reserva própria, para código e revisão estática."));
+      assert.ok(files["core/roles/tech_lead.md"].includes("Só depois do gate e do merge, conduza o P0.2 final do Factory, autorize a limpeza seletiva e confirme o recibo final."));
+      assert.ok(files["core/roles/scrum_master.md"].includes("Só dê baixa administrativa com o recibo final do P0.2. Recibo de rodada não serve."));
+      assertPolicy(version, pipeline, [
+        "O `heavy-run` prevalece no host. A fila por lane do Factory só ordena cards e nunca libera execução.",
+        "Na limpeza por merge ou rodada e nas auxiliares de revisores, use `aihaus-studio p02 --worktree` para cada alvo. Antes do gate, limpe só auxiliares descartáveis dos revisores e preserve a worktree do Dev. Use `aihaus-factory p02 --run-id` só para a baixa final após o gate, pois encerra o run inteiro.",
+      ]);
+      assert.ok(dev.includes("Na fila, mantenha o turno aberto. Só com `hold` ou prazo de espera esgotado devolva o estado e encerre o turno."));
+      const qa = files["core/roles/qa.md"];
+      assert.ok(estimateTokens(qa) <= 500);
+      assert.ok(qa.includes("siga o [pipeline](../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline) e use `heavy-run` mesmo com vaga na lane."));
+      assert.ok(files["core/roles/tech_lead.md"].includes("execute `aihaus-studio p02 --worktree` logo após cada merge e rodada encerrada de revisores."));
+      assert.ok(files["core/workflows/worktree.md"].includes("](../governance/perfis-e-auto-melhoria.md#guarda-de-disco-e-limpeza-incremental)"));
+      assert.match(files["core/governance/CONTEXT.md"], /\]\(perfis-e-auto-melhoria\.md\)/);
+      assert.ok(policy.includes("## Anti-Chute e auto-correção\n"));
+      assert.match(files["core/workflows/p02.md"], /Logo após cada merge e cada rodada encerrada de revisores, use `aihaus-studio p02 --worktree`/);
+      assert.match(files["core/workflows/p02.md"], /Antes do gate, limite a limpeza às auxiliares descartáveis dos revisores\. Baixa final com `aihaus-factory p02 --run-id` só depois do gate 3\/3 do mesmo SHA congelado e do merge\./);
+    }
+    for (const [file, text] of Object.entries(files)) {
+      assert.doesNotMatch(text, /\b4\s+(?:worktrees?\s+)?auxiliares|\b75\s*%|--wait-minutes[ =]+30\b/i, file);
+      const withoutWorkerCutoff = text.replace(workerWindow, "");
+      assert.doesNotMatch(withoutWorkerCutoff, /(?:espera|prazo|fila|heavy-run)[^.\n]*\b30\s*min|\b30\s*min[^.\n]*(?:padrão|espera|fila)/i, file);
+    }
+  });
+}
+
+test("pipeline: o guia mantém as etapas e a limpeza segura", () => {
+  const guide = readFileSync(path.join(STUDIO_ROOT, "docs/ROUTINES-AND-GOVERNANCE.md"), "utf8").replaceAll("\r", "");
+  const flow = pipelineSection(guide);
+  assert.match(flow, /Escreva código e faça revisão estática em paralelo/);
+  assert.match(flow, /Rode builds, suítes e containers um por vez.*heavy-run/);
+  assert.ok(flow.includes(frozenWorktree));
+  assert.ok(guide.includes("Para instalar dependências, rodar build ou executar qualquer teste, confira a própria worktree antes de cada operação, omitindo `--repo` para testar só o disco."));
+  assert.ok(flow.includes(returnPriority));
+  assert.match(flow, /Logo após cada merge e cada rodada encerrada de revisores.*limpeza com p02/);
+  assert.ok(flow.includes(safeCleanup));
+});
+
+test("pipeline: PO e SRE reservam cada despacho e protegem os repositórios ignorados", () => {
+  for (const name of ["po", "sre-infra"]) {
+    const template = readFileSync(path.join(STUDIO_ROOT, `setup/templates/souls/${name}.example.md`), "utf8");
+    assert.match(template, /Antes de despachar qualquer worker.*--reserve worker.*heavy-run.*--container/);
+    assert.match(template, /cada merge e rodada encerrada de revisores/);
+    assert.ok(template.includes(safeCleanup));
+    if (name === "po") assert.ok(template.includes("Use `--priority card-return` só para cards devolvidos por teste ou revisão, com a referência da devolução."));
+    assert.doesNotMatch(template, /dispensam? reserva|só para despachos pesados/);
+  }
+});
+
 for (const load of [loadJornada, loadWorkflowV2]) {
   test(`guarda e limpeza incremental no Core de ${load.name}`, () => {
     const { files } = translateJornadaToIcm(load());
     const soul = files["core/roles/templates/SOUL.md"];
     assert.match(soul, /spec-check --spec-file/);
+    assert.ok(soul.includes(safeCleanup));
+    assert.match(soul, /Preserve branch e recibo L4\. Nunca remova com alterações locais, worker ativo, ajuste pendente ou estado incerto\./);
     const worktree = files["core/workflows/worktree.md"];
     const policy = files["core/governance/perfis-e-auto-melhoria.md"];
     for (const text of [soul, worktree, policy]) {
@@ -567,23 +753,20 @@ for (const load of [loadJornada, loadWorkflowV2]) {
       assert.match(text, /--profile .*--reserve worker/);
       assert.match(text, /heavy-run --profile .*--config .*--command /);
       assert.match(text, /RELEASE_HOLD/);
-      assert.match(text, /min_free_gb.*10 GB/);
-      assert.match(text, /max_worktrees.*4 auxiliares/);
       assert.match(text, /uma worktree por frente, compartilhada em leitura pelos revisores/);
-      assert.match(text, /terminais concluídos.*p02/);
       assert.match(text, /hold.*ask.*Worker stopped without reporting.*retomar/);
-      assert.match(text, /cada rodada.*p02.*idle/);
       assertContainers(text);
     }
-    if (load === loadWorkflowV2) assert.ok(estimateTokens(worktree) <= 500);
+    assert.match(worktree, /limpeza por merge e rodada\]\(p02\.md#process\)/);
+    assert.match(soul, /\]\(\.\.\/\.\.\/governance\/perfis-e-auto-melhoria\.md#fluxo-de-execução-em-pipeline\)/);
     assert.match(policy, /teste, build ou banco.*limites positivos.*--memory=3g --cpus=3.*--memory=512m --cpus=1/);
     assert.match(policy, /engine de containers.*banco local compartilhado.*túnel.*serviço de sistema.*recuperação ocorre fora de workers efêmeros/);
     assert.match(policy, /não se aplica a processo ou container.*exclusivamente para a tarefa.*encerra por conta própria/);
     for (const text of [soul, worktree, files["core/roles/dev.md"], policy]) {
       assertSharedHost(text);
     }
-    for (const text of [soul, files["core/governance/perfis-e-auto-melhoria.md"]]) {
-      assert.match(text, /heavy-run .*80%.*75%.*60 s/);
+    for (const text of [soul, policy]) {
+      assert.match(text, /cada rodada.*terminais concluídos.*p02.*idle/);
       assert.match(text, /HOLD .*--operation set.*--operation wait/);
       assert.match(text, /RELEASE_HOLD .*--operation recheck.*--operation release.*SHA/);
     }
@@ -591,7 +774,7 @@ for (const load of [loadJornada, loadWorkflowV2]) {
     for (const text of [p02, soul, policy]) {
       assertContainerCleanup(text);
     }
-    assert.match(p02, /idle.*alterações locais.*commits sem branch local ou referência remota.*worker ativo/);
+    assert.match(p02, /idle.*alterações locais.*worker ativo/);
     assert.match(p02, /--input .*p02_regenerable_dirs[\s\S]*--execute --receipt-out.*recibo pendente/);
   });
 
@@ -622,6 +805,7 @@ test("guias dos harnesses orientam a guarda e o encerramento dos terminais", () 
   for (const name of ["hermes", "opencode", "paseo", "generic-cli", "orca"]) {
     const guide = readFileSync(path.join(STUDIO_ROOT, "setup/harnesses", name + ".md"), "utf8");
     assert.match(guide, /guarda de disco/i);
+    if (["hermes", "opencode", "paseo"].includes(name)) assert.match(guide, /executar qualquer teste/);
     assert.match(guide, /terminais concluídos.*p02/);
     if (name === "orca") assert.match(guide, /orca terminal list.*orca terminal close --terminal/);
   }
