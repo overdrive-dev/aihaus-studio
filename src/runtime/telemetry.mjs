@@ -77,7 +77,7 @@ export function countHeavy(output, platform) {
 function processes(read, platform) {
   if (platform === "win32") {
     return read("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-      "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress"], { timeout: 10000 });
+      "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress"], { timeout: 10000 });
   }
   return read("ps", ["-eo", "pid=,ppid=,args="]);
 }
@@ -103,6 +103,7 @@ function inventory(trees, projects, now, limits, sources) {
   for (const tree of trees) {
     if (!Array.isArray(tree?.agents)) { sources.worktrees = partial(); continue; }
     for (const a of tree.agents) {
+      if (a?.state === "done" && (a.orcaSessionId == null || a.orcaSessionId === "")) continue;
       if (!id(a?.orcaSessionId) || !id(a.state) || !time(a.updatedAt)) { sources.worktrees = partial(); continue; }
       const main = a.mainAgent;
       const failure = main?.state === "done" && main.outcome === "failure";
@@ -159,12 +160,14 @@ function collectOrca({ input, read, command, sources, now, projects, limits, pen
       if (page.scope?.source !== "all") sources.workers = partial("scope");
       if (!Array.isArray(page.workers)) failed();
       for (const w of page.workers) {
-        if (!id(w?.dispatchId) || !id(w.state) || !id(w.liveness) ||
-            (!id(w.outcome) && !["succeeded", "failed", "cancelled"].includes(w.state))) {
+        const ended = ["succeeded", "failed", "cancelled", "stopped", "exited"].includes(w?.state);
+        if (!id(w?.dispatchId) || !id(w.liveness) ||
+            (!ended && (!["starting", "ready"].includes(w.state) || !id(w.outcome)))) {
           sources.workers = partial();
           continue;
         }
-        workers.set(w.dispatchId, w);
+        if (ended) workers.delete(w.dispatchId);
+        else workers.set(w.dispatchId, w);
       }
       cursor = page.nextCursor;
       if (cursor && (typeof cursor !== "string" || cursors.has(cursor) || cursor.startsWith("-"))) {
@@ -347,13 +350,22 @@ export function collectTelemetry({
   };
   const heavy_observed = metric("processes", () => countHeavy(input ? input.processes : processes(read, platform), input?.platform ?? platform));
   const containers_running = metric("docker", () => {
-    const output = input ? input.docker : read("docker", ["ps", "--format", "{{json .}}"]);
-    if (typeof output !== "string") return null;
+    let output;
+    try {
+      if (input && input.docker == null) failed("ENOENT");
+      output = input ? input.docker : read("docker", ["ps", "--format", "{{json .}}"]);
+    } catch (err) {
+      // O diagnóstico pode conter caminhos privados. Guarde apenas o código.
+      const detail = String(err.stderr ?? "");
+      if (!err.code && !/denied|permission|negado/i.test(detail) &&
+          /cannot connect to the docker daemon|connection refused|pipe.*cannot find the file specified/i.test(detail)) failed("offline");
+      throw err;
+    }
+    if (typeof output !== "string") failed();
     const rows = output.trim() ? output.trim().split(/\r?\n/) : [];
-    for (const row of rows) if (!id(JSON.parse(row).ID)) failed();
+    for (const row of rows) if (!id(JSON.parse(row)?.ID)) throw new SyntaxError();
     return rows.length;
   });
-  if (containers_running === null) sources.docker.status = "unavailable";
   const volumes = new Map();
   for (const project of projects) {
     if (!project.repo_path) continue;
@@ -365,7 +377,8 @@ export function collectTelemetry({
     if (previous && previous.min_free_gb >= (project.min_free_gb ?? 10)) continue;
     const disk = checkWorktreeCapacity({ worktreePath: project.repo_path, config: project,
       statfs: input ? () => ({ bavail: BigInt(input.disks?.[project.id]), bsize: 1n }) : statfs });
-    volumes.set(volume, { project_id: project.report_id, free_bytes: disk.free_bytes, min_free_gb: disk.min_free_gb, reason: disk.reason ?? null });
+    const project_id = /^[\p{L}\p{M}\d_. ()&+-]+$/u.test(project.id) ? project.id : project.report_id;
+    volumes.set(volume, { project_id, free_bytes: disk.free_bytes, min_free_gb: disk.min_free_gb, reason: disk.reason ?? null });
   }
   const disks = [...volumes.values()];
   if (disks.length) sources.disk ??= { status: disks.every((d) => d.free_bytes !== null) ? "ok" :

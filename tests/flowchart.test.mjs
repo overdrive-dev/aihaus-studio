@@ -644,12 +644,20 @@ test("modelos exigem o workflow de melhoria e o Vigia do projeto lê o estado da
   assert.equal(JSON.parse(legacy["adapters/orca/blueprint.json"]).automation_templates, undefined);
 });
 
-test("Vigia diferencia lembrete de execução falha sem recibo e a diária cobre a expiração", () => {
+test("Vigia recupera avisos só pelo recibo, inclusive com leitura tardia", () => {
   const { files } = translateJornadaToIcm(loadWorkflowV2());
   const [watch, , daily] = JSON.parse(files["adapters/orca/blueprint.json"]).automation_templates;
-  assert.match(watch.prompt, /só.*emitted_at.*last_checked_at.*lembretes.*automations runs.*falhou.*recibo.*fingerprint/);
-  assert.match(daily.prompt, /automations runs.*falhas do Vigia.*sem recibo em L4/);
-  assert.match(files["core/roles/watcher.md"], /No host, nunca faça limpeza/);
+  const guide = readFileSync(path.join(STUDIO_ROOT, "setup/harnesses/orca.md"), "utf8");
+  const project = guide.split("\n").find((line) => line.includes('--name "Vigia - <projeto>"'));
+  for (const text of [watch.prompt, project]) {
+    assert.match(text, /cada item sem recibo válido, inclusive de rodadas anteriores/);
+    assert.match(text, /Só após o envio.*watchdog-receipts\.log.*uma linha por aviso.*fingerprint emitted_at.*Se faltar emitted_at, use last_checked_at/);
+  }
+  assert.doesNotMatch(watch.prompt + daily.prompt + project, /automations runs|execução falhou/);
+  assert.match(daily.prompt, /alert_history.*sem recibo.*fingerprint e emitted_at.*watchdog-receipts\.log/);
+  assert.match(project, /Limpeza no projeto só pelo p02/);
+  assert.match(files["core/roles/watcher.md"], /last_alerts sem recibo, mesmo de rodada anterior/);
+  assert.match(files["core/roles/watcher.md"], /No host, nunca faça limpeza. No projeto, limpeza só pelo p02/);
 });
 
 test("Otimizador embarcado mantém procedimento, modelos neutros e comandos do guia em sincronia", () => {

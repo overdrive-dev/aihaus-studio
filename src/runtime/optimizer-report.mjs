@@ -5,7 +5,7 @@ import { hostLimits } from "./host-limits.mjs";
 import { scanMemory } from "./memory-prune.mjs";
 import { readJson } from "./state-file.mjs";
 import { collectTelemetry, profileProjects, projectId } from "./telemetry.mjs";
-import { runWatchdog } from "./watchdog.mjs";
+import { runWatchdog, sourceDegraded } from "./watchdog.mjs";
 
 const minute = 60000;
 const number = (value) => Number.isFinite(value) && value >= 0 ? value : null;
@@ -28,7 +28,8 @@ function calibrate(history) {
     if (rows.some((r) => number(r.heavy_running) > 0 && (percent(r.cpu_percent) > 95 || percent(r.ram_percent) > 95))) {
       suggestion = "reserve_more";
     } else if (held.some((r) => r.heavy_running === 0)) suggestion = "review_baseline";
-    else if (cpu !== null && ram !== null && cpu < 60 && ram < 60 && rows.some((r) => number(r.heavy_queued) > 0)) {
+    else if (cpu !== null && ram !== null && cpu < 60 && ram < 60 &&
+        rows.some((r) => r.capacity !== "held" && number(r.heavy_queued) > 0)) {
       suggestion = "reserve_less";
     }
   }
@@ -80,12 +81,7 @@ function memoryReport({ projects, rejected }, now, sources) {
   const memory = projects.map(({ report_id: project_id, repo_path: repoDir }) => {
     try {
       if (statSync(repoDir).isDirectory()) {
-        let partial = false;
-        const { status, summary, files_scanned } = scanMemory({ repoDir, now, readText(file) {
-          const text = readReportFile(file);
-          if (text === null) partial = true;
-          return text;
-        } });
+        const { status, summary, files_scanned, partial } = scanMemory({ repoDir, now, readText: readReportFile });
         return { project_id, status: partial ? "partial" : files_scanned ? status : "empty", files_scanned, summary };
       }
     } catch { /* Um projeto inacessível não interrompe os demais. */ }
@@ -192,16 +188,14 @@ export function optimizerReport({ profile, stateFile, watchdogFile, specDir, now
   }
   const memory = memoryReport(inventory, generated_at, sources);
   const specs = scanSpecs(specDir, sources);
-  const degraded = Object.entries(sources).some(([key, s]) => s.status !== "ok" &&
-    !(key === "docker" && s.status === "unavailable" && !["invalid_json", "ETIMEDOUT"].includes(s.code)) &&
-    !(key === "reads" && s.status === "partial" && s.code === "read_limit"));
+  const degraded = Object.entries(sources).some(([key, s]) => sourceDegraded(key, s));
   const active = bottlenecks.filter((a) => a.rule_id !== "agent_failed" || a.failed_at === undefined || ms - a.failed_at <= 1440 * minute);
   const attention = active.length || silent_waits.length || specs?.failed.length ||
     memory.some((m) => !["healthy", "empty"].includes(m.status)) || calibration.suggestion !== "keep" || capacity === "held";
   const status = degraded ? "degraded" : attention ? "attention" : "healthy";
   return {
     schema_version: 1, kind: "optimizer_report", status, generated_at,
-    summary_line: `${status} cpu=${cpu_percent} ram=${ram_percent} bottlenecks=${active.length} silent_waits=${silent_waits.length} suggestion=${calibration.suggestion}`,
+    summary_line: `${status} cpu=${cpu_percent} ram=${ram_percent} capacity=${capacity} bottlenecks=${active.length} silent_waits=${silent_waits.length} suggestion=${calibration.suggestion}`,
     capacity: { cpu_percent, ram_percent, max: limits.max_cpu_percent === limits.max_ram_percent ? limits.max_cpu_percent : null,
       max_cpu_percent: limits.max_cpu_percent, max_ram_percent: limits.max_ram_percent, state: capacity },
     parallelism, calibration, bottlenecks, silent_waits, memory, specs, sources, model_calls: 0, network_calls: 0,

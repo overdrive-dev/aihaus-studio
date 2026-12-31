@@ -31,8 +31,7 @@ function normalizeWords(text) {
     .filter(Boolean);
 }
 
-function buildShingles(text, size = 12) {
-  const words = normalizeWords(text);
+function buildShingles(words, size = 12) {
   const out = new Set();
   for (let i = 0; i + size <= words.length; i += 1) {
     out.add(words.slice(i, i + size).join(" "));
@@ -40,14 +39,14 @@ function buildShingles(text, size = 12) {
   return out;
 }
 
-function checkGitStale(repoDir, filePath, commit, run) {
+function checkGitStale(repoDir, filePath, commit, run, timeout) {
   if (!existsSync(path.join(repoDir, filePath))) return "missing";
+  if (timeout <= 0) return "unverified";
   const res = run("git", ["-C", repoDir, "diff", "--name-only", `${commit}..HEAD`, "--", filePath], {
     ...(process.platform === "win32" ? { cwd: path.dirname(process.execPath) } : {}),
-    encoding: "utf8", windowsHide: true, timeout: 5000,
+    encoding: "utf8", windowsHide: true, timeout,
   });
-  if (res.error) throw new Error("git_unavailable");
-  if (res.status !== 0) return "unknown_commit";
+  if (res.error || res.status !== 0) return "unverified";
   return res.stdout.trim().length > 0 ? "modified" : null;
 }
 
@@ -59,6 +58,7 @@ export function scanMemory({
   maxProjectLines = 250,
   readText = readFileSync,
   run = spawnSync,
+  clock = () => performance.now(),
   now = new Date().toISOString(),
 } = {}) {
   const repo = path.resolve(repoDir);
@@ -75,23 +75,31 @@ export function scanMemory({
       ]
     : [];
 
-  // Index upper-layer shingles for cross-layer duplicate detection
-  const orgShingles = new Set();
-  for (const f of orgFiles) {
-    for (const s of buildShingles(readFileSync(f, "utf8"))) orgShingles.add(s);
-  }
-  const coreShingles = new Set();
-  for (const f of coreFiles) {
-    for (const s of buildShingles(readFileSync(f, "utf8"))) coreShingles.add(s);
-  }
-
   const findings = [];
   const idsSeen = new Map();
   let files_scanned = 0;
+  let partial = false;
+  let gitDeadline;
+  const usable = (line) => {
+    if (Buffer.byteLength(line) <= 4096) return true;
+    partial = true;
+    return false;
+  };
+  function index(files) {
+    const shingles = new Set();
+    for (const file of files) {
+      const lines = readFileSync(file, "utf8").split(/\r?\n/);
+      const words = lines.filter(usable).flatMap(normalizeWords);
+      for (const s of buildShingles(words)) shingles.add(s);
+    }
+    return shingles;
+  }
+  const orgShingles = index(orgFiles);
+  const coreShingles = index(coreFiles);
 
   const inspectFile = (absPath, layer, maxLines) => {
     const content = readText(absPath, "utf8");
-    if (content === null) return;
+    if (content === null) { partial = true; return; }
     files_scanned++;
     const relPath = path.relative(repo, absPath).startsWith("..") ? absPath : path.relative(repo, absPath).replace(/\\/g, "/");
     const lines = content.replace(/\r?\n$/, "").split(/\r?\n/);
@@ -108,14 +116,20 @@ export function scanMemory({
     }
 
     lines.forEach((line, idx) => {
+      if (!usable(line)) return;
       const lineNo = idx + 1;
 
       // 1. Stale source provenance
       const srcMatch = SOURCE_RE.exec(line);
       if (srcMatch && existsSync(path.join(repo, ".git"))) {
         const [, sourcePath, commit] = srcMatch;
-        const staleReason = checkGitStale(repo, sourcePath, commit, run);
-        if (staleReason) {
+        const start = clock();
+        gitDeadline ??= start + 5000;
+        const staleReason = checkGitStale(repo, sourcePath, commit, run, Math.ceil(gitDeadline - start));
+        if (staleReason === "unverified") {
+          partial = true;
+          findings.push({ code: "source_unverified", severity: "review", layer, file: relPath, line: lineNo });
+        } else if (staleReason) {
           findings.push({
             code: "stale_source",
             severity: "prune",
@@ -185,7 +199,7 @@ export function scanMemory({
 
       // 5. Cross-layer duplicate (already promoted to Org or Core)
       if ((layer === "role" || layer === "project") && /^\s*[-*]/.test(line)) {
-        const sh = buildShingles(line);
+        const sh = buildShingles(normalizeWords(line));
         let hitLayer = null;
         for (const s of sh) {
           if (coreShingles.has(s)) {
@@ -217,11 +231,12 @@ export function scanMemory({
 
   const conflicts = findings.filter((f) => f.severity === "conflict");
   const pruneItems = findings.filter((f) => f.severity === "prune");
-  const status = conflicts.length > 0 ? "conflict_needs_you" : pruneItems.length > 0 ? "needs_prune" : "healthy";
+  const status = conflicts.length > 0 ? "conflict_needs_you" : pruneItems.length > 0 ? "needs_prune" : partial ? "partial" : "healthy";
 
   return {
     ok: status === "healthy",
     status,
+    partial,
     checked_at: nowDate.toISOString(),
     files_scanned,
     summary: {
@@ -229,6 +244,7 @@ export function scanMemory({
       conflicts: conflicts.length,
       prune_items: pruneItems.length,
       stale_sources: findings.filter((f) => f.code === "stale_source").length,
+      unverified_sources: findings.filter((f) => f.code === "source_unverified").length,
       expired_exceptions: findings.filter((f) => f.code === "expired_exception").length,
       line_budget_exceeded: findings.filter((f) => f.code === "line_budget_exceeded").length,
       cross_layer_duplicates: findings.filter((f) => f.code === "cross_layer_duplicate").length,
