@@ -23,7 +23,7 @@ Boilerplate **standalone, offline e agnóstico de harness** para montar, visuali
 ### 2. Visualizar e validar o blueprint
 ```bash
 node bin/aihaus-studio.mjs build-flowchart --graph graphs/orca-workflow-v2.icm-flow.json --out dist/aihaus-workflow-v2.html
-npm test
+node --run test
 ```
 Abra `dist/aihaus-workflow-v2.html` no navegador (ou rode `npm run serve:workflow` para salvar edições no disco).
 
@@ -92,8 +92,8 @@ node bin/aihaus-studio.mjs p02 --repo <repo> --worktree <wt> --run-id <id> --inp
 node bin/aihaus-studio.mjs kanban <init|create|move|list|next> --repo <repo>
 node bin/aihaus-studio.mjs doctor --dir ~/.aihaus-agency/compiled-icm
 
-# Testes (5 suítes: studio, flowchart, vault, runtime, host)
-npm test
+# Testes locais e no CI (5 suítes: studio, flowchart, vault, runtime, host)
+node --run test
 ```
 
 > Os testes opcionais de paridade com o antigo `aihaus-factory` em `tests/studio.test.mjs` são ignorados automaticamente em clones standalone.

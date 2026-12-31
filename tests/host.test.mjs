@@ -14,6 +14,7 @@ import { localOwner, pidAlive, readJson, withFileLock, writeJsonAtomic } from ".
 
 const limits = hostLimits();
 const cli = path.resolve(import.meta.dirname, "../bin/aihaus-studio.mjs");
+const nodeVersion = `"${process.execPath}" -v`;
 const iso = (ms) => new Date(ms).toISOString();
 const disk = (gb) => ({ bavail: BigInt(gb), bsize: 1024n ** 3n });
 const counter = (at, cpu = 40, ram = 40) => ({ at, cpu: [[at * cpu, 0, 0, at * (100 - cpu), 0]], ram });
@@ -432,7 +433,7 @@ for (const after of [false, true]) {
     assert.equal(hold("recheck").holds[0].status, "recovered");
     assert.notEqual(h.resource.path, dir);
     assert.equal(hold("release", "--id", h.id).status, "released");
-    assert.equal(run(0, "heavy-run", "--command", "node -v"), process.version);
+    assert.equal(run(0, "heavy-run", "--command", nodeVersion), process.version);
     run(2, "hold", "--operation", "set", "--reason", "disk_low", "--worktree", dir);
   });
 }
@@ -508,12 +509,12 @@ test("G3 Windows preserva a vaga do comando após morte forçada do heavy-run", 
     await done;
     await sleep(300);
     assert.ok(pidAlive(pid));
-    run(75, "heavy-run", "--command", "node -v", "--wait-minutes", "0.005");
+    run(75, "heavy-run", "--command", nodeVersion, "--wait-minutes", "0.005");
     assert.equal(read().jobs[0].status, "running");
     const state = read();
     state.jobs[0].heartbeat_at = iso(Date.now() - 601_000);
     writeJsonAtomic(path.join(cwd, "state.json"), state);
-    assert.equal(run(0, "heavy-run", "--command", "node -v"), process.version);
+    assert.equal(run(0, "heavy-run", "--command", nodeVersion), process.version);
   } finally {
     if (wrapper.exitCode === null && !wrapper.signalCode) wrapper.kill();
     writeFileSync(path.join(cwd, "stop"), "");
