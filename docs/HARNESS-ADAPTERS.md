@@ -4,7 +4,7 @@ O blueprint do **AIHAUS Studio** é agnóstico de ferramenta. Qualquer harness p
 
 1. **Perfis / Bots dedicados** (1 por papel-no-projeto + horizontais por organização)
 2. **Isolamento por tarefa** (chat separado + Git worktree dedicada)
-3. **Portão humano** (card `Needs you` ou pergunta estruturada com 3 opções)
+3. **Portão humano** pelo [fluxo de dúvidas](ROUTINES-AND-GOVERNANCE.md#fluxo-de-dúvidas) do PM Global (card `Needs you` ou pergunta estruturada com 3 opções)
 4. **Automações agendadas** (preferencialmente com precheck zero-IA)
 5. **Política de modelos** (cadeia `1 → 2 → 3` com proteção de piso crítico)
 

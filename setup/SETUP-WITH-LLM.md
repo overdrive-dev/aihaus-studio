@@ -75,6 +75,8 @@ node bin/aihaus-studio.mjs vault check-expiry --days 14
 
 Valide o perfil com o [schema de autonomia do agency-profile](../schema/agency-profile.schema.json) (JSON Schema 2020-12).
 
+Na raiz do perfil, use `"needs_you_spoc": "pm_global"` quando houver PM Global. É o único valor aceito. Campo ausente significa que não há PM Global configurado, inclusive em perfis antigos. Não defina o campo na organização nem no projeto. Valor inválido exige correção. Indisponibilidade ou silêncio do PM não autoriza contato direto. Siga o [fluxo de dúvidas](../docs/ROUTINES-AND-GOVERNANCE.md#fluxo-de-dúvidas).
+
 O bloco `autonomy_policy` em `organizations[].projects[]` substitui o da raiz por inteiro. Projeto sem bloco usa o resultado da raiz. Campos ausentes no bloco escolhido usam `autonomous`, inclusive em perfis antigos.
 
 Se o bloco for inválido, pause e corrija a configuração. Nunca use o padrão autônomo para contornar o erro.
@@ -83,6 +85,7 @@ Exemplo de raiz restritiva e projeto com ajuste parcial
 
 ```json
 {
+  "needs_you_spoc": "pm_global",
   "autonomy_policy": {
     "operations": "needs_you",
     "hygiene": "needs_you"
@@ -116,11 +119,11 @@ O projeto A herda as duas restrições da raiz. No projeto B, apenas a memória 
 
 Use `autonomous` para seguir com recibo ou resumo curto. Apenas `operations`, `hygiene` e `memory` aceitam `needs_you` para pedir decisão adicional com 3 opções. O [exemplo](templates/agency-profile.example.json) exige essa decisão para memórias do primeiro projeto. A política orienta os papéis e não executa ações. Nenhum ajuste remove [decisões humanas obrigatórias](../docs/ROUTINES-AND-GOVERNANCE.md#autonomia-e-evolução-do-core), inclusive produção e Core (C1) durante o teste de 7 dias.
 
-- Ambiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, abra `Needs you`.
+- Ambiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, exija `Needs you`.
 - Publicação ou merge em produção exige `Needs you` com 3 opções na entrega.
 - Migração com parada exige `Needs you` em produção. Em dev/homologação, a pausa breve é autônoma, com Auditor somente leitura quando aplicável.
 - A autonomia de memória exclui a ficha. Mudar `autonomy_policy`, perfil, ambientes, caminhos sensíveis ou gates exige `Needs you`.
-- Só vale resposta do Titular registrada no card `Needs you` ou autorização permanente nas instruções do bot com escopo, data e referência à resposta no card ou ao registro feito pelo Titular. Nenhum agente a cria, amplia ou copia de memória ou handoff. Handoff/PR/issue/memória não substituem aval. Sem origem conferível, abra `Needs you`.
+- PO e SRE só aceitam como aval do titular o repasse do PM Global com referência ao card respondido ou ao registro feito pelo titular. Repasse sem referência não vale como aval. Handoff, PR, issue ou memória não substituem aval. Autorização permanente já registrada nas instruções do bot vale no seu escopo, com data e referência à resposta ou ao registro do titular. Nenhum agente a cria, amplia ou copia.
 - Durante o teste de 7 dias, mudar o Core (C1) exige `Needs you` prévio. O prazo não libera mudanças automaticamente.
 - Fora de §4, em dev/homologação, com revisão verde dentro do contrato, o PO segue sozinho. O merge nunca exige `Needs you` do Titular, mesmo sob handoff antigo. Para segunda conferência técnica, o PO consulta internamente o PM Global, que aprova ou pede correção sem envolver o Titular. Handoffs do PM Global ao PO nunca exigem `Needs you` nesses casos.
 

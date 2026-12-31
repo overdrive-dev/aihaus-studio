@@ -558,10 +558,10 @@
         },
         {
           "id": "j_peneira1",
-          "shape": "action",
-          "label": "Peneira 1 (PO)",
-          "sublabel": "Esclarece o que foi pedido; proibido inventar regra de negócio",
-          "actor": "PO — {{project}} · Bot",
+          "shape": "decision",
+          "label": "PO ou SRE pode decidir?",
+          "sublabel": "Nível 1 · Técnica, operação ou processo fora de §4",
+          "actor": "PO ou SRE · Bot",
           "actor_color": "#3b82f6",
           "profiles": [
             "simples",
@@ -571,7 +571,7 @@
           "badge": null,
           "x": 760,
           "y": 1030,
-          "orca_action": "Bot PO clarifica requisitos já pedidos",
+          "orca_action": "Resolver e registrar ou consultar o PM Global",
           "icm_binding": {
             "role": "po",
             "workflow": null,
@@ -579,19 +579,19 @@
               {
                 "file": "core/governance/POLICY.md",
                 "section": "Reservas ao titular",
-                "why": "Dúvida de regra de negócio sobe como pergunta aberta, nunca decisão unilateral."
+                "why": "Encaminhar regra de negócio e §4 ao PM Global."
               }
             ],
-            "process_step": "Resolve dúvidas técnicas/UX dentro do pedido original; dúvida de regra de negócio vira pergunta aberta para Titular.",
+            "process_step": "Fora de §4, PO ou SRE decide e registra questões técnicas, operacionais ou de processo dentro da sua alçada, sem perguntar. Se não conseguir decidir, ou se for regra de negócio ou §4, envia contexto, opções e recomendação ao PM Global.",
             "output_artifact": null
           }
         },
         {
           "id": "j_dec_p2",
           "shape": "decision",
-          "label": "Depende de decisão sua?",
-          "sublabel": "Só escopo reservado · Risco, acesso, custo, negócio, conflito ou Core",
-          "actor": "PO / PM",
+          "label": "PM Global pode decidir?",
+          "sublabel": "Nível 2 · §4 exige resposta do titular",
+          "actor": "PM Global · Bot",
           "actor_color": "#f59e0b",
           "profiles": [
             "simples",
@@ -599,20 +599,20 @@
             "complexo"
           ],
           "badge": null,
-          "x": 760,
-          "y": 1175,
-          "orca_action": "Filtro anti-ruído antes de abrir Needs you",
+          "x": 1120,
+          "y": 1030,
+          "orca_action": "Decidir fora de §4 ou abrir um único card",
           "icm_binding": {
-            "role": "po",
+            "role": "pm_global",
             "workflow": null,
             "policies": [
               {
                 "file": "core/governance/POLICY.md",
                 "section": "Alçada e autonomia operacional",
-                "why": "Só incomodar o titular em reservas exclusivas ou regra de negócio."
+                "why": "O PM Global nunca aprova §4 pelo titular."
               }
             ],
-            "process_step": "A Peneira 2 verifica apenas se o escopo solicitado envolve matéria reservada. O perfil Simples por si só não bloqueia o desenvolvimento.",
+            "process_step": "O PM Global tenta decidir fora de §4. Se a decisão couber ao titular, abre um único card. O perfil Simples por si só não bloqueia o desenvolvimento.",
             "output_artifact": null
           }
         },
@@ -620,8 +620,8 @@
           "id": "j_needs_you",
           "shape": "action",
           "label": "Peneira 2 — Card 'Needs you'",
-          "sublabel": "3 opções (recomendada marcada); pausa só esta tarefa",
-          "actor": "Titular · Needs you",
+          "sublabel": "1 card · 3 opções · só a tarefa dependente espera",
+          "actor": "PM Global → titular · Needs you",
           "actor_color": "#ec4899",
           "profiles": [
             "simples",
@@ -631,7 +631,7 @@
           "badge": "NEEDS YOU",
           "x": 1120,
           "y": 1175,
-          "orca_action": "orca bot set --questions needs-you (pausa isolada)",
+          "orca_action": "PM Global abre Needs you com a recomendada primeiro",
           "icm_binding": {
             "role": "pm_global",
             "workflow": null,
@@ -642,12 +642,36 @@
                 "why": "Guardar aval explícito antes de seguir."
               }
             ],
-            "process_step": "Apresenta 1 card com 3 opções claras (recomendada marcada); o resto da fila continua andando.",
+            "process_step": "Só o PM Global abre um único `Needs you` com 3 opções, a recomendada primeiro, e repassa a resposta ao PO ou SRE com referência ao card respondido.",
             "output_artifact": {
               "artifact": "Decisão do titular",
               "location": "Needs you / L4",
-              "format": "JSON"
+              "format": "JSON (decisao_ref)"
             }
+          }
+        },
+        {
+          "id": "j_retorno",
+          "shape": "action",
+          "label": "Decisão volta ao PO ou SRE",
+          "sublabel": "Aval do titular só com referência",
+          "actor": "PO ou SRE",
+          "actor_color": "#3b82f6",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ],
+          "badge": null,
+          "x": 760,
+          "y": 1175,
+          "orca_action": "Conferir origem e escopo antes de retomar",
+          "icm_binding": {
+            "role": "po",
+            "workflow": null,
+            "policies": [],
+            "process_step": "Registre a decisão na tarefa de origem. Repasse sem referência ao card respondido ou ao registro do titular não vale como aval. Retome apenas o que foi autorizado.",
+            "output_artifact": null
           }
         },
         {
@@ -694,7 +718,7 @@
           "shape": "decision",
           "label": "Surpresa no meio do código?",
           "sublabel": "Regra nova ou dúvida não prevista?",
-          "actor": "Dev — {{project}} · Bot",
+          "actor": "Dev · Worker",
           "actor_color": "#f59e0b",
           "profiles": [
             "simples",
@@ -704,7 +728,7 @@
           "badge": "ANTI-CHUTE",
           "x": 760,
           "y": 1480,
-          "orca_action": "Trava Anti-Chute no contrato L2 do Dev",
+          "orca_action": "Pausa e consulta o PO ou SRE que coordena a tarefa",
           "icm_binding": {
             "role": "dev",
             "workflow": null,
@@ -715,7 +739,7 @@
                 "why": "Proibir adivinhar regra e exigir aprendizado de causa raiz."
               }
             ],
-            "process_step": "Se descobrir ambiguidade real ou bloqueio fora do plano, para imediatamente sem chutar.",
+            "process_step": "Se descobrir ambiguidade real ou bloqueio fora do plano, pare imediatamente e consulte o coordenador sem chutar.",
             "output_artifact": null
           }
         },
@@ -979,7 +1003,7 @@
                 "why": "Impedir alterações não aprovadas em projetos com lotes."
               }
             ],
-            "process_step": "Integre em dev/homologação após revisão independente ou Tribunal verde, com recibo e sem Needs you fora de §4, mesmo sob handoff antigo. Publicação ou merge em produção exige `Needs you` com 3 opções na entrega. No Simples, peça o aval nesta etapa. Em Padrão/Complexo, respeite homologação e conferência de pacote.",
+            "process_step": "Integre em dev/homologação após revisão independente ou Tribunal verde, com recibo e sem Needs you fora de §4, mesmo sob handoff antigo. Publicação ou merge em produção exige `Needs you` com 3 opções na entrega. No Simples, encaminhe ao PM Global nesta etapa. Em Padrão/Complexo, respeite homologação e conferência de pacote.",
             "output_artifact": {
               "artifact": "Registro de publicação",
               "location": "Estado externo L4",
@@ -1026,7 +1050,7 @@
           "shape": "pill",
           "label": "Entrega Consolidada ao Titular",
           "sublabel": "Resumo final, comprovante e lista de melhorias futuras",
-          "actor": "PO → PM → Titular",
+          "actor": "PO → PM Global → titular",
           "actor_color": "#14b8a6",
           "profiles": [
             "simples",
@@ -1041,7 +1065,7 @@
             "role": "po",
             "workflow": null,
             "policies": [],
-            "process_step": "Entrega resumo final ao Titular com evidências, comprovante de limpeza e melhorias sugeridas.",
+            "process_step": "PO consolida evidências, comprovante de limpeza e melhorias para o PM Global entregar ao titular.",
             "output_artifact": {
               "artifact": "Entrega final",
               "location": "Chat do titular",
@@ -1374,7 +1398,7 @@
           "id": "je15",
           "from": "j_peneira1",
           "to": "j_dec_p2",
-          "label": "Dúvidas filtradas",
+          "label": "Não · contexto e opções",
           "tone": "default",
           "profiles": [
             "simples",
@@ -1386,7 +1410,7 @@
           "id": "je16",
           "from": "j_dec_p2",
           "to": "j_needs_you",
-          "label": "Sim (decisão do Titular)",
+          "label": "Não · decisão do titular",
           "tone": "warn",
           "profiles": [
             "simples",
@@ -1397,8 +1421,8 @@
         {
           "id": "je17",
           "from": "j_needs_you",
-          "to": "j_worktree_dev",
-          "label": "Titular aprovou",
+          "to": "j_retorno",
+          "label": "Resposta + referência",
           "tone": "yes",
           "profiles": [
             "simples",
@@ -1409,9 +1433,45 @@
         {
           "id": "je18",
           "from": "j_dec_p2",
-          "to": "j_worktree_dev",
-          "label": "Não (segue autônomo)",
+          "to": "j_retorno",
+          "label": "Sim · decisão interna",
           "tone": "yes",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ]
+        },
+        {
+          "id": "je_local",
+          "from": "j_peneira1",
+          "to": "j_retorno",
+          "label": "Sim · registra",
+          "tone": "yes",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ]
+        },
+        {
+          "id": "je_retorno",
+          "from": "j_retorno",
+          "to": "j_worktree_dev",
+          "label": "Escopo liberado",
+          "tone": "yes",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ]
+        },
+        {
+          "id": "je_direto",
+          "from": "j_peneira1",
+          "to": "j_needs_you",
+          "label": "Só sem PM Global",
+          "tone": "warn",
           "profiles": [
             "simples",
             "padrao",
@@ -1445,7 +1505,7 @@
         {
           "id": "je21",
           "from": "j_autocorr",
-          "to": "j_needs_you",
+          "to": "j_peneira1",
           "label": "Volta às 2 Peneiras",
           "tone": "warn",
           "profiles": [
@@ -1708,9 +1768,21 @@
         {
           "id": "je_inf04",
           "from": "j_infra_exec",
-          "to": "j_needs_you",
+          "to": "j_dec_p2",
           "label": "STOP / §4 (Pacote Único)",
           "tone": "danger",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ]
+        },
+        {
+          "id": "je_ret_infra",
+          "from": "j_retorno",
+          "to": "j_infra_exec",
+          "label": "Retoma Infra",
+          "tone": "parallel",
           "profiles": [
             "simples",
             "padrao",
@@ -1857,7 +1929,7 @@
                 "why": "Aplicar regra consistente para alteração de escopo, pausa, cancelamento ou pós-entrega."
               }
             ],
-            "process_step": "Interrompe execução imediatamente antes de perguntar destino do rascunho.",
+            "process_step": "Interrompa a execução e encaminhe ao PM Global a decisão sobre o rascunho.",
             "output_artifact": null
           }
         },
@@ -1865,18 +1937,18 @@
           "id": "u_cancel_ny",
           "shape": "action",
           "label": "Guardar ou descartar rascunho?",
-          "sublabel": "Card Needs you confirma se mantém a branch ou descarta",
-          "actor": "Titular · Needs you",
+          "sublabel": "PM Global · guardar, descartar ou adiar",
+          "actor": "PM Global → titular · Needs you",
           "actor_color": "#ec4899",
           "badge": "NEEDS YOU",
           "x": 340,
           "y": 625,
-          "orca_action": "Card Needs you com opções Guardar vs Descartar",
+          "orca_action": "PM Global abre Needs you com 3 opções",
           "icm_binding": {
             "role": "pm_global",
             "workflow": "task-update",
             "policies": [],
-            "process_step": "Pede confirmação explícita do titular sobre manter ou descartar o rascunho.",
+            "process_step": "O PM Global confirma o destino do rascunho em um único card. Sem resposta, preserve o rascunho.",
             "output_artifact": null
           }
         },
@@ -1901,7 +1973,7 @@
                 "why": "Aplicar regra consistente para alteração de escopo, pausa, cancelamento ou pós-entrega."
               }
             ],
-            "process_step": "Limpa pasta temporária, grava comprovante e encerra card como Cancelado.",
+            "process_step": "Só após confirmar o destino do rascunho, limpe a pasta temporária, grave o comprovante e encerre como Cancelado.",
             "output_artifact": {
               "artifact": "Comprovante de cancelamento",
               "location": "Estado externo L4",
@@ -1913,18 +1985,18 @@
           "id": "u_ans_reg",
           "shape": "action",
           "label": "Registra Decisão do Titular",
-          "sublabel": "Salva resposta no histórico e tira de Esperando Você",
-          "actor": "PM / PO",
+          "sublabel": "Confere origem e escopo antes de retomar",
+          "actor": "PM Global → PO ou SRE",
           "actor_color": "#3b82f6",
           "badge": null,
           "x": 640,
           "y": 470,
-          "orca_action": "Fecha card Needs you e grava decisao_ref",
+          "orca_action": "PM Global repassa resposta e decisao_ref",
           "icm_binding": {
             "role": "po",
             "workflow": "task-update",
             "policies": [],
-            "process_step": "Registra decisão aprovada e remove a tarefa do bloqueio Esperando Você.",
+            "process_step": "Registre a resposta com referência ao card respondido ou ao registro do titular. Sem referência não há aval.",
             "output_artifact": {
               "artifact": "Decisão registrada",
               "location": "Estado externo L4",
@@ -1947,7 +2019,7 @@
             "role": "tech_lead",
             "workflow": "task-update",
             "policies": [],
-            "process_step": "Retoma execução imediatamente usando a decisão registrada.",
+            "process_step": "Retome só a ação autorizada após conferir a origem e o escopo da resposta.",
             "output_artifact": null
           }
         },
@@ -2303,7 +2375,7 @@
           "shape": "action",
           "label": "Esperando Você",
           "sublabel": "Card 'Needs you' — pausa só esta tarefa",
-          "actor": "Desvio lateral",
+          "actor": "PM Global",
           "actor_color": "#ec4899",
           "profiles": [
             "simples",
@@ -2313,7 +2385,7 @@
           "badge": "PAUSA ISOLADA",
           "x": 60,
           "y": 315,
-          "orca_action": "Card Needs you (3 opções)",
+          "orca_action": "PM Global abre 1 card Needs you com 3 opções",
           "icm_binding": {
             "role": "pm_global",
             "workflow": null,
@@ -2527,7 +2599,7 @@
           "badge": null,
           "x": 440,
           "y": 1075,
-          "orca_action": "Baixa na fila e retorno consolidado ao Titular",
+          "orca_action": "Baixa na fila e retorno consolidado via PM Global",
           "icm_binding": {
             "role": "po",
             "workflow": null,
@@ -3416,12 +3488,12 @@
           "shape": "rule",
           "label": "Trava + Card 'Needs you'",
           "sublabel": "Travas do Core são invioláveis; conflito de negócio sobe p/ Titular decidir",
-          "actor": "Conflito real",
+          "actor": "PM Global → titular · Needs you",
           "actor_color": "#ec4899",
           "badge": "NEEDS YOU",
           "x": 1780,
           "y": 370,
-          "orca_action": "Abre card Needs you para decisão explícita do titular",
+          "orca_action": "PM Global abre 1 card Needs you com 3 opções",
           "icm_binding": {
             "role": "pm_global",
             "workflow": "role-memory",
@@ -3432,7 +3504,7 @@
                 "why": "Nunca escolher sozinho diante de conflito real entre regras ou camadas."
               }
             ],
-            "process_step": "Bloqueia alteração conflitante e abre card Needs you para o titular definir qual regra vale.",
+            "process_step": "Bloqueie a alteração conflitante até o titular decidir pelo card do PM Global.",
             "output_artifact": null
           }
         },
@@ -3570,12 +3642,12 @@
           "shape": "rule",
           "label": "Pausa + Card 'Needs you'",
           "sublabel": "critical_floor_blocked ou sem reserva gratuita — nunca improvisa",
-          "actor": "Bloqueio Seguro",
+          "actor": "PM Global → titular · Needs you",
           "actor_color": "#ec4899",
           "badge": "NEEDS YOU",
           "x": 2210,
           "y": 370,
-          "orca_action": "Bloqueia execução e pede decisão do Titular",
+          "orca_action": "PM Global pede decisão do titular com 3 opções",
           "icm_binding": {
             "role": "pm_global",
             "workflow": "model-fallback",
@@ -3745,12 +3817,12 @@
           "shape": "rule",
           "label": "1 GO Único + Conferência Final",
           "sublabel": "Snapshot + recuo pronto; dívida antiga = GO c/ ressalvas → Backlog; teto 2 docs",
-          "actor": "Titular · Needs you",
+          "actor": "PM Global → titular · Needs you",
           "actor_color": "#10b981",
           "badge": "TETO 2 DOCS",
           "x": 2640,
           "y": 710,
-          "orca_action": "1 GO do Titular em Needs you antes + 1 conferência final após (teto 2 docs)",
+          "orca_action": "PM Global consolida 1 GO em Needs you",
           "icm_binding": {
             "role": "auditor_infra",
             "workflow": "infra-intervention",
@@ -3761,7 +3833,7 @@
                 "why": "Impedir NO-GO por dívida antiga e limitar documentação a 1 Checklist + 1 Recibo Final."
               }
             ],
-            "process_step": "Peça 1 GO consolidado ao Titular em Needs you com 3 opções antes de subir e faça 1 conferência final após subir, no teto de 2 documentos. GO com ressalvas gera Backlog sugerido ao PO.",
+            "process_step": "O Auditor confere o GO do titular repassado pelo PM Global com referência e faz 1 conferência final após subir, no teto de 2 documentos. GO com ressalvas gera Backlog sugerido ao PO.",
             "output_artifact": {
               "artifact": "GO Consolidado + Conferência Final",
               "location": "Estado externo L4",
@@ -3772,14 +3844,14 @@
         {
           "id": "r_inf_ny",
           "shape": "rule",
-          "label": "Pacote Único → Needs you",
-          "sublabel": "SRE lista todas permissões até o fim + 3 opções p/ Titular (sem fatiar)",
-          "actor": "Titular · Peneira 2",
+          "label": "Pacote Único → PM Global",
+          "sublabel": "PM Global leva as 3 opções ao titular",
+          "actor": "SRE → PM Global",
           "actor_color": "#ec4899",
-          "badge": "NEEDS YOU",
+          "badge": null,
           "x": 2640,
           "y": 860,
-          "orca_action": "Card Needs you com Pacote Único de Acessos + 3 opções",
+          "orca_action": "SRE encaminha o Pacote Único ao PM Global",
           "icm_binding": {
             "role": "sre_infra",
             "workflow": "infra-intervention",
@@ -3790,7 +3862,7 @@
                 "why": "Evitar 403 no meio da execução consolidando todas as permissões antes de escalar."
               }
             ],
-            "process_step": "Simula e lista todas as permissões de leitura, escrita, recuo e retirada em um Pacote Único antes de abrir card Needs you com 3 opções. Ação destrutiva, credencial nova ou permissão externa nova exige Needs you em qualquer ambiente.",
+            "process_step": "Simule e liste todas as permissões de leitura, escrita, recuo e retirada num Pacote Único para o PM Global. Ação destrutiva, credencial nova ou permissão externa nova exige Needs you em qualquer ambiente.",
             "output_artifact": {
               "artifact": "Pacote Único de Acessos",
               "location": "Card Needs you / L4",
@@ -4037,6 +4109,13 @@
           "to": "r_inf_ny",
           "label": "Destrutiva / §4 / gasto",
           "tone": "danger"
+        },
+        {
+          "id": "re_inf06",
+          "from": "r_inf_ny",
+          "to": "r_inf_go",
+          "label": "GO único via PM Global",
+          "tone": "warn"
         }
       ]
     },
@@ -4237,7 +4316,7 @@
                 "why": "Transformar falhas e retrabalhos reais em propostas objetivas diárias."
               }
             ],
-            "process_step": "Às 21h audite gargalos, revisões e lições por camada. Consulte sessões autorizadas apenas com indexação ativa. Propostas exigem Needs you com 3 opções.",
+            "process_step": "Às 21h audite gargalos, revisões e lições por camada. Consulte sessões autorizadas apenas com indexação ativa. Envie propostas ao PM Global.",
             "output_artifact": {
               "artifact": "Diagnóstico diário da esteira",
               "location": "Estado externo L4",
@@ -4274,7 +4353,7 @@
             "process_step": "Separa lições de projeto/papel (C3/4), regras da organização (C2) e melhorias universais do Core (C1).",
             "output_artifact": {
               "artifact": "Propostas classificadas por camada",
-              "location": "L4 ou Needs you para Core ou conflito",
+              "location": "L4 ou PM Global para Core ou conflito",
               "format": "Resumo por camada"
             }
           }
@@ -4282,9 +4361,9 @@
         {
           "id": "ra_dest_otim",
           "shape": "pill",
-          "label": "Core ou conflito → Titular",
+          "label": "Core ou conflito via PM Global",
           "sublabel": "C2/C3/C4 sem conflito seguem com registro",
-          "actor": "Titular decide · Aba 6",
+          "actor": "PM Global → titular · Needs you",
           "actor_color": "#ec4899",
           "profiles": [
             "simples",
@@ -4294,12 +4373,12 @@
           "badge": "NEEDS YOU",
           "x": 1260,
           "y": 410,
-          "orca_action": "Needs you para Core ou conflito",
+          "orca_action": "PM Global abre Needs you com 3 opções",
           "icm_binding": {
-            "role": "optimizer",
+            "role": "pm_global",
             "workflow": "self-improvement",
             "policies": [],
-            "process_step": "Só altere o Core com decisão explícita do Titular e revalide os contratos ICM.",
+            "process_step": "Só altere o Core com decisão explícita do titular via PM Global e revalide os contratos ICM.",
             "output_artifact": null
           }
         },
@@ -4436,9 +4515,9 @@
         {
           "id": "ra_dest_inf",
           "shape": "pill",
-          "label": "Mudo se OK / Needs you se risco",
-          "sublabel": "Evidência quieta na Org; risco destrutivo ou falha crítica sobe card",
-          "actor": "Saída Org",
+          "label": "Mudo se OK / Risco ao SRE",
+          "sublabel": "SRE resolve ou consulta o PM Global",
+          "actor": "Auditor → SRE",
           "actor_color": "#ec4899",
           "profiles": [
             "padrao",
@@ -4455,7 +4534,7 @@
             "role": "auditor_infra",
             "workflow": "agent-routines",
             "policies": [],
-            "process_step": "Registra evidência silenciosa quando saudável e aciona Needs you diante de falha crítica ou risco entre projetos.",
+            "process_step": "Registre evidência quando saudável. Com falha crítica ou risco entre projetos, acione o SRE, nunca o titular.",
             "output_artifact": null
           }
         },
@@ -4681,7 +4760,7 @@
         {
           "id": "ra_dest_sm",
           "shape": "pill",
-          "label": "Silêncio / Destrava / Needs you",
+          "label": "Silêncio / Destrava / PM Global",
           "sublabel": "Mudo se limpo · age quieto se seguro · card só se crítico",
           "actor": "Ver Aba 6",
           "actor_color": "#22c55e",
@@ -4698,7 +4777,7 @@
             "role": "watcher",
             "workflow": "agent-routines",
             "policies": [],
-            "process_step": "Evita ruído operacional preservando escalação rápida quando há bloqueio real.",
+            "process_step": "Encaminhe ao PM Global apenas o que depender de decisão.",
             "output_artifact": null
           }
         },
@@ -4875,7 +4954,7 @@
           "id": "ra_otim_sync",
           "shape": "action",
           "label": "Poda no Lugar & Espelha Bot",
-          "sublabel": "Substitui no lugar (Git guarda histórico) · conflito de regra sobe Needs you",
+          "sublabel": "Substitui no lugar · conflito vai ao PM Global",
           "actor": "Otimizador · Git = Verdade",
           "actor_color": "#10b981",
           "profiles": [
@@ -4886,7 +4965,7 @@
           "badge": "PRUNE NO LUGAR",
           "x": 840,
           "y": 535,
-          "orca_action": "Poda no Git com registro, ressincroniza Bot e abre Needs you em conflito",
+          "orca_action": "Poda no Git e encaminha conflitos ao PM Global",
           "icm_binding": {
             "role": "optimizer",
             "workflow": "role-memory",
@@ -4897,7 +4976,7 @@
                 "why": "Manter o Git como fonte única de verdade sem empilhar contradições."
               }
             ],
-            "process_step": "Substitui regras sobrescritas no lugar, remove duplicadas já promovidas e escala conflitos reais ao titular.",
+            "process_step": "Substitua regras sobrescritas no lugar, remova duplicadas já promovidas e envie conflitos reais ao PM Global.",
             "output_artifact": null
           }
         },
@@ -5488,7 +5567,7 @@
             "role": "watcher",
             "workflow": null,
             "policies": [],
-            "process_step": "Ações seguras e reversíveis resolvem internamente; risco/decisão sobe para Titular.",
+            "process_step": "Resolva internamente ações seguras e reversíveis. Encaminhe dúvidas ao PM Global.",
             "output_artifact": null
           }
         },
@@ -5514,19 +5593,19 @@
         {
           "id": "rt_vigia_ny",
           "shape": "action",
-          "label": "Card 'Needs you' p/ Titular",
-          "sublabel": "Só erro sem solução ou ação que exige seu aval",
-          "actor": "Titular · Needs you",
+          "label": "PM Global avalia o bloqueio",
+          "sublabel": "Decide fora de §4 ou encaminha ao titular",
+          "actor": "PM Global → titular · Needs you",
           "actor_color": "#ec4899",
           "badge": "NEEDS YOU",
           "x": 470,
           "y": 670,
-          "orca_action": "Cria card Needs you no Orca",
+          "orca_action": "PM Global decide ou abre Needs you com 3 opções",
           "icm_binding": {
             "role": "pm_global",
             "workflow": null,
             "policies": [],
-            "process_step": "Escala ao Titular somente o que não tem solução segura automática.",
+            "process_step": "O PM Global decide se puder fora de §4. Só ele leva reservas ao titular.",
             "output_artifact": null
           }
         },
@@ -5548,7 +5627,7 @@
               {
                 "file": "core/governance/perfis-e-auto-melhoria.md",
                 "section": "Melhoria recursiva diária",
-                "why": "Analisar a esteira diariamente e pedir aprovação do Titular antes de mudar o Core."
+                "why": "Analisar a esteira diariamente e encaminhar propostas ao PM Global antes de mudar o Core."
               }
             ],
             "process_step": "Às 21h rode a auditoria completa com optimizer-report e memory-prune.",
@@ -5583,7 +5662,7 @@
           "shape": "action",
           "label": "Boletim + Propostas de Melhoria",
           "sublabel": "Core · Baseline JSON, meta, impacto e risco",
-          "actor": "Otimizador → PM · Bot",
+          "actor": "Otimizador → PM Global",
           "actor_color": "#3b82f6",
           "badge": "PILOTO ATIVO",
           "x": 830,
@@ -5596,7 +5675,7 @@
             "process_step": "Inclua no boletim propostas de Core com impacto, risco e baseline mensurável.",
             "output_artifact": {
               "artifact": "Propostas diárias de melhoria",
-              "location": "Needs you / Chat Titular",
+              "location": "PM Global / L4",
               "format": "Lista aprovável"
             }
           }
@@ -5606,12 +5685,12 @@
           "shape": "decision",
           "label": "Titular aprova ajustes do Core?",
           "sublabel": "Needs you com 3 opções · Teste de 7 dias",
-          "actor": "Titular · Needs you",
+          "actor": "PM Global → titular · Needs you",
           "actor_color": "#ec4899",
           "badge": "NEEDS YOU",
           "x": 830,
           "y": 465,
-          "orca_action": "Needs you para cada mudança do Core",
+          "orca_action": "PM Global apresenta a proposta em Needs you com 3 opções",
           "icm_binding": {
             "role": "pm_global",
             "workflow": "self-improvement",
@@ -5635,7 +5714,7 @@
             "role": "tech_lead",
             "workflow": "self-improvement",
             "policies": [],
-            "process_step": "Aplique apenas os itens aprovados pelo Titular. Revalide os contratos ICM em isolamento com testes determinísticos e Tribunal 3/3. Compare com a baseline para consolidar ou reverter. Sem prova ou com troca ambígua, abra Needs you.",
+            "process_step": "Aplique apenas os itens aprovados pelo Titular. Revalide os contratos ICM em isolamento com testes determinísticos e Tribunal 3/3. Compare com a baseline para consolidar ou reverter. Sem prova ou com troca ambígua, consulte o PM Global.",
             "output_artifact": {
               "artifact": "Fluxo atualizado e validado",
               "location": "aihaus-studio",
@@ -6312,9 +6391,9 @@
         {
           "id": "a_learn_core",
           "shape": "rule",
-          "label": "Otimizador → Titular aprova → Core",
+          "label": "PM Global → titular → Core",
           "sublabel": "Só altera Camada 1 (Core Agnóstico) após seu aval diário; propaga p/ tudo",
-          "actor": "Titular · Needs you",
+          "actor": "PM Global → titular · Needs you",
           "actor_color": "#ec4899",
           "profiles": [
             "simples",
@@ -6324,9 +6403,9 @@
           "badge": "NEEDS YOU DIÁRIO",
           "x": 780,
           "y": 1245,
-          "orca_action": "Proposta diária em Needs you antes de editar o Core",
+          "orca_action": "PM Global apresenta a proposta diária em Needs you",
           "icm_binding": {
-            "role": "optimizer",
+            "role": "pm_global",
             "workflow": "self-improvement",
             "policies": [
               {
@@ -6335,7 +6414,7 @@
                 "why": "Exigir aprovação explícita do titular para evoluir o Core agnóstico."
               }
             ],
-            "process_step": "Lição universal entra no card diário do Otimizador e só altera o Core com aprovação do titular.",
+            "process_step": "O Otimizador envia a proposta ao PM Global. Só altere o Core com aprovação do titular.",
             "output_artifact": {
               "artifact": "Proposta de evolução do Core",
               "location": "Needs you / L4",
@@ -6376,9 +6455,9 @@
         {
           "id": "a_mem_sync",
           "shape": "pill",
-          "label": "Bot Sincronizado / Conflito → Needs you",
-          "sublabel": "Remove duplicadas já promovidas · conflito entre camadas sobe p/ Titular",
-          "actor": "Espelho Bot + Needs you",
+          "label": "Sincroniza / Conflito → PM Global",
+          "sublabel": "Remove duplicadas · conflito segue ao PM Global",
+          "actor": "Otimizador → PM Global",
           "actor_color": "#06b6d4",
           "profiles": [
             "simples",
@@ -6388,7 +6467,7 @@
           "badge": "PRUNE NO LUGAR",
           "x": 640,
           "y": 1410,
-          "orca_action": "Ressincroniza memória do Bot com Git e escala conflitos em Needs you",
+          "orca_action": "Ressincroniza o bot e envia conflitos ao PM Global",
           "icm_binding": {
             "role": "optimizer",
             "workflow": "role-memory",
@@ -6399,7 +6478,7 @@
                 "why": "Manter Bot alinhado ao Markdown canônico e preservar decisão humana em conflitos."
               }
             ],
-            "process_step": "Sincroniza o Bot com o Markdown canônico após poda e aciona Needs you sempre que houver conflito real de regra.",
+            "process_step": "Sincronize o bot com o Markdown canônico após a poda e encaminhe conflitos reais ao PM Global.",
             "output_artifact": null
           }
         },

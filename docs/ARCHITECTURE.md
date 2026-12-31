@@ -56,7 +56,9 @@ A [guarda do host](ROUTINES-AND-GOVERNANCE.md#capacidade-do-host) reaproveita a 
 | **Padrão** | Homologação + Produção | Só comum vs. sensível | Comum: 1 · Sensível: 3 | ~5 bots | Homologação obrigatória |
 | **Complexo** | Dev + Homologação + Produção | Faixas 1, 2 e 3 + pré-análise em 2/3 | 3 revisores independentes. Admite Via Rápida | ~8 bots | Lotes com conferência de pacote |
 
-Ambiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, abra `Needs you`.
+Ambiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, exija `Needs you`.
+
+Siga o [fluxo de dúvidas](ROUTINES-AND-GOVERNANCE.md#fluxo-de-dúvidas) também nas rotinas e no Squad Infra. O Auditor consulta o SRE. O PM Global centraliza as perguntas ao titular e repassa a resposta com referência.
 
 A autonomia de memória exclui a ficha. Mudar `autonomy_policy`, perfil, ambientes, caminhos sensíveis ou gates exige `Needs you`.
 
@@ -68,7 +70,7 @@ A autonomia de memória exclui a ficha. Mudar `autonomy_policy`, perfil, ambient
 - **Substituição no lugar:** quando uma regra muda, edita-se o item existente (o Git guarda o histórico) em vez de empilhar contradições datadas.
 - **Prune em 2 tempos (`aihaus-studio memory-prune`):**
   1. Checagem sem IA aponta arquivo **>150 linhas**, referências **`stale`** (arquivo mudou ou sumiu), exceções vencidas e duplicatas já promovidas para Org ou Core.
-  2. O **Otimizador** faz a poda em C2/C3/C4 sem conflito, registra o resultado e ressincroniza o espelho do bot. Contradição real entre regras exige **`Needs you`** com 3 opções.
+  2. O **Otimizador** faz a poda em C2/C3/C4 sem conflito, registra o resultado e ressincroniza o espelho do bot. Encaminhe contradições reais ao PM Global para decisão do titular.
 
 ## Squad de Infraestrutura (SRE + Auditor) — Como os projetos acionam
 

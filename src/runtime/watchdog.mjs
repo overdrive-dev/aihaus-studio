@@ -235,7 +235,7 @@ function evaluateCapacity(cap, nowMs, prevHistory) {
           stage: pipe.stage,
           execution_id: pipe.execution_id ?? null,
           autonomy_action: pipe.environment === "prod" ? "escalate_needs_you" : "notify_po_sm",
-          owner: pipe.environment === "prod" ? "Titular (Needs you)" : "Tech Lead + PO",
+          owner: pipe.environment === "prod" ? "PO" : "Tech Lead + PO",
           fingerprint: fp,
         });
         nextHistory[key] = { fingerprint: fp, count: 1, emitted_at: new Date(nowMs).toISOString() };
@@ -367,7 +367,7 @@ function observedAlerts(observed, previous, now, invalid) {
 }
 
 const once = (rule) => rule === "agent_failed" || rule === "decision_candidate";
-const owners = new Set(["Tech Lead", "Scrum Master", "PO + Scrum Master", "Scrum Master + PO", "Titular (Needs you)", "Tech Lead + PO"]);
+const owners = new Set(["Tech Lead", "Scrum Master", "PO + Scrum Master", "Scrum Master + PO", "Tech Lead + PO"]);
 
 // O precheck não sabe se houve entrega. Preserve a hora original até a leitura do agente.
 function recentAlerts(state, alerts, nowMs, checked_at) {
@@ -382,6 +382,7 @@ function recentAlerts(state, alerts, nowMs, checked_at) {
   }
   for (const { path, stage, reanchor_head, ...a } of alerts) recent.push({ ...a, emitted_at: checked_at });
   for (const a of recent) {
+    if (a.owner === "Titular (Needs you)") a.owner = "PO";
     if (!owners.has(a.owner) && !(typeof a.owner === "string" && /^[\w:.-]{1,256}$/.test(a.owner))) delete a.owner;
   }
   return recent;

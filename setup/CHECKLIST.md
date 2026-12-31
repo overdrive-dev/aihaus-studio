@@ -28,12 +28,13 @@
 - [ ] Simule um evento e sua repetição. Confirme leitura apenas, criticidade e uma única proposta ao PO do projeto, sem segredos ou edição de código/infra. O SRE Infra cuida apenas de infraestrutura.
 
 ## Piloto Ativo (Dia 1)
+- [ ] Simule o [fluxo de dúvidas](../docs/ROUTINES-AND-GOVERNANCE.md#fluxo-de-dúvidas) com e sem `needs_you_spoc`. Com PM Global, confirme um só card aberto por ele, resposta com referência, rejeição de repasse sem origem e continuidade da fila. Sem o campo, PO ou SRE assume o contato.
 - [ ] Confira [`autonomy_policy`](SETUP-WITH-LLM.md#política-de-autonomia) na raiz e nos projetos. Simule entrega em homologação com revisão independente e recibo, ressalva como nova tarefa e produção em `Needs you` com 3 opções.
 - [ ] Simule um handoff antigo exigindo `Needs you` para merge verde em dev/homologação fora de §4. O PO segue sozinho ou pede segunda conferência técnica ao PM Global, sem envolver o Titular. Handoffs novos nunca exigem esse card.
 - [ ] Durante o teste de 7 dias, confirme `Needs you` antes de mudar o Core (C1). Confira baseline JSON, isolamento, Tribunal 3/3, testes determinísticos, recibo antes/depois e critério de consolidação ou reversão. Sem prova ou com troca ambígua, exija nova decisão.
 - [ ] 1 projeto piloto escolhido (recomendado: **Simples** ou **Padrão**)
 - [ ] Somente rotinas do **Piloto Ativo** autorizadas pelo Titular. PM Global às 18h e Vigia de projeto a cada 10–30 min.
-- [ ] Conferidos os [três modelos do blueprint](harnesses/orca.md#5-iniciar-o-piloto). O Otimizador roda `optimizer-report --summary` a cada hora, em leitura, com uma linha se saudável. Às 21h só a diária audita L4, sessões autorizadas, lições e `memory-prune`. Propostas vão para `Needs you` com 3 opções.
+- [ ] Conferidos os [três modelos do blueprint](harnesses/orca.md#5-iniciar-o-piloto). O Otimizador roda `optimizer-report --summary` a cada hora, em leitura, com uma linha se saudável. Às 21h só a diária audita L4, sessões autorizadas, lições e `memory-prune`. Propostas vão ao PM Global com 3 opções.
 - [ ] Rotinas da **Fase 2** mantidas desligadas até o piloto completar 1 semana estável
 - [ ] No Orca, `watchdog-state.json` inicializado e alimentado com os dados do piloto
 - [ ] Uma [coleta do Vigia](../docs/ROUTINES-AND-GOVERNANCE.md#coleta-do-vigia) por host com `--collect --precheck`, timeout de 180 s e perfil privado. Confira `observed.sources`, `last_alerts` e o silêncio na repetição. Mantenha os Vigias por projeto sem `--collect`.

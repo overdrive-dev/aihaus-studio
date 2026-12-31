@@ -4,13 +4,17 @@
   "type": "object",
   "propertyNames": { "$ref": "#/$defs/fieldName" },
   "properties": {
+    "needs_you_spoc": {
+      "const": "pm_global",
+      "description": "Só o PM Global abre Needs you. Na ausência do campo, não há PM Global configurado e PO ou SRE assume o contato."
+    },
     "autonomy_policy": { "$ref": "#/$defs/autonomy_policy" },
     "projects": {
       "type": "array",
       "items": {
         "type": "object",
         "propertyNames": { "$ref": "#/$defs/fieldName" },
-        "properties": { "autonomy_policy": false }
+        "properties": { "needs_you_spoc": false, "autonomy_policy": false }
       }
     },
     "organizations": {
@@ -19,6 +23,7 @@
         "type": "object",
         "propertyNames": { "$ref": "#/$defs/fieldName" },
         "properties": {
+          "needs_you_spoc": false,
           "autonomy_policy": false,
           "projects": { "$ref": "#/$defs/projects" }
         }
@@ -37,7 +42,7 @@
       "items": {
         "type": "object",
         "propertyNames": { "$ref": "#/$defs/fieldName" },
-        "properties": { "autonomy_policy": { "$ref": "#/$defs/autonomy_policy" } }
+        "properties": { "needs_you_spoc": false, "autonomy_policy": { "$ref": "#/$defs/autonomy_policy" } }
       }
     },
     "autonomy_policy": {

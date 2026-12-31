@@ -747,14 +747,21 @@ test("watchdog: fluxo, higiene, capacidade/pipeline e cooldown em dry-run", () =
     assert.ok(rules.has("pipeline_stage_failed"));
     assert.equal(dry.alerts.find((a) => a.rule_id === "free_slot_replenishment").eligible_queue_size, 1);
     assert.equal(dry.alerts.find((a) => a.rule_id === "idle_chat_no_outcome").autonomy_action, "silent_fix");
-    assert.equal(dry.alerts.find((a) => a.rule_id === "pipeline_stage_failed").autonomy_action, "escalate_needs_you");
+    const failure = dry.alerts.find((a) => a.rule_id === "pipeline_stage_failed");
+    assert.equal(failure.autonomy_action, "escalate_needs_you");
+    assert.equal(failure.owner, "PO");
 
     // Persist and verify cooldown suppresses duplicate flow/hygiene alerts
     writeFileSync(stateFile, JSON.stringify(snap, null, 2), "utf8");
     const run1 = runWatchdog({ stateFile, now: "2026-12-30T12:00:00Z" });
     assert.equal(run1.persisted, true);
+    const legacy = JSON.parse(readFileSync(stateFile, "utf8"));
+    legacy.last_alerts.find((a) => a.rule_id === "pipeline_stage_failed").owner = "Titular (Needs you)";
+    writeFileSync(stateFile, JSON.stringify(legacy), "utf8");
     const run2 = runWatchdog({ stateFile, now: "2026-12-30T12:05:00Z" });
     assert.ok(run2.suppressed_count >= 5);
+    const saved = JSON.parse(readFileSync(stateFile, "utf8"));
+    assert.equal(saved.last_alerts.find((a) => a.rule_id === "pipeline_stage_failed").owner, "PO");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

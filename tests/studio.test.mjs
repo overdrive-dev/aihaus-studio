@@ -28,6 +28,10 @@ test("reverse-parser importa os 12 papéis, 7 workflows e 8 políticas L3 do aih
   assert.equal(policies.length, 8);
   assert.equal(graph.schema_version, 1);
   assert.ok(graph.nodes.some((n) => n.id === "gate_peneira_2" && n.orca.runtime_kind === "gate_needs_you"));
+  const bp = JSON.parse(compileGraph(graph).files["adapters/orca/blueprint.json"]);
+  assert.deepEqual(bp.bots.filter((b) => b.questions_mode === "needs-you").map((b) => b.id), ["pm_global"]);
+  assert.deepEqual(bp.transitions.filter((e) => e.to === "gate_peneira_2").map((e) => e.from), ["pm_global"]);
+  assert.ok(bp.transitions.some((e) => e.from === "gate_peneira_2" && e.to === "pm_global"));
 });
 
 test("validação positiva do grafo importado (zero erros e core/ agnóstico)", { skip: !HAS_FACTORY }, () => {

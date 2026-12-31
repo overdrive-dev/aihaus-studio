@@ -22,6 +22,9 @@ export function validateAutonomyConfig(config) {
     for (const key of Object.keys(scope)) {
       if (key !== "autonomy_policy" && policyName.test(key)) issue(prefix + key, "Use autonomy_policy.");
     }
+    if (Object.hasOwn(scope, "needs_you_spoc") && (path || scope.needs_you_spoc !== schema.properties.needs_you_spoc.const)) {
+      issue(prefix + "needs_you_spoc", "Use pm_global somente na raiz do perfil.");
+    }
     if (Object.hasOwn(scope, "autonomy_policy")) {
       const block = scope.autonomy_policy;
       const location = prefix + "autonomy_policy";

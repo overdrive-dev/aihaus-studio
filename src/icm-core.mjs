@@ -470,7 +470,7 @@ export function renderOrcaBlueprint(graph) {
     const rk = o.runtime_kind;
     if (rk === "bot" && n.kind === "role") {
       const roleKey = n.icm?.route_key ?? n.id;
-      const questions = o.questions_mode ?? (roleKey === "po" || roleKey === "pm_global" ? "needs-you" : "chat");
+      const questions = o.questions_mode ?? (roleKey === "pm_global" ? "needs-you" : "chat");
       const codeWork = o.code_work ?? (roleKey === "tech_lead" ? "workers" : "self");
       const purpose = o.purpose ?? `Papel ${n.label} da Fábrica AIHAUS (rota ICM: ${roleKey}).`;
       bots.push({
@@ -487,7 +487,7 @@ export function renderOrcaBlueprint(graph) {
       dryRunCommands.push(
         `orca bot create --offer --name ${safeShellArg(n.label)} --purpose ${safeShellArg(purpose)} --agent ${o.agent_cli ?? "claude"} --effort ${n.model?.reasoningEffort ?? n.model?.reasoning_effort ?? "high"}`,
       );
-      if (questions === "needs-you" || codeWork === "workers") {
+      if (questions === "needs-you" || codeWork === "workers" || roleKey === "po" || roleKey === "sre_infra") {
         dryRunCommands.push(
           `orca bot set --bot ${safeShellArg(n.label)} --code-work ${codeWork} --questions ${questions}`,
         );
