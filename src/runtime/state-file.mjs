@@ -20,7 +20,7 @@ export function pidAlive(pid, probe = process.kill) {
 
 export function readJson(file, fallback) {
   try {
-    return JSON.parse(readFileSync(file, "utf8"));
+    return JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
   } catch (err) {
     if (err.code === "ENOENT" && fallback !== undefined) return fallback;
     throw err;

@@ -14,6 +14,10 @@
    - *(Fase 2)* `node bin/aihaus-studio.mjs vault check-expiry --days 14`.
 5. **Backup de modelos:** quando a CLI usar um único provedor por sessão, envolva o disparo em um script wrapper que lê `~/.aihaus-agency/model-hierarchy.json`: ao detectar erro de cota (`quota_exhausted`), troca para o próximo provedor autorizado respeitando o piso `critical/xhigh` e retorna à posição `1` quando normalizar.
 
+## Vigia do host
+
+Agende uma única [coleta por host](../../docs/ROUTINES-AND-GOVERNANCE.md#coleta-do-vigia) a cada 15 min, com timeout de 180 s. Execute `aihaus-studio watchdog --collect --profile "<perfil.json>" --state-file "<privado>/watchdog-state.json" --precheck`. Somente a saída 0 deve acordar o agente para ler `last_alerts`. Sem Orca, os sinais do host continuam disponíveis. Deixe `--collect` fora dos Vigias por projeto.
+
 ## Vault local na CLI
 - Nunca leia `~/.aihaus-vault/vault.enc.json` com o agente.
 - Injete apenas o necessário no comando autorizado:

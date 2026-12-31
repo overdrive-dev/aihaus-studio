@@ -3,7 +3,8 @@
  * In dry-run mode, evaluates strictly read-only without persisting changes.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, statfsSync } from "node:fs";
+import { readJson, withFileLock, writeJsonAtomic } from "./state-file.mjs";
 import path from "node:path";
 import { listLinkedWorktrees } from "./gates.mjs";
 
@@ -244,66 +245,191 @@ function evaluateCapacity(cap, nowMs, prevHistory) {
   return { alerts, nextHistory };
 }
 
+const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const timestamp = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
+
+// Valide uma cópia para a avaliação. Os blocos manuais continuam com o autor original.
+function checkedState(data, invalid) {
+  const copy = { ...data };
+  for (const [block, keys] of Object.entries({
+    flow_watch: ["targets"], hygiene_watch: ["tasks", "worktrees", "chats"], capacity_watch: ["pools", "pipelines"],
+  })) {
+    if (data[block] === undefined) continue;
+    if (!record(data[block])) { invalid(); delete copy[block]; continue; }
+    copy[block] = { ...data[block] };
+    for (const key of keys) {
+      const list = data[block][key];
+      if (list === undefined) continue;
+      if (!Array.isArray(list)) { invalid(); delete copy[block][key]; continue; }
+      copy[block][key] = list.filter((item) => {
+        const valid = record(item) && (item.blocked_since == null || timestamp(item.blocked_since)) &&
+          (item.free_since == null || timestamp(item.free_since)) &&
+          (item.dependencies == null || Array.isArray(item.dependencies)) &&
+          (item.auto_queue_assignees == null || Array.isArray(item.auto_queue_assignees)) &&
+          (item.queue_items == null || (Array.isArray(item.queue_items) && item.queue_items.every(record)));
+        if (!valid) invalid();
+        return valid;
+      });
+    }
+  }
+  for (const key of ["alert_history", "capacity_alert_history"]) {
+    if (data[key] === undefined) continue;
+    if (!record(data[key])) { invalid(); delete copy[key]; continue; }
+    copy[key] = Object.fromEntries(Object.entries(data[key]).filter(([, entry]) => {
+      const valid = timestamp(entry?.emitted_at) && typeof entry?.fingerprint === "string";
+      if (!valid) invalid();
+      return valid;
+    }));
+  }
+  for (const key of ["observed_history", "last_alerts"]) {
+    if (data[key] === undefined) continue;
+    if (!Array.isArray(data[key]) || !data[key].every(record)) {
+      invalid();
+      copy[key] = Array.isArray(data[key]) ? data[key].filter(record) : [];
+    }
+  }
+  if (data.observed !== undefined && !record(data.observed?.sources)) { invalid(); delete copy.observed; }
+  return copy;
+}
+
+function observedAlerts(observed, previous, now, invalid) {
+  const { host, orca, limits, sources } = observed;
+  const alerts = [];
+  function alert(rule_id, target_id, extra = {}, identity = []) {
+    alerts.push({ domain: "observed", rule_id, target_id, autonomy_action: "notify_po_sm",
+      fingerprint: sha256([rule_id, target_id, ...identity]), ...extra });
+  }
+  for (const name of new Set([...Object.keys(sources), "worktrees", "workers", "bots", "items", "reads", "disk"])) {
+    let last = previous?.sources?.[name];
+    if (last !== undefined && (!record(last) || (last.last_ok_at !== null && !timestamp(last.last_ok_at)) ||
+        !Number.isSafeInteger(last.consecutive_failures) || last.consecutive_failures < 0)) {
+      invalid();
+      last = undefined;
+    }
+    const source = sources[name];
+    if (!source) {
+      if (last) sources[name] = { ...last, consulted: false };
+      continue;
+    }
+    if (source.consulted === false) continue;
+    const ok = source.status === "ok";
+    source.code ??= null;
+    source.last_ok_at = ok ? observed.collected_at : last?.last_ok_at ?? null;
+    source.consecutive_failures = ok || source.code === "read_limit" ? 0 : (last?.consecutive_failures ?? 0) + 1;
+    if (name !== "docker" && source.last_ok_at && source.consecutive_failures >= 3) {
+      alert("collector_degraded", name, { code: source.code });
+    }
+  }
+  for (const disk of host.disks) {
+    if (disk.reason === "disk_low") alert("disk_low", disk.project_id, { free_bytes: disk.free_bytes, min_free_gb: disk.min_free_gb });
+  }
+  for (const h of host.holds ?? []) {
+    if (h.status === "active" && h.reason === "capacity_high" && now - Date.parse(h.created_at) >= 3600000 &&
+        (host.queue_wait_minutes >= 60 || h.waiting.some((w) => now - Date.parse(w.since) >= 3600000))) {
+      alert("capacity_stuck", h.id, { baseline: host.heavy_running === 0 }, [h.created_at]);
+    }
+    if (["recovered", "expired"].includes(h.status)) {
+      for (const w of h.waiting) alert("hold_" + h.status, h.id + "/" + w.id, { hold_id: h.id, session: w.id }, [h.created_at]);
+    }
+  }
+  for (const a of orca.agents ?? []) {
+    if (a.failed_at !== null) alert("agent_failed", a.id, { bot: a.bot }, [a.failed_at]);
+    if (a.state === "working" && !a.monitoring && now - a.updated_at >= limits.worker_silent_minutes * (a.busy ? 2 : 1) * 60000) {
+      alert("worker_silent", a.id, { bot: a.bot, updated_at: a.updated_at });
+    }
+  }
+  for (const dispatch of orca.exited_workers ?? []) alert("worker_exited", dispatch);
+  const idle = orca.idle_worktrees ?? [];
+  if (idle.length >= 3 || idle.some((w) => w.at_limit)) {
+    alert("idle_worktrees", "host", { owner: "Tech Lead", autonomy_action: "p02", worktrees: idle });
+  }
+  for (const item of orca.waiting_items ?? []) {
+    if (now - item.since >= limits.waiting_item_hours * 3600000) alert("waiting_item", item.id, { bot: item.bot, since: item.since });
+  }
+  for (const c of orca.decision_candidates ?? []) {
+    alert("decision_candidate", c.id, { bot: c.bot, autonomy_action: "review", confidence: "low" }, [c.updated_at]);
+  }
+  return alerts;
+}
+
+function compact({ collected_at, host, orca }) {
+  const { cpu_percent, cpu_window_seconds, ram_percent, capacity, heavy_running, heavy_queued,
+    queue_wait_minutes, heavy_observed, containers_running } = host;
+  return { collected_at, cpu_percent, cpu_window_seconds, ram_percent, capacity, heavy_running, heavy_queued,
+    queue_wait_minutes, heavy_observed, containers_running, workers_active: orca.workers_active };
+}
+
 export function runWatchdog({
-  stateFile = null,
-  snapshot = null,
-  cooldownMinutes = 60,
-  now = new Date().toISOString(),
-  dryRun = false,
+  stateFile = null, snapshot = null, observed = null, cooldownMinutes = 60,
+  now = observed?.collected_at ?? new Date().toISOString(), dryRun = false,
 } = {}) {
   const nowMs = parseMs(now);
   const absState = stateFile ? path.resolve(stateFile) : null;
-  const data = snapshot ?? (absState && existsSync(absState) ? JSON.parse(readFileSync(absState, "utf8")) : {});
-  const prevHistory = data.alert_history ?? {};
-  const prevCapHistory = data.capacity_alert_history ?? {};
-
-  const rawAlerts = [
-    ...evaluateFlow(data.flow_watch, nowMs),
-    ...evaluateHygiene(data.hygiene_watch),
-  ];
-
-  const alerts = [];
-  const suppressed = [];
-  const nextHistory = {};
-
-  for (const a of rawAlerts) {
-    const key = `${a.rule_id}/${a.target_id}`;
-    const prev = prevHistory[key];
-    if (prev?.fingerprint === a.fingerprint && (nowMs - parseMs(prev.emitted_at)) < cooldownMinutes * 60_000) {
-      suppressed.push({ ...a, suppressed_by_cooldown: true });
-      nextHistory[key] = prev;
-    } else {
-      alerts.push(a);
-      nextHistory[key] = { fingerprint: a.fingerprint, emitted_at: new Date(nowMs).toISOString() };
+  const persist = !dryRun && absState !== null;
+  const evaluate = () => {
+    let data;
+    let corrupt = false;
+    try {
+      data = snapshot ?? (absState ? readJson(absState, {}) : {});
+      if (!data || typeof data !== "object" || Array.isArray(data)) throw new SyntaxError("Estado inválido.");
+    } catch (err) {
+      if (!observed || !(err instanceof SyntaxError) || snapshot || !absState) throw err;
+      if (persist) renameSync(absState, absState + ".corrupt-" + nowMs);
+      data = {};
+      corrupt = true;
     }
-  }
+    const invalid = () => { corrupt = true; };
+    const state = observed ? checkedState(data, invalid) : data;
+    const rawAlerts = [
+      ...evaluateFlow(state.flow_watch, nowMs),
+      ...evaluateHygiene(state.hygiene_watch),
+      ...(observed ? observedAlerts(observed, state.observed, nowMs, invalid) : []),
+    ];
+    if (corrupt) rawAlerts.push({ domain: "watchdog", rule_id: "state_corrupt", target_id: "watchdog",
+      autonomy_action: "notify_po_sm", fingerprint: sha256(["state_corrupt"]) });
 
-  const capRes = evaluateCapacity(data.capacity_watch, nowMs, prevCapHistory);
-  alerts.push(...capRes.alerts);
-
-  const shouldPersist = !dryRun && absState !== null;
-  if (shouldPersist) {
-    const updated = {
-      ...data,
-      alert_history: nextHistory,
-      capacity_alert_history: capRes.nextHistory,
-      last_checked_at: new Date(nowMs).toISOString(),
+    const alerts = [];
+    const suppressed = [];
+    const nextHistory = {};
+    for (const [key, prev] of Object.entries(observed ? state.alert_history ?? {} : {})) {
+      if (/^(agent_failed|decision_candidate)\//.test(key) || nowMs - parseMs(prev.emitted_at) < cooldownMinutes * 60000) {
+        nextHistory[key] = prev;
+      }
+    }
+    for (const a of rawAlerts) {
+      const key = a.rule_id + "/" + a.target_id;
+      const prev = observed ? nextHistory[key] : state.alert_history?.[key];
+      if (prev?.fingerprint === a.fingerprint && (observed || nowMs - parseMs(prev.emitted_at) < cooldownMinutes * 60000)) {
+        suppressed.push({ ...a, suppressed_by_cooldown: true });
+        nextHistory[key] = prev;
+      } else {
+        alerts.push(a);
+        nextHistory[key] = { fingerprint: a.fingerprint, emitted_at: new Date(nowMs).toISOString() };
+      }
+    }
+    const capRes = evaluateCapacity(state.capacity_watch, nowMs, state.capacity_alert_history ?? {});
+    alerts.push(...capRes.alerts);
+    const checked_at = new Date(nowMs).toISOString();
+    if (persist) {
+      if (observed) {
+        data.observed = observed;
+        data.observed_history = [...(state.observed_history ?? []).slice(-95), compact(observed)];
+        data.last_alerts = alerts.length ? alerts : state.last_alerts ?? [];
+      }
+      writeJsonAtomic(absState, { ...data, alert_history: nextHistory, capacity_alert_history: capRes.nextHistory,
+        last_checked_at: checked_at });
+    }
+    const degraded = observed && Object.entries(observed.sources).some(([name, s]) =>
+      name !== "docker" && s.consulted !== false && s.status !== "ok");
+    return {
+      ok: alerts.length === 0 && !degraded,
+      status: alerts.length ? "alerts_emitted" : degraded ? "degraded" : "clean",
+      checked_at, dry_run: Boolean(dryRun), persisted: persist,
+      alert_count: alerts.length, suppressed_count: suppressed.length, alerts, suppressed,
+      ...(observed ? { observed } : {}), model_calls: 0, network_calls: 0,
     };
-    mkdirSync(path.dirname(absState), { recursive: true });
-    writeFileSync(absState, JSON.stringify(updated, null, 2) + "\n", "utf8");
-  }
-
-  return {
-    ok: alerts.length === 0,
-    status: alerts.length === 0 ? "clean" : "alerts_emitted",
-    checked_at: new Date(nowMs).toISOString(),
-    dry_run: Boolean(dryRun),
-    persisted: shouldPersist,
-    alert_count: alerts.length,
-    suppressed_count: suppressed.length,
-    alerts,
-    suppressed,
-    model_calls: 0,
-    network_calls: 0,
   };
+  if (!persist) return evaluate();
+  mkdirSync(path.dirname(absState), { recursive: true });
+  return withFileLock(absState + ".lock", evaluate);
 }

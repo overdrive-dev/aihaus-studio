@@ -114,7 +114,7 @@ export function checkResources({ stateFile, statfs }) {
   return results;
 }
 
-export function recheckHolds(state, now, { limits, usage, counts, resources, working = [] }) {
+export function recheckHolds(state, now, { limits, usage, counts, resources, working = [], createCapacity = true }) {
   refreshHolds(state, now);
   for (const h of state.holds ?? []) {
     if (working.length) h.waiting = h.waiting.filter((w) => !working.includes(w.session));
@@ -145,7 +145,7 @@ export function recheckHolds(state, now, { limits, usage, counts, resources, wor
       h.released_at = iso(now);
     }
   }
-  if (usage.high && !state.holds?.some((h) => h.reason === "capacity_high" && h.status === "active")) {
+  if (createCapacity && usage.high && !state.holds?.some((h) => h.reason === "capacity_high" && h.status === "active")) {
     setHold(state, { reason: "capacity_high", metric: usage.high }, now, limits);
   }
   return state.holds ?? [];

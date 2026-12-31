@@ -12,6 +12,10 @@
     "worker_cost": { "cpu": 5, "ram": 4 },
     "max_heavy_tests": null,
     "max_workers": null,
+    "worker_silent_minutes": 25,
+    "waiting_item_hours": 4,
+    "idle_worktree_minutes": 120,
+    "orca_command": null,
     "state_file": "host-state.json"
   },
   "vault_dir": "~/.aihaus-vault",
