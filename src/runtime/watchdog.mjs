@@ -370,10 +370,11 @@ const once = (rule) => rule === "agent_failed" || rule === "decision_candidate";
 const owners = new Set(["Tech Lead", "Scrum Master", "PO + Scrum Master", "Scrum Master + PO", "Titular (Needs you)", "Tech Lead + PO"]);
 
 // O precheck não sabe se houve entrega. Preserve a hora original até a leitura do agente.
-function recentAlerts(state, alerts, nowMs, checked_at) {
+function recentAlerts(state, alerts, nowMs, checked_at, scheduled) {
   const recent = [];
   for (const a of Array.isArray(state.last_alerts) ? state.last_alerts : []) {
     if (!record(a)) continue;
+    if (a.rule_id === "waiting_item" && scheduled.has(a.target_id)) continue;
     const key = a.rule_id + "/" + a.target_id;
     const emitted_at = a.emitted_at ?? state.alert_history?.[key]?.emitted_at ??
       state.capacity_alert_history?.[key]?.emitted_at ?? state.last_checked_at;
@@ -429,7 +430,8 @@ export function runWatchdog({
     const nextHistory = {};
     for (const [key, prev] of Object.entries(state.alert_history ?? {})) {
       const rule = key.split("/", 1)[0];
-      if (once(rule) || ((observed || rule === "state_corrupt") && nowMs - Date.parse(prev?.emitted_at) < cooldownMinutes * 60000)) {
+      if (once(rule) || ((observed || rule === "state_corrupt" || rule === "waiting_item") &&
+          nowMs - Date.parse(prev?.emitted_at) < cooldownMinutes * 60000)) {
         nextHistory[key] = prev;
       }
     }
@@ -452,7 +454,7 @@ export function runWatchdog({
         data.observed = observed;
         data.observed_history = [...(state.observed_history ?? []).slice(-95), compact(observed)];
       }
-      const last_alerts = recentAlerts(state, alerts, nowMs, checked_at);
+      const last_alerts = recentAlerts(state, alerts, nowMs, checked_at, new Set(observed?.orca.scheduled_item_ids));
       writeJsonAtomic(absState, { ...data, last_alerts, alert_history: nextHistory, capacity_alert_history: capRes.nextHistory,
         last_checked_at: checked_at });
     }

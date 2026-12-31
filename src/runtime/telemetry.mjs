@@ -131,7 +131,7 @@ function inventory(trees, projects, now, limits, sources) {
   return { agents, idle_worktrees: idle };
 }
 
-function collectOrca({ input, read, command, sources, now, projects, limits, pending }) {
+function collectOrca({ input, read, command, sources, now, projects, limits, pending, reminders }) {
   const result = { workers_active: null, exited_workers: null, agents: null, idle_worktrees: null,
     waiting_items: null, decision_candidates: null, skipped_reads: null };
   function query(key, args, raw) {
@@ -206,6 +206,11 @@ function collectOrca({ input, read, command, sources, now, projects, limits, pen
         else if (item.chat?.id != null) complete = false;
         if (item.status !== "waiting") continue;
         if (!time(item.lastActivityAt) || (item.snoozedUntil != null && !time(item.snoozedUntil))) { complete = false; continue; }
+        for (const link of Array.isArray(item.links) ? item.links : []) {
+          if (link?.kind === "automation" && link.active === true && time(link.wakesAt)) {
+            reminders.push({ id: item.uid, wakesAt: link.wakesAt });
+          }
+        }
         if (item.snoozedUntil > now) continue;
         const since = Math.max(item.lastActivityAt, time(item.wait?.at) ? item.wait.at : 0);
         waiting.push({ id: item.uid, bot: name, since });
@@ -392,7 +397,8 @@ export function collectTelemetry({
       if (Array.isArray(saved)) pending = saved.filter(id);
     } catch { /* O Vigia trata corrupção sob a trava ao persistir. */ }
   }
-  const orca = collectOrca({ input, read, command, sources, now: now(), projects, limits, pending });
+  const reminders = [];
+  const orca = collectOrca({ input, read, command, sources, now: now(), projects, limits, pending, reminders });
   orca.pending_reads ??= pending;
   const current = sample(1);
   const host = collectHost({ input, stateFile, dryRun, limits, sources, orca, first, current, now, statfs, isAlive, delay, sample });
@@ -403,8 +409,16 @@ export function collectTelemetry({
   sources.cpu = { status: host.cpu_percent === null ? "unavailable" : "ok" };
   const ram_free_gb = ram_total_gb === null ? null : ram_total_gb * (100 - host.ram_percent) / 100;
   const { orca_command, state_file, ...publicLimits } = limits;
+  // Um lembrete pode vencer durante as consultas ou a janela de medição do host.
+  const collectedAt = now();
+  const scheduled = new Set(reminders.filter((r) => r.wakesAt > collectedAt).map((r) => r.id));
+  if (scheduled.size) {
+    if (orca.waiting_items) orca.waiting_items = orca.waiting_items.filter((item) => !scheduled.has(item.id));
+    // Só uma leitura completa pode cancelar avisos pendentes de rodadas anteriores.
+    if (sources.items.status === "ok" && sources.bots.status === "ok") orca.scheduled_item_ids = [...scheduled];
+  }
   return {
-    collected_at: new Date(now()).toISOString(),
+    collected_at: new Date(collectedAt).toISOString(),
     limits: { ...publicLimits, source: profile.host_limits ? "profile" : "default" }, sources,
     host: { ...host, ram_total_gb, ram_free_gb, disks, containers_running, heavy_observed }, orca,
   };

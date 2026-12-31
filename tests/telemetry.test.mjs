@@ -321,6 +321,81 @@ test("waiting, adiamento, Needs you, janela de decisão, última frase e limite 
   assert.equal(check(input).observed.orca.decision_candidates.length, 15);
 });
 
+const reminder = { kind: "automation", ref: "example", name: "Lembrete", active: true, wakesAt: ms + 1 };
+const waitingItem = { uid: "item", status: "waiting", lastActivityAt: ago(360), wait: { at: ago(240) } };
+
+test("waiting_item respeita qualquer lembrete ativo até o despertar e mantém a idade da espera", () => {
+  const input = clean();
+  const links = [null, { ...reminder, kind: "pr" }, reminder, { ...reminder, wakesAt: ms }];
+  bot(input, "sample", [agent("linked", 40, { state: "done" }), agent("other", 40, { state: "done" })],
+    [{ ...waitingItem, chat: { id: "linked" }, links }]);
+  input.reads.other = { result: { entries: [{ role: "assistant", text: "Autoriza?" }] } };
+  const before = check(input);
+  assert.deepEqual(rules(before), ["decision_candidate"]);
+  assert.equal(before.alerts[0].target_id, "other");
+  assert.equal(before.observed.sources.items.status, "ok");
+  assert.equal(before.observed.sources.reads.status, "ok");
+  for (const offset of [0, 1, 86400000]) {
+    const observed = collectTelemetry({ input, now: () => reminder.wakesAt + offset });
+    const [alert] = runWatchdog({ observed }).alerts;
+    assert.equal(alert.rule_id, "waiting_item");
+    assert.equal(alert.since, waitingItem.wait.at);
+  }
+});
+
+test("waiting_item volta se o lembrete vencer durante a coleta", (t) => {
+  const { opts, input } = liveCollection(t, { held: false });
+  input.items.sample.result.items.push({ ...waitingItem, links: [reminder] });
+  const observed = collectTelemetry(opts);
+  assert.ok(Date.parse(observed.collected_at) > reminder.wakesAt);
+  assert.deepEqual(rules(runWatchdog({ observed })), ["waiting_item"]);
+});
+
+test("waiting_item ignora vínculos inválidos, encerrados ou de outro tipo sem degradar a fonte", () => {
+  const input = clean();
+  const item = { ...waitingItem };
+  bot(input, "sample", [], [item]);
+  for (const links of [undefined, null, reminder, [], [null], [{ kind: "automation", active: false }],
+    [{ ...reminder, active: false }], [{ ...reminder, active: 1 }], [{ ...reminder, kind: "dispatch" }],
+    [{ ...reminder, kind: "pr" }], ...[undefined, null, -1, NaN, Infinity, ms + 0.5, String(ms + 1), ms - 1]
+      .map((wakesAt) => [{ ...reminder, wakesAt }])]) {
+    item.links = links;
+    const result = check(input);
+    assert.deepEqual(rules(result), ["waiting_item"]);
+    assert.equal(result.observed.sources.items.status, "ok");
+  }
+});
+
+test("waiting_item retira só o aviso agendado após leitura completa e conta 60 min da emissão real", (t) => {
+  const { stateFile } = files(t);
+  const input = clean();
+  const item = { ...waitingItem };
+  bot(input, "sample", [], [item, { ...waitingItem, uid: "other" }]);
+  const run = (elapsed) => runWatchdog({ stateFile, observed: collectTelemetry({ input, now: () => ago(-elapsed) }) });
+  assert.deepEqual(rules(run(0)), ["waiting_item", "waiting_item"]);
+  const original = readJson(stateFile);
+  item.links = [{ ...reminder, wakesAt: ago(-45) }];
+  const listing = input.items.sample;
+  delete input.items.sample;
+  run(5);
+  assert.deepEqual(readJson(stateFile).last_alerts, original.last_alerts);
+  input.items.sample = listing;
+  listing.result.truncated = true;
+  assert.equal(run(10).observed.sources.items.status, "partial");
+  assert.deepEqual(readJson(stateFile).last_alerts, original.last_alerts);
+  listing.result.truncated = false;
+  assert.equal(run(15).status, "clean");
+  assert.deepEqual(readJson(stateFile).last_alerts, [original.last_alerts[1]]);
+  assert.deepEqual(readJson(stateFile).alert_history, original.alert_history);
+  runWatchdog({ stateFile, now: iso(-30) });
+  assert.equal(run(45).suppressed_count, 2);
+  assert.equal(run(59).alert_count, 0);
+  assert.deepEqual(run(60).alerts.map((a) => a.target_id), ["item", "other"]);
+  item.links = [{ ...reminder, wakesAt: ago(-150) }];
+  assert.equal(run(125).alerts[0].target_id, "other");
+  assert.deepEqual(run(150).alerts.map((a) => a.target_id), ["item"]);
+});
+
 test("processos nos três sistemas contam só a raiz e excluem MCP, shells e o coletor", () => {
   const rows = [[1, 0, "node vitest"], ...Array.from({ length: 8 }, (_, i) => [i + 2, 1, "node vitest worker"]),
     [10, 0, "node playwright-mcp"], [11, 0, "node cli watchdog --collect --profile vitest"],
