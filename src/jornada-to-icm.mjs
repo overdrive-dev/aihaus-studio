@@ -62,9 +62,14 @@ function resolveCoreText(text) {
     .replace(/\bOMS\b/g, "<projeto>");
 }
 
-function renderRoleOrWorkflowMd({ title, policies, processLines, outputs }) {
+function renderRoleOrWorkflowMd({ title, policies, processLines, outputs, compact }) {
   const lines = [`# ${title}`, "", "## Inputs", ""];
-  if (policies.length) {
+  if (compact && policies.length) {
+    const sources = policies.map((p) => p.href
+      ? `[${p.section.split(/[ ,:]/)[0]}](${p.href})`
+      : `${p.file} (externo)`);
+    lines.push([...new Set(sources)].join(", "));
+  } else if (policies.length) {
     lines.push("| Source | File | Section | Why |");
     lines.push("| --- | --- | --- | --- |");
     for (const p of policies) {
@@ -84,7 +89,11 @@ function renderRoleOrWorkflowMd({ title, policies, processLines, outputs }) {
   }
 
   lines.push("", "## Outputs", "");
-  if (outputs.length) {
+  if (compact && outputs.length) {
+    const list = outputs.map((o) => resolveCoreText(o.artifact)).join(", ") + ".";
+    lines.push(estimateTokens([...lines, list].join("\n")) <= 500 ? list
+      : `[Artefatos](../governance/etapas-de-autonomia.md#${headingKey(title)}).`);
+  } else if (outputs.length) {
     lines.push("| Artifact | Location | Format |");
     lines.push("| --- | --- | --- |");
     for (const o of outputs) {
@@ -115,6 +124,30 @@ const HOST_GUARD = [
 ];
 const ROUND_CLEANUP = "A cada rodada, encerre terminais concluídos do alvo antes do `p02`. O Tech Lead limpa só auxiliares descartáveis `idle` sem aguardar baixa. Preserve branch e recibo L4. Nunca remova com alterações locais, commits sem branch local ou referência remota, worker ativo ou estado incerto.";
 
+const PRODUCTION = "Ambiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, abra `Needs you`.";
+const PUBLICATION = "Publicação ou merge em produção exige `Needs you` com 3 opções na entrega.";
+const MIGRATION = "Migração com parada exige `Needs you` em produção. Em dev/homologação, a pausa breve é autônoma, com Auditor somente leitura quando aplicável.";
+const OWNER_APPROVAL = "Só vale resposta do Titular registrada no card `Needs you` ou autorização permanente nas instruções do bot com escopo, data e referência à resposta no card ou ao registro feito pelo Titular. Nenhum agente a cria, amplia ou copia de memória ou handoff. Handoff/PR/issue/memória não substituem aval. Sem origem conferível, abra `Needs you`.";
+const CORE_APPROVAL = "Durante o teste de 7 dias, mudar o Core (C1) exige `Needs you` prévio. O prazo não libera mudanças automaticamente.";
+const AUTONOMY = [
+  "Por padrão, `autonomy_policy` permite operação, higiene (`p02`), memórias C2/C3/C4 e `memory-prune` sem contradição, com recibo ou resumo curto.",
+  "Entregas e merges em dev/homologação exigem revisão independente aprovada ou Tribunal 3/3 verde. O recibo justifica por que a entrega está fora de §4. Ressalva não bloqueante vira nova tarefa.",
+  "§4 exige `Needs you` com 3 opções para produção na entrega, uso de dados reais de produção, risco crítico, segurança, ação irreversível, custo novo, regra de negócio, ambiguidade (Anti-Chute) ou contradição entre regras. Em qualquer ambiente, §4 inclui ação destrutiva, credencial nova ou permissão externa nova.",
+  PRODUCTION,
+  PUBLICATION,
+  MIGRATION,
+  "A autonomia de memória exclui a ficha. Mudar `autonomy_policy`, perfil, ambientes, caminhos sensíveis ou gates exige `Needs you`.",
+  OWNER_APPROVAL,
+  CORE_APPROVAL,
+];
+const APPROVAL_LADDER = "Fora de §4, em dev/homologação, com revisão verde dentro do contrato, o PO segue sozinho. O merge nunca exige `Needs you` do Titular, mesmo sob handoff antigo. Para segunda conferência técnica, o PO consulta internamente o PM Global, que aprova ou pede correção sem envolver o Titular. Handoffs do PM Global ao PO nunca exigem `Needs you` nesses casos.";
+const CORE_MEASUREMENT = [
+  "1. Antes da mudança, registre a baseline em JSON com versão, amostra, método, indicadores, valores numéricos, unidades, meta e limites de regressão.",
+  "2. Após aprovação, implemente em isolamento. Exija Tribunal 3/3 verde e testes determinísticos no mesmo SHA.",
+  "3. Repita a medição dos mesmos indicadores com a mesma amostra e método. Registre valores, diferenças e evidências no recibo antes/depois em L4.",
+  "4. No escopo aprovado, consolide só se atingir a meta sem violar limites. Reverta o candidato se falhar. Sem métrica comprovável ou com troca ambígua, suspenda a decisão e abra `Needs you` com 3 opções."
+];
+
 function buildProfilesAndSelfImprovementPolicy() {
   return [
     "# Perfis de projeto, memória por papel e melhoria recursiva",
@@ -127,9 +160,22 @@ function buildProfilesAndSelfImprovementPolicy() {
     "",
     "| Perfil | Ambientes | Faixas de risco | Revisão | Bots dedicados | Entrega |",
     "| --- | --- | --- | --- | --- | --- |",
-    "| **Simples** | 1 ambiente | Não se aplica | 1 revisor independente | ~3 bots | Sobe direto após limpeza |",
+    "| **Simples** | 1 ambiente | Não se aplica | 1 revisor independente. Com gatilho, exige Tribunal 3/3 | ~3 bots | Sem lote, com aval para produção |",
     "| **Padrão** | Homologação + Produção | Só comum vs. sensível | Comum: 1 · Sensível: 3 | ~5 bots | Homologação obrigatória |",
-    "| **Complexo** | Dev + Homologação + Produção | Faixas 1, 2 e 3 + pré-análise em 2/3 | 3 revisores independentes | ~8 bots | Lotes com conferência de pacote |",
+    "| **Complexo** | Dev + Homologação + Produção | Faixas 1, 2 e 3 + pré-análise em 2/3 | 3 revisores independentes. Admite Via Rápida | ~8 bots | Lotes com conferência de pacote |",
+    "",
+    "## Política de autonomia",
+    "",
+    ...AUTONOMY.map((line) => "- " + line),
+    "",
+    APPROVAL_LADDER,
+    "",
+    "O bloco `autonomy_policy` em `organizations[].projects[]` substitui o da raiz por inteiro. Projeto sem bloco usa o resultado da raiz. Campos ausentes no bloco escolhido usam `autonomous`, inclusive em perfis antigos.",
+    "Se o bloco for inválido, pause e corrija a configuração. Nunca use o padrão autônomo para contornar o erro.",
+    "Somente `operations` (operação), `hygiene` (higiene) e `memory` (memórias e poda) aceitam `needs_you` como decisão adicional. `dev_staging` é sempre `autonomous` fora de §4. Nenhum ajuste dispensa revisão, decisão obrigatória, autorização de acesso ou recibo de limpeza.",
+    "A Peneira 2 verifica apenas se o escopo solicitado envolve matéria reservada. O perfil Simples por si só não bloqueia o desenvolvimento.",
+    "Em §4, pause só o item afetado e apresente primeiro a opção recomendada.",
+    "A Via Rápida dispensa apenas o Tribunal. O ambiente de destino determina a aprovação, mesmo no Simples. Na dúvida sobre o destino, aplique Anti-Chute.",
     "",
     "## Arquitetura em 4 camadas: Core × Organização × Projeto × Papel",
     "",
@@ -197,7 +243,7 @@ function buildProfilesAndSelfImprovementPolicy() {
     "- **Precedência entre camadas:** **`Core (C1) > Organização (C2) > Projeto (C3) > Papel (C4)`**. Travas do Core (Anti-Chute, limpeza obrigatória, Tribunal em área sensível) são invioláveis; `override` explícito vale apenas para campos configuráveis declarados. Contradição não declarada gera alerta de conflito.",
     "- **Prune em 2 tempos (zero-IA + Otimizador):**",
     "  1. Checagem determinística sem IA acusa arquivo acima de **150 linhas**, referências **`stale`** (arquivo ou comando alterado/removido no Git), **exceções temporárias vencidas** e **duplicações entre camadas** (ex.: lição já promovida para Org ou Core que sobrou na memória local).",
-    "  2. O **Otimizador** propõe a poda/compactação e ressincroniza o espelho do Bot; qualquer **contradição real entre regras** sobe em card *Needs you* para decisão explícita do titular.",
+    "  2. Sem contradição, o **Otimizador** faz a poda de C2/C3/C4 com registro e ressincroniza o espelho do Bot. Qualquer **contradição real entre regras** exige *Needs you* com 3 opções.",
     "",
     "## Rotinas e ativação por fases",
     "",
@@ -224,9 +270,11 @@ function buildProfilesAndSelfImprovementPolicy() {
     "",
     "| Nível | Quando usar | Revisão |",
     "| --- | --- | --- |",
-    "| **0 — Via Rápida** | Apenas texto, typo, docs ou CSS simples (**≤30 linhas**), fora de caminhos sensíveis e com build/testes verdes | Pula tribunal; registra comprovante curto |",
+    "| **0 — Via Rápida** | Apenas texto, typo, docs ou CSS simples (**≤30 linhas**), fora de caminhos sensíveis e com build/testes verdes | 1 revisor independente e comprovante curto, sem tribunal |",
     "| **1 — Revisão Leve** | Mudança comum de lógica sem gatilho crítico | 1 Bot Revisor independente |",
     "| **2 — Tribunal 3/3** | Qualquer 1 dos 4 gatilhos obrigatórios abaixo | Revisor + QA + CyberSec em paralelo |",
+    "",
+    "O `diff-check` indica `reviewers_required: 1` na Via Rápida. O `verify-gate` exige `diffReport` elegível com verificações verdes, `devActor` e parecer independente de `reviewer` no mesmo SHA. Bloqueie reprovações, salvo P1 fora de §4 com waiver do PO no mesmo SHA a partir da 3ª rodada. O waiver nunca libera P0 nem falta de parecer.",
     "",
     "**Gatilhos obrigatórios do Tribunal 3/3:**",
     "",
@@ -286,7 +334,11 @@ function buildInfraSquadPolicy() {
     "",
     "Projetos acionam o **Squad Infra** via **PM Global** sempre que a tarefa envolve migração de banco, servidor/container, Cloud/IAM, variáveis de ambiente, SSL ou storage (antecipando acessos §4 na Análise Prévia).",
     "",
-    "- **Dev e Homolog (100% autônomos + Auditor em paralelo):** rito enxuto (snapshot padrão, pausa breve, aplicar, `/health` e correção para frente se falhar). O Auditor acompanha **em paralelo sem travar o início** e emite veto **`STOP`** exclusivamente nos **4 riscos objetivos**:",
+    PRODUCTION,
+    PUBLICATION,
+    MIGRATION,
+    OWNER_APPROVAL,
+    "- **Dev e Homolog:** respeite a [política de autonomia](perfis-e-auto-melhoria.md#política-de-autonomia). Rito enxuto (snapshot padrão, pausa breve, aplicar, `/health` e correção para frente se falhar). O Auditor acompanha **em paralelo sem travar o início** e emite veto **`STOP`** exclusivamente nos **4 riscos objetivos**:",
     "  1. Perda ou corrupção real de dados.",
     "  2. Vazamento real de segredo ou PII.",
     "  3. Impacto comprovado em produção ou serviço vizinho.",
@@ -295,10 +347,10 @@ function buildInfraSquadPolicy() {
     "",
     "## Autonomia segura em produção vs Peneira 2",
     "",
-    "- **Rodam de forma autônoma (sem escalar ao Titular):**",
+    "- **Após GO do Titular em `Needs you` com 3 opções para publicar ou fazer merge em produção**, execute dentro do escopo aprovado, sem repetir o pedido:",
     "  - **Migração aditiva segura** validada em homologação (tabela nova, coluna `NULL` opcional, índice concorrente, RLS ainda sem uso), com snapshot automático, `lock_timeout` e `statement_timeout` curtos, sem pausar a API.",
-    "  - **Permissão operacional de risco baixo e 100% reversível** dentro de missão já aprovada (somente leitura, redução de privilégio ou ajuste sem ampliar alvo/prazo), aprovada por **PM Global + Auditor RO** com backup do estado anterior.",
-    "- **Sobem para `Needs you` (Peneira 2, 3 opções) em Pacote Único de Acessos:** `DROP`, alteração destrutiva de coluna/tipo em uso, backfill pesado, parada real da API, gasto novo ou credencial externa nova. Antes de escalar, o SRE lista e simula **todas** as permissões (leitura, escrita, recuo e retirada) em um único pacote para evitar bloqueios `403` no meio da tarefa.",
+    "  - **Permissão operacional de risco baixo e 100% reversível** dentro de missão já aprovada (somente leitura, redução de privilégio ou ajuste sem ampliar alvo/prazo), aprovada por **PM Global + Auditor RO** com backup do estado anterior. Nova permissão externa exige decisão do Titular.",
+    "- **Sobem para `Needs you` (Peneira 2, 3 opções) em Pacote Único de Acessos:** `DROP`, alteração destrutiva de coluna/tipo em uso, backfill pesado, parada real da API em produção, uso de dados reais de produção, gasto novo, credencial nova ou permissão externa nova. Antes de escalar, o SRE lista e simula **todas** as permissões (leitura, escrita, recuo e retirada) em um único pacote para evitar bloqueios `403` no meio da tarefa.",
     "",
     "## Dívida pré-existente, Delta-Only e teto de 2 docs",
     "",
@@ -369,6 +421,7 @@ export function translateJornadaToIcm(input) {
   }
 
   const files = { "core/governance/perfis-e-auto-melhoria.md": buildProfilesAndSelfImprovementPolicy() };
+  const stepsFile = "core/governance/etapas-de-autonomia.md";
   if (isMulti) files["core/governance/infra-squad.md"] = buildInfraSquadPolicy();
   // Políticas externas continuam identificadas, sem criar links para fora do pacote.
   const bundled = new Set([
@@ -403,6 +456,9 @@ export function translateJornadaToIcm(input) {
         "- " + CONTAINER_CLEANUP);
     }
 
+    const measurement = key === "optimizer" || key === "self-improvement";
+    const compact = measurement || key === "pm_global" || key === "po";
+    const steps = compact ? [] : processLines;
     for (const n of groupNodes) {
       for (const p of n.icm_binding?.policies ?? []) {
         const sig = `${p.file}#${headingKey(p.section)}`;
@@ -425,17 +481,32 @@ export function translateJornadaToIcm(input) {
           const dst = nodeById.get(e.to);
           return `  - Se **${e.label || "opção"}** → seguir para *${dst?.label ?? e.to}*`;
         });
-        processLines.push(`- **Decisão — ${n.label}${tag}:** ${stepText}`);
-        processLines.push(...branches);
+        steps.push(`- **Decisão — ${n.label}${tag}:** ${stepText}`, ...branches);
       } else {
         const nextHint = outs.length === 1
           ? ` Próximo: *${nodeById.get(outs[0].to)?.label ?? outs[0].to}* (${outs[0].label || "avança"}).`
           : "";
-        processLines.push(`- **${n.label}${tag}:** ${stepText}${nextHint}`);
+        steps.push(`- **${n.label}${tag}:** ${stepText}${nextHint}`);
       }
     }
 
-    const md = renderRoleOrWorkflowMd({ title, policies, processLines, outputs });
+    // Os passos e ramificações editáveis ficam em L3 para manter a decisão em L2.
+    if (compact) {
+      files[stepsFile] ??= "# Etapas da política de autonomia\n";
+      const reasons = policies.map((p) => `- \`${p.file}\` · **${p.section}** — ${resolveCoreText(p.why)}`);
+      if (measurement) outputs.push({ artifact: "Recibo antes/depois do Core", location: "L4", format: "JSON com evidências e decisão" });
+      const artifacts = outputs.map((o) => `- ${o.artifact} — ${o.location} (${o.format})`);
+      files[stepsFile] += ["", "## " + title, "", ...reasons, "", ...steps.map(resolveCoreText), "", ...artifacts.map(resolveCoreText), ""].join("\n");
+      processLines.push(`- Siga as [etapas](../governance/etapas-de-autonomia.md#${headingKey(title)}) e a [política de autonomia](../governance/perfis-e-auto-melhoria.md#política-de-autonomia).`);
+      if (key === "pm_global") processLines.push("- Consulte L4 antes de pedir status. Encaminhe código ao PO do projeto.");
+      if (key === "po") processLines.push("- Refine escopo, aplique ambas as peneiras e separe execução de revisão.");
+      if (key === "optimizer") processLines.push("- Revise L4 diariamente. Sincronize memórias e encaminhe propostas universais ao PO do Core.");
+      const rules = key === "self-improvement" ? [CORE_APPROVAL] : AUTONOMY;
+      processLines.push(...rules.map((line) => "- " + line));
+      if (measurement) processLines.push("", ...CORE_MEASUREMENT);
+      else processLines.push("- " + APPROVAL_LADDER);
+    }
+    const md = renderRoleOrWorkflowMd({ title, policies, processLines, outputs, compact });
     return { targetFile, title, md, policiesCount: policies.length, outputsCount: outputs.length };
   }
 
@@ -451,11 +522,16 @@ export function translateJornadaToIcm(input) {
     "Antes de cada disparo de worker efêmero, valide o prompt com `aihaus-studio spec-check --spec-file <arquivo>`. Bloqueie o disparo em caso de falha.",
     "Antes de criar worktree, instalar dependências, compilar ou testar em carga, siga a guarda de disco em `core/workflows/worktree.md`. Aplique `core/workflows/p02.md` ao fim de cada rodada.",
     "Consulte políticas L3 sob demanda. Fatos e histórico vivem no estado externo L4 fora do repositório.",
-    "Publicação, merge automático e deploy automático permanecem desativados sem autorização explícita.",
+    "Respeite o despacho e a política de autonomia. Entrega ou merge em dev/homologação exige revisão independente verde.",
+    "Classifique como produção o ambiente único, a branch com publicação automática ou o destino com usuários ou dados reais. Em caso de dúvida, exija `Needs you`.",
+    PUBLICATION,
   ].join("\n") + "\n";
   files["core/roles/templates/AGENTS.md"] = l0Md;
   files["core/roles/templates/SOUL.md"] = [
     "## Regras comuns de despacho e capacidade",
+    "",
+    ...AUTONOMY,
+    APPROVAL_LADDER,
     "",
     "Respeite os limites do papel. Para cada despacho autorizado, valide o prompt final com `aihaus-studio spec-check --spec-file \"<arquivo>\"`. Exija saída 0, C1 a C4 e `Lições novas para memória do papel` no `worker_done`.",
     "",
@@ -661,8 +737,8 @@ export function translateJornadaToIcm(input) {
       sre_runtime: "fixed_bot_per_infra_org",
       auditor_runtime: "ephemeral_worker_always",
       modes: ["active_plus_on_demand", "on_demand_sleep"],
-      dev_staging: "autonomous_parallel_stop_only_4_real_risks",
-      production: "single_consolidated_go_plus_final_check",
+      dev_staging: "autonomy_policy_parallel_stop_only_4_real_risks",
+      production: "single_owner_go_plus_final_check",
       stop_4_real_risks: ["data_loss_or_corruption", "secret_or_pii_leak", "prod_or_neighbor_impact", "unapproved_owner_gate_s4"],
       preexisting_debt: "go_with_notes_plus_backlog_sugerido",
       doc_cap_per_intervention: 2,
@@ -672,7 +748,7 @@ export function translateJornadaToIcm(input) {
     ...(isMulti
       ? {
           project_profiles: {
-            simples: { envs: 1, risk_tiers: false, reviewers: 1, bundles: false, deploy: "direct" },
+            simples: { envs: 1, risk_tiers: false, reviewers: 1, bundles: false, deploy: "direct_with_production_owner_gate" },
             padrao: { envs: 2, risk_tiers: "common_vs_sensitive", reviewers: "1_or_3", bundles: false, deploy: "staging_then_prod" },
             complexo: { envs: 3, risk_tiers: "1_2_3_with_preflight", reviewers: 3, bundles: true, deploy: "verified_bundle" },
           },

@@ -20,6 +20,12 @@
   },
   "vault_dir": "~/.aihaus-vault",
   "pilot_project_id": "studio-portal",
+  "autonomy_policy": {
+    "operations": "autonomous",
+    "hygiene": "autonomous",
+    "memory": "autonomous",
+    "dev_staging": "autonomous"
+  },
   "organizations": [
     {
       "id": "atlas",
@@ -31,6 +37,7 @@
       "projects": [
         {
           "id": "atlas-coreapp",
+          "autonomy_policy": { "memory": "needs_you" },
           "name": "CoreApp",
           "repo_path": "/caminho/para/coreapp",
           "profile": "complexo",

@@ -28,6 +28,9 @@
 - [ ] Simule um evento e sua repetição. Confirme leitura apenas, criticidade e uma única proposta ao PO do projeto, sem segredos ou edição de código/infra. O SRE Infra cuida apenas de infraestrutura.
 
 ## Piloto Ativo (Dia 1)
+- [ ] Confira [`autonomy_policy`](SETUP-WITH-LLM.md#política-de-autonomia) na raiz e nos projetos. Simule entrega em homologação com revisão independente e recibo, ressalva como nova tarefa e produção em `Needs you` com 3 opções.
+- [ ] Simule um handoff antigo exigindo `Needs you` para merge verde em dev/homologação fora de §4. O PO segue sozinho ou pede segunda conferência técnica ao PM Global, sem envolver o Titular. Handoffs novos nunca exigem esse card.
+- [ ] Durante o teste de 7 dias, confirme `Needs you` antes de mudar o Core (C1). Confira baseline JSON, isolamento, Tribunal 3/3, testes determinísticos, recibo antes/depois e critério de consolidação ou reversão. Sem prova ou com troca ambígua, exija nova decisão.
 - [ ] 1 projeto piloto escolhido (recomendado: **Simples** ou **Padrão**)
 - [ ] Somente rotinas do **Piloto Ativo** ligadas (PM Global diário 18h, Vigia 10–30m, Otimizador diário + Prune 0-IA)
 - [ ] Rotinas da **Fase 2** mantidas desligadas até o piloto completar 1 semana estável

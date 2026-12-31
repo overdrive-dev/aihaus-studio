@@ -52,9 +52,13 @@ A [guarda do host](ROUTINES-AND-GOVERNANCE.md#capacidade-do-host) reaproveita a 
 
 | Perfil | Ambientes | Faixas de risco | Revisão | Bots dedicados | Entrega |
 | --- | --- | --- | --- | --- | --- |
-| **Simples** | 1 ambiente | Não se aplica | Via Rápida ou 1 revisor *(3/3 se gatilho)* | ~3 bots | Direta após limpeza |
-| **Padrão** | Homolog + Prod | Comum vs sensível | Via Rápida / 1 / 3 | ~5 bots | Homologação obrigatória |
-| **Complexo** | Dev + Homolog + Prod | Faixas 1, 2 e 3 + pré-análise em 2/3 | Via Rápida / 1 / 3 | ~8 bots | Lotes com conferência |
+| **Simples** | 1 ambiente | Não se aplica | 1 revisor independente. Com gatilho, exige Tribunal 3/3 | ~3 bots | Sem lote, com aval para produção |
+| **Padrão** | Homologação + Produção | Só comum vs. sensível | Comum: 1 · Sensível: 3 | ~5 bots | Homologação obrigatória |
+| **Complexo** | Dev + Homologação + Produção | Faixas 1, 2 e 3 + pré-análise em 2/3 | 3 revisores independentes. Admite Via Rápida | ~8 bots | Lotes com conferência de pacote |
+
+Ambiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, abra `Needs you`.
+
+A autonomia de memória exclui a ficha. Mudar `autonomy_policy`, perfil, ambientes, caminhos sensíveis ou gates exige `Needs you`.
 
 ## Precedência, Prune e Regras Sobrescritas
 
@@ -64,7 +68,7 @@ A [guarda do host](ROUTINES-AND-GOVERNANCE.md#capacidade-do-host) reaproveita a 
 - **Substituição no lugar:** quando uma regra muda, edita-se o item existente (o Git guarda o histórico) em vez de empilhar contradições datadas.
 - **Prune em 2 tempos (`aihaus-studio memory-prune`):**
   1. Checagem sem IA aponta arquivo **>150 linhas**, referências **`stale`** (arquivo mudou ou sumiu), exceções vencidas e duplicatas já promovidas para Org ou Core.
-  2. O **Otimizador** propõe a poda/compactação e ressincroniza o espelho do bot; contradição real entre regras abre card **`Needs you`** para o Titular decidir.
+  2. O **Otimizador** faz a poda em C2/C3/C4 sem conflito, registra o resultado e ressincroniza o espelho do bot. Contradição real entre regras exige **`Needs you`** com 3 opções.
 
 ## Squad de Infraestrutura (SRE + Auditor) — Como os projetos acionam
 
@@ -80,6 +84,6 @@ Além das rotinas periódicas da Fase 2, projetos podem acionar o **Squad Infra*
 - **Deploy contínuo sem congelar a fila:** mudanças sobem por prontidão (sem janelas fixas), e nenhuma migração ou dependência congela branch/fila por mais de **2 horas**.
 - **[Ensaio local e isolamento em CI](ROUTINES-AND-GOVERNANCE.md#ensaio-local-e-isolamento-em-ci).** O SRE valida as mudanças antes do primeiro disparo remoto. O Auditor confere a validação e o isolamento do código de PR.
 - **Gradação por ambiente (anti-deadlock):**
-  - **Dev e Homolog:** 100% autônomos com rito enxuto; o Auditor acompanha **em paralelo sem bloquear o início**, com veto **`STOP`** exclusivo nos **4 riscos reais** (perda de dado, vazamento segredo/PII, impacto em produção/vizinho ou §4 sem Titular).
-  - **Produção:** **1 único GO consolidado** antes + **1 conferência final** depois. Migração aditiva segura (validada em homologação, snapshot, timeouts curtos, sem pausar API) e permissão operacional de risco baixo 100% reversível (aprovada por PM Global + Auditor RO) rodam autônomas; ações destrutivas/§4 sobem em **Pacote Único de Acessos** via **`Needs you`** (3 opções).
+  - **Dev e Homolog** seguem a [política de autonomia](ROUTINES-AND-GOVERNANCE.md#autonomia-e-evolução-do-core). O Auditor acompanha **em paralelo sem bloquear o início**, com veto **`STOP`** exclusivo nos **4 riscos reais** (perda de dado, vazamento segredo/PII, impacto em produção/vizinho ou §4 sem Titular).
+  - **Produção** exige **1 único GO consolidado do Titular** em **`Needs you`** (3 opções) e **1 conferência final** depois. Dentro do escopo aprovado, execute migração aditiva segura (validada em homologação, snapshot, timeouts curtos, sem pausar API) e ajuste operacional reversível de baixo risco (PM Global + Auditor RO). Consolide ações destrutivas, novos acessos externos e demais reservas §4 no **Pacote Único de Acessos** antes do GO.
 - **Dívida pré-existente & teto documental:** dívida antiga nunca emite `NO-GO` — vira **`GO com ressalvas` + `Backlog sugerido`** para o PO. Cada intervenção gera no máximo **2 documentos** (`1 Checklist de Execução` + `1 Recibo Final consolidado`).

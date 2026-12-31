@@ -1,5 +1,5 @@
 /* Zero-LLM deterministic diff classifier:
- * decides Quick Path (Via Rápida) vs Single Reviewer (1 Revisor) vs Tribunal 3/3.
+ * Quick Path and common changes require 1 reviewer. Tribunal requires 3.
  * Auto-upgrades review level if actual changed files/lines exceed intake estimate.
  */
 import { spawnSync } from "node:child_process";
@@ -180,7 +180,7 @@ export function evaluateReviewLevel({
     computed_level: level,
     initial_level: normalizedInitial,
     auto_upgraded: autoUpgraded,
-    reviewers_required: effectiveLevel === "tribunal_3_3" ? 3 : effectiveLevel === "single_reviewer" ? 1 : 0,
+    reviewers_required: effectiveLevel === "tribunal_3_3" ? 3 : 1,
     file_count: normalizedFiles.length,
     total_lines: lineTotal,
     checks_green: checksGreen === true,

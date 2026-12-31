@@ -410,7 +410,7 @@
       "id": "n_dec_peneira_2",
       "shape": "decision",
       "label": "Envolve §4 ou Regra de Negócio?",
-      "sublabel": "Gasto, credencial, prod, migração destrutiva",
+      "sublabel": "Só escopo reservado · Risco, acesso, custo, negócio, conflito ou Core",
       "actor": "PO / PM Global",
       "actor_color": "#f59e0b",
       "branch_tags": ["all", "new_task", "discuss"],
@@ -428,7 +428,7 @@
             "why": "Subir ao titular apenas matérias exclusivas §4 ou regra de negócio."
           }
         ],
-        "process_step": "Verifica se há matéria §4 ou mudança de regra de negócio; se não houver, segue autônomo.",
+        "process_step": "A Peneira 2 verifica apenas se o escopo solicitado envolve matéria reservada. O perfil Simples por si só não bloqueia o desenvolvimento.",
         "output_artifact": null
       }
     },
@@ -436,7 +436,7 @@
       "id": "n_needs_you",
       "shape": "action",
       "label": "Peneira 2 — Card 'Needs you'",
-      "sublabel": "Titular aprova gasto, credencial, migração destrutiva ou regra de negócio",
+      "sublabel": "Titular decide matérias reservadas pela política de autonomia",
       "actor": "Titular · Orca Needs you",
       "actor_color": "#ec4899",
       "branch_tags": ["all", "new_task"],
@@ -610,7 +610,7 @@
             "why": "Promover assim que gates estiverem verdes sem janelas artificiais."
           }
         ],
-        "process_step": "Aplica trava local verify-bundle, integra por prontidão e coordena SRE + Auditor Infra quando houver servidor.",
+        "process_step": "Aplica trava local verify-bundle, integra por prontidão após revisão independente e coordena SRE + Auditor Infra quando houver servidor. Em dev/homologação fora de §4, o PO segue sozinho sem Needs you, mesmo sob handoff antigo. Publicação ou merge em produção exige `Needs you` com 3 opções na entrega.",
         "output_artifact": {
           "artifact": "Plano e recibo de lote",
           "location": "Estado externo L4",

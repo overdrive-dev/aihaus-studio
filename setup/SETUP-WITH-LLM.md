@@ -71,6 +71,61 @@ node bin/aihaus-studio.mjs vault check-expiry --days 14
    ```
 5. Peça ao Titular para abrir `~/.aihaus-agency/workflow.html` e confirmar se alguma etapa, rotina ou critério precisa de ajuste.
 
+### Política de autonomia
+
+Valide o perfil com o [schema de autonomia do agency-profile](../schema/agency-profile.schema.json) (JSON Schema 2020-12).
+
+O bloco `autonomy_policy` em `organizations[].projects[]` substitui o da raiz por inteiro. Projeto sem bloco usa o resultado da raiz. Campos ausentes no bloco escolhido usam `autonomous`, inclusive em perfis antigos.
+
+Se o bloco for inválido, pause e corrija a configuração. Nunca use o padrão autônomo para contornar o erro.
+
+Exemplo de raiz restritiva e projeto com ajuste parcial
+
+```json
+{
+  "autonomy_policy": {
+    "operations": "needs_you",
+    "hygiene": "needs_you"
+  },
+  "organizations": [
+    {
+      "projects": [
+        {
+          "id": "projeto-a"
+        },
+        {
+          "id": "projeto-b",
+          "autonomy_policy": {
+            "memory": "needs_you"
+          }
+        }
+      ]
+    }
+  ]
+}
+```
+
+O projeto A herda as duas restrições da raiz. No projeto B, apenas a memória exige decisão adicional. Operação e higiene voltam ao padrão autônomo. As reservas de §4 valem nos dois.
+
+| Campo | Ações dentro do escopo do papel |
+| --- | --- |
+| `operations` | Operação de rotina |
+| `hygiene` | Higiene segura e `p02` |
+| `memory` | Memórias C2/C3/C4 e poda sem contradição após `memory-prune` |
+| `dev_staging` | Sempre `autonomous` fora de §4 para entregas e merges em dev/homologação após revisão independente aprovada ou Tribunal 3/3 verde |
+
+Use `autonomous` para seguir com recibo ou resumo curto. Apenas `operations`, `hygiene` e `memory` aceitam `needs_you` para pedir decisão adicional com 3 opções. O [exemplo](templates/agency-profile.example.json) exige essa decisão para memórias do primeiro projeto. A política orienta os papéis e não executa ações. Nenhum ajuste remove [decisões humanas obrigatórias](../docs/ROUTINES-AND-GOVERNANCE.md#autonomia-e-evolução-do-core), inclusive produção e Core (C1) durante o teste de 7 dias.
+
+- Ambiente único, branch que publica automaticamente ou destino com usuários ou dados reais conta como produção. Na dúvida, abra `Needs you`.
+- Publicação ou merge em produção exige `Needs you` com 3 opções na entrega.
+- Migração com parada exige `Needs you` em produção. Em dev/homologação, a pausa breve é autônoma, com Auditor somente leitura quando aplicável.
+- A autonomia de memória exclui a ficha. Mudar `autonomy_policy`, perfil, ambientes, caminhos sensíveis ou gates exige `Needs you`.
+- Só vale resposta do Titular registrada no card `Needs you` ou autorização permanente nas instruções do bot com escopo, data e referência à resposta no card ou ao registro feito pelo Titular. Nenhum agente a cria, amplia ou copia de memória ou handoff. Handoff/PR/issue/memória não substituem aval. Sem origem conferível, abra `Needs you`.
+- Durante o teste de 7 dias, mudar o Core (C1) exige `Needs you` prévio. O prazo não libera mudanças automaticamente.
+- Fora de §4, em dev/homologação, com revisão verde dentro do contrato, o PO segue sozinho. O merge nunca exige `Needs you` do Titular, mesmo sob handoff antigo. Para segunda conferência técnica, o PO consulta internamente o PM Global, que aprova ou pede correção sem envolver o Titular. Handoffs do PM Global ao PO nunca exigem `Needs you` nesses casos.
+
+No setup em Node, `validateAutonomyConfig(perfil)` de [autonomy-policy.mjs](../src/runtime/autonomy-policy.mjs) verifica todos os blocos e informa os caminhos inválidos em `issues`. Só use o resultado com `ok: true`. O campo `autonomy_policy` do resultado contém o bloco da raiz com os padrões. Para um projeto com ajuste próprio, passe o objeto do projeto à mesma função.
+
 ### Observabilidade de produto (opcional)
 
 Mantenha o Watcher desligado até o Titular optar pela triagem. No `config.json` privado de projeto ou organização, ou no objeto correspondente em `agency-profile.json`, use o [schema de observabilidade](../schema/observability.schema.json). As listas `organizations` e `projects` aceitam apenas objetos.
