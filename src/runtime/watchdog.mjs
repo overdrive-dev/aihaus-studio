@@ -301,6 +301,7 @@ function observedAlerts(observed, previous, now, invalid) {
   }
   for (const name of new Set([...Object.keys(sources), "worktrees", "workers", "bots", "items", "reads", "disk"])) {
     let last = previous?.sources?.[name];
+    if (observed === previous && last?.consecutive_failures === undefined) last = undefined;
     if (last !== undefined && (!record(last) || (last.last_ok_at !== null && !timestamp(last.last_ok_at)) ||
         !Number.isSafeInteger(last.consecutive_failures) || last.consecutive_failures < 0)) {
       invalid();
@@ -312,13 +313,19 @@ function observedAlerts(observed, previous, now, invalid) {
       continue;
     }
     if (source.consulted === false) continue;
-    const ok = source.status === "ok";
-    source.code ??= null;
-    source.last_ok_at = ok ? observed.collected_at : last?.last_ok_at ?? null;
-    source.consecutive_failures = ok || source.code === "read_limit" ? 0 : (last?.consecutive_failures ?? 0) + 1;
+    const ok = source.status === "ok" || source.code === "read_limit";
+    // Reavaliar a própria amostra salva não conta como outra leitura.
+    if (observed !== previous) {
+      source.code ??= null;
+      source.last_ok_at = ok ? observed.collected_at : last?.last_ok_at ?? null;
+      source.consecutive_failures = ok ? 0 : (last?.consecutive_failures ?? 0) + 1;
+    }
     if (name !== "docker" && source.last_ok_at && source.consecutive_failures >= 3) {
       alert("collector_degraded", name, { code: source.code });
     }
+  }
+  if (sources.disk?.consulted !== false) {
+    for (const target of sources.disk?.rejected ?? []) alert("invalid_project", target);
   }
   for (const disk of host.disks) {
     if (disk.reason === "disk_low") alert("disk_low", disk.project_id, { free_bytes: disk.free_bytes, min_free_gb: disk.min_free_gb });
@@ -350,6 +357,19 @@ function observedAlerts(observed, previous, now, invalid) {
     alert("decision_candidate", c.id, { bot: c.bot, autonomy_action: "review", confidence: "low" }, [c.updated_at]);
   }
   return alerts;
+}
+
+const once = (rule) => rule === "agent_failed" || rule === "decision_candidate";
+
+function recentAlerts(state, alerts, nowMs) {
+  const recent = [];
+  for (const a of state.last_alerts ?? []) {
+    if (!once(a.rule_id)) continue;
+    const emitted_at = a.emitted_at ?? state.alert_history?.[a.rule_id + "/" + a.target_id]?.emitted_at;
+    if (nowMs - Date.parse(emitted_at) < 3600000) recent.push({ ...a, emitted_at });
+  }
+  const current = alerts.length ? alerts : (state.last_alerts ?? []).filter((a) => !once(a.rule_id));
+  return [...recent, ...current.map((a) => once(a.rule_id) ? { ...a, emitted_at: new Date(nowMs).toISOString() } : a)];
 }
 
 function compact({ collected_at, host, orca }) {
@@ -392,7 +412,7 @@ export function runWatchdog({
     const suppressed = [];
     const nextHistory = {};
     for (const [key, prev] of Object.entries(observed ? state.alert_history ?? {} : {})) {
-      if (/^(agent_failed|decision_candidate)\//.test(key) || nowMs - parseMs(prev.emitted_at) < cooldownMinutes * 60000) {
+      if (once(key.split("/", 1)[0]) || nowMs - parseMs(prev.emitted_at) < cooldownMinutes * 60000) {
         nextHistory[key] = prev;
       }
     }
@@ -414,7 +434,7 @@ export function runWatchdog({
       if (observed) {
         data.observed = observed;
         data.observed_history = [...(state.observed_history ?? []).slice(-95), compact(observed)];
-        data.last_alerts = alerts.length ? alerts : state.last_alerts ?? [];
+        data.last_alerts = recentAlerts(state, alerts, nowMs);
       }
       writeJsonAtomic(absState, { ...data, alert_history: nextHistory, capacity_alert_history: capRes.nextHistory,
         last_checked_at: checked_at });

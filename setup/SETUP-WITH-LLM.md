@@ -177,6 +177,8 @@ Abra o guia específico em `setup/harnesses/` e siga os passos para criar os bot
 - OpenCode → `setup/harnesses/opencode.md`
 - T3 / Claude Code / Codex / CLI → `setup/harnesses/generic-cli.md`
 
+Apresente ao Titular os três modelos de `automation_templates` em `adapters/orca/blueprint.json`. Só agende com o aval dele. Use um Vigia com coleta por host a cada 15 min (precheck de 180 s), varredura horária em leitura e auditoria completa às 21h no horário local. Às 21h encerre a horária antes da leitura. Prepare a pasta privada de prompts finais para `--spec-dir` ou omita a opção. Siga o [procedimento do Otimizador](templates/souls/optimizer.example.md).
+
 ## Fase 6 — Verificação final do piloto
 
 Execute e mostre um resumo curto ao Titular:
@@ -185,4 +187,4 @@ Execute e mostre um resumo curto ao Titular:
 - `node bin/aihaus-studio.mjs vault check-expiry --days 14` (exit `0` se nada vencendo)
 - Confirmar que nenhum segredo, `.env` ou nome privado entrou no repositório boilerplate (`git status -s`).
 - Rode uma tarefa trivial de ponta a ponta. Confirme o encaminhamento PM Global → PO, o pacote no topo do prompt de cada worker (C1 papel, C2 organização, C3 projeto, C4 memória do papel no projeto) e **Lições novas** no `worker_done`. Teste também uma consulta de acompanhamento sem acionar workers.
-- No Orca, confirme **Agent Session History** com `orca search --index-status --json` e localize a tarefa pelo marcador do piloto conforme o [guia do Orca](harnesses/orca.md). Confira a primeira auditoria do Otimizador.
+- Confira `optimizer-report` com o perfil e o estado privados. No Orca, consulte `orca search --index-status --json`. Só com `enabled: true` e indexação concluída, localize a tarefa autorizada pelo marcador do piloto conforme o [guia do Orca](harnesses/orca.md). Registre lacunas e confira a primeira auditoria do Otimizador.

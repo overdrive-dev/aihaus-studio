@@ -25,6 +25,7 @@ import { validateObservabilityConfig } from "./runtime/observability.mjs";
 import { scanMemory } from "./runtime/memory-prune.mjs";
 import { checkWorktreeCapacity, runWatchdog } from "./runtime/watchdog.mjs";
 import { collectTelemetry } from "./runtime/telemetry.mjs";
+import { optimizerReport } from "./runtime/optimizer-report.mjs";
 import { checkHostCapacity, hostLimits } from "./runtime/host-limits.mjs";
 import { manageHold } from "./runtime/holds.mjs";
 import { heavyRun } from "./runtime/heavy-run.mjs";
@@ -44,13 +45,13 @@ function parseArgs(argv) {
   for (let i = start; i < argv.length; i += 1) {
     const token = argv[i];
     if (!token.startsWith("--")) {
-      if (["heavy-run", "hold", "watchdog"].includes(cmd)) subcmd = token || "<vazio>";
+      if (["heavy-run", "hold", "watchdog", "optimizer-report"].includes(cmd)) subcmd = token || "<vazio>";
       continue;
     }
     if ((["diff-check", "p02"].includes(cmd) && token.startsWith("--config=")) ||
         (cmd === "diff-check" && token.startsWith("--checks-green=")) ||
         (cmd === "watchdog" && /^--(?:config|worktree|repo|profile|reserve|state-file|collect-input)=/.test(token)) ||
-        (["heavy-run", "hold"].includes(cmd) && token.includes("="))) {
+        (["heavy-run", "hold", "optimizer-report"].includes(cmd) && token.includes("="))) {
       const index = token.indexOf("=");
       flags[token.slice(2, index)] = token.slice(index + 1);
       continue;
@@ -101,6 +102,21 @@ function hostOptions(flags, profile = readProjectConfig(flags.profile, "--profil
   const stateFile = path.resolve(path.dirname(flags.profile), limits.state_file);
   if (stateFile === path.resolve(flags.profile)) throw new Error("state_file deve ser separado do perfil.");
   return { stateFile, limits };
+}
+
+function reportDestination(out, inputs) {
+  // Resolva a pasta real inclusive para arquivos de estado que ainda não existem.
+  const canonical = (file) => {
+    const dir = path.dirname(path.resolve(file));
+    return path.join(existsSync(dir) ? realpathSync.native(dir) : dir, path.basename(file)).toLowerCase();
+  };
+  const absolute = path.resolve(out);
+  const dest = canonical(absolute);
+  if (inputs.map(canonical).includes(dest) || !dest.endsWith(".json") ||
+      /(?:^|[\\/])(?:\.aihaus|memory|roles|orgs)(?:[\\/]|$)/.test(dest) ||
+      /^(?:config|project-config|agency-profile|host-state|watchdog-state|state)\.json$/.test(path.basename(dest)) ||
+      path.basename(dest).includes(":")) throw new Error("invalid_output");
+  return absolute;
 }
 
 function readSensitivePaths(file) {
@@ -555,6 +571,23 @@ export async function main(argv) {
       return 0;
     }
 
+    if (cmd === "optimizer-report") {
+      const watchdogFile = flags["state-file"];
+      if (subcmd || !watchdogFile || !flags.profile || Object.entries(flags).some(([key, value]) =>
+          key === "summary" ? value !== true : !["profile", "state-file", "out", "spec-dir"].includes(key) ||
+            typeof value !== "string" || !value.trim())) throw new Error("invalid_options");
+      const profile = readProjectConfig(flags.profile, "--profile");
+      const { stateFile } = hostOptions(flags, profile);
+      const inputs = [flags.profile, stateFile, watchdogFile];
+      if (new Set(inputs.map((f) => path.resolve(f).toLowerCase())).size !== inputs.length) throw new Error("invalid_inputs");
+      const out = flags.out && reportDestination(flags.out, inputs);
+      const report = optimizerReport({ profile, stateFile, watchdogFile, specDir: flags["spec-dir"] });
+      if (out) writeFileSync(out, JSON.stringify(report, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+      if (flags.summary) process.stdout.write(report.summary_line + "\n");
+      else print(report);
+      return report.status === "healthy" ? 0 : 3;
+    }
+
     if (cmd === "watchdog") {
       const options = ["worktree", "repo", "config", "profile", "reserve", "precheck", "input", "state-file", "cooldown-minutes", "now", "dry-run", "hygiene", "collect", "collect-input"];
       const unknown = Object.keys(flags).find((key) => !options.includes(key));
@@ -733,6 +766,7 @@ export async function main(argv) {
         "model-validate --hierarchy <file.json>",
         "model-resolve --hierarchy <file.json> --role <role> --input <state.json>",
         "memory-prune --repo <dir> [--org-dir <dir>] [--core-dir <dir>] [--precheck]",
+        "optimizer-report --profile <perfil.json> --state-file <estado.json> [--spec-dir <dir>] [--out <novo.json>] [--summary]",
         "watchdog (--state-file <file.json> | --input <snapshot.json>) [--dry-run] [--cooldown-minutes 60] [--precheck]",
         "watchdog --collect --profile <perfil.json> --state-file <estado.json> [--collect-input <bruto.json>] [--dry-run] [--precheck]",
         "watchdog --worktree <diretório existente> [--repo <repo>] [--config <project-config.json>] [--profile <perfil.json> [--reserve worker]]",
@@ -749,6 +783,10 @@ export async function main(argv) {
     });
     return 2;
   } catch (err) {
+    if (cmd === "optimizer-report") {
+      print({ ok: false, error: "optimizer_report_error" });
+      return 2;
+    }
     print({ ok: false, error: err?.message ?? String(err) });
     return 2;
   }
