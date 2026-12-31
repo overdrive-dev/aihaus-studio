@@ -7,7 +7,7 @@
 4. **Rotinas (Piloto Ativo):** cadastre schedules/heartbeats para:
    - `PM Global` (1x/dia, 18h)
    - `Vigia` (10–30 min, executando script zero-IA antes de acordar modelo)
-   - `Otimizador` (1x/dia, incluindo prune zero-IA da memória)
+   - Vigia do host a cada 15 min, Varredura Horária do Otimizador e Melhoria Recursiva Diária às 21h. Às 21h faça só a diária, incluindo a poda zero-IA da memória.
 5. **Backup de modelos:** use o seletor/fallback de provedor do Paseo seguindo a ordem `1 → 2 → 3` de `~/.aihaus-agency/model-hierarchy.json`. Se um papel crítico ficar sem opção `critical/xhigh`, pare e solicite decisão.
 
 ## Vigia do host

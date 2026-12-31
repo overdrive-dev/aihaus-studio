@@ -292,6 +292,12 @@ function checkedState(data, invalid) {
   return copy;
 }
 
+export function sourceDegraded(name, source) {
+  return source.status !== "ok" &&
+    !(name === "docker" && source.status === "unavailable" && ["ENOENT", "offline"].includes(source.code)) &&
+    !(name === "reads" && source.status === "partial" && source.code === "read_limit");
+}
+
 function observedAlerts(observed, previous, now, invalid) {
   const { host, orca, limits, sources } = observed;
   const alerts = [];
@@ -313,14 +319,14 @@ function observedAlerts(observed, previous, now, invalid) {
       continue;
     }
     if (source.consulted === false) continue;
-    const ok = source.status === "ok" || source.code === "read_limit";
+    const ok = !sourceDegraded(name, source);
     // Reavaliar a própria amostra salva não conta como outra leitura.
     if (observed !== previous) {
       source.code ??= null;
-      source.last_ok_at = ok ? observed.collected_at : last?.last_ok_at ?? null;
+      source.last_ok_at = ok && source.status !== "unavailable" ? observed.collected_at : last?.last_ok_at ?? null;
       source.consecutive_failures = ok ? 0 : (last?.consecutive_failures ?? 0) + 1;
     }
-    if (name !== "docker" && source.last_ok_at && source.consecutive_failures >= 3) {
+    if (!ok && source.last_ok_at && source.consecutive_failures >= 3) {
       alert("collector_degraded", name, { code: source.code });
     }
   }
@@ -339,9 +345,10 @@ function observedAlerts(observed, previous, now, invalid) {
       for (const w of h.waiting) alert("hold_" + h.status, h.id + "/" + w.id, { hold_id: h.id, session: w.id }, [h.created_at]);
     }
   }
+  const collected = Date.parse(observed.collected_at);
   for (const a of orca.agents ?? []) {
-    if (a.failed_at !== null) alert("agent_failed", a.id, { bot: a.bot }, [a.failed_at]);
-    if (a.state === "working" && !a.monitoring && now - a.updated_at >= limits.worker_silent_minutes * (a.busy ? 2 : 1) * 60000) {
+    if (a.failed_at !== null) alert("agent_failed", a.id, { bot: a.bot, failed_at: a.failed_at }, [a.failed_at]);
+    if (a.state === "working" && !a.monitoring && collected - a.updated_at >= limits.worker_silent_minutes * (a.busy ? 2 : 1) * 60000) {
       alert("worker_silent", a.id, { bot: a.bot, updated_at: a.updated_at });
     }
   }
@@ -360,22 +367,31 @@ function observedAlerts(observed, previous, now, invalid) {
 }
 
 const once = (rule) => rule === "agent_failed" || rule === "decision_candidate";
+const owners = new Set(["Tech Lead", "Scrum Master", "PO + Scrum Master", "Scrum Master + PO", "Titular (Needs you)", "Tech Lead + PO"]);
 
-function recentAlerts(state, alerts, nowMs) {
+// O precheck não sabe se houve entrega. Preserve a hora original até a leitura do agente.
+function recentAlerts(state, alerts, nowMs, checked_at) {
   const recent = [];
-  for (const a of state.last_alerts ?? []) {
-    if (!once(a.rule_id)) continue;
-    const emitted_at = a.emitted_at ?? state.alert_history?.[a.rule_id + "/" + a.target_id]?.emitted_at;
-    if (nowMs - Date.parse(emitted_at) < 3600000) recent.push({ ...a, emitted_at });
+  for (const a of Array.isArray(state.last_alerts) ? state.last_alerts : []) {
+    if (!record(a)) continue;
+    const key = a.rule_id + "/" + a.target_id;
+    const emitted_at = a.emitted_at ?? state.alert_history?.[key]?.emitted_at ??
+      state.capacity_alert_history?.[key]?.emitted_at ?? state.last_checked_at;
+    const age = nowMs - Date.parse(emitted_at);
+    if (age >= -10000 && age < 3600000) recent.push({ ...a, emitted_at });
   }
-  const current = alerts.length ? alerts : (state.last_alerts ?? []).filter((a) => !once(a.rule_id));
-  return [...recent, ...current.map((a) => once(a.rule_id) ? { ...a, emitted_at: new Date(nowMs).toISOString() } : a)];
+  for (const { path, stage, reanchor_head, ...a } of alerts) recent.push({ ...a, emitted_at: checked_at });
+  for (const a of recent) {
+    if (!owners.has(a.owner) && !(typeof a.owner === "string" && /^[\w:.-]{1,256}$/.test(a.owner))) delete a.owner;
+  }
+  return recent;
 }
 
 function compact({ collected_at, host, orca }) {
   const { cpu_percent, cpu_window_seconds, ram_percent, capacity, heavy_running, heavy_queued,
     queue_wait_minutes, heavy_observed, containers_running } = host;
-  return { collected_at, cpu_percent, cpu_window_seconds, ram_percent, capacity, heavy_running, heavy_queued,
+  const capacity_high = host.holds?.some((h) => h.status === "active" && h.reason === "capacity_high") ?? false;
+  return { collected_at, cpu_percent, cpu_window_seconds, ram_percent, capacity, capacity_high, heavy_running, heavy_queued,
     queue_wait_minutes, heavy_observed, containers_running, workers_active: orca.workers_active };
 }
 
@@ -411,8 +427,9 @@ export function runWatchdog({
     const alerts = [];
     const suppressed = [];
     const nextHistory = {};
-    for (const [key, prev] of Object.entries(observed ? state.alert_history ?? {} : {})) {
-      if (once(key.split("/", 1)[0]) || nowMs - parseMs(prev.emitted_at) < cooldownMinutes * 60000) {
+    for (const [key, prev] of Object.entries(state.alert_history ?? {})) {
+      const rule = key.split("/", 1)[0];
+      if (once(rule) || ((observed || rule === "state_corrupt") && nowMs - Date.parse(prev?.emitted_at) < cooldownMinutes * 60000)) {
         nextHistory[key] = prev;
       }
     }
@@ -434,13 +451,13 @@ export function runWatchdog({
       if (observed) {
         data.observed = observed;
         data.observed_history = [...(state.observed_history ?? []).slice(-95), compact(observed)];
-        data.last_alerts = recentAlerts(state, alerts, nowMs);
       }
-      writeJsonAtomic(absState, { ...data, alert_history: nextHistory, capacity_alert_history: capRes.nextHistory,
+      const last_alerts = recentAlerts(state, alerts, nowMs, checked_at);
+      writeJsonAtomic(absState, { ...data, last_alerts, alert_history: nextHistory, capacity_alert_history: capRes.nextHistory,
         last_checked_at: checked_at });
     }
     const degraded = observed && Object.entries(observed.sources).some(([name, s]) =>
-      name !== "docker" && s.consulted !== false && s.status !== "ok");
+      s.consulted !== false && sourceDegraded(name, s));
     return {
       ok: alerts.length === 0 && !degraded,
       status: alerts.length ? "alerts_emitted" : degraded ? "degraded" : "clean",

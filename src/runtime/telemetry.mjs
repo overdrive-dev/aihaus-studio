@@ -13,6 +13,9 @@ const minute = 60_000;
 const gb = 1024 ** 3;
 const label = (value) => typeof value === "string" && value.length > 0 && value.length <= 256 && !/[\x00-\x1f]/.test(value);
 const id = (value) => label(value) && /^[\w:.-]+$/.test(value);
+// Estados do Orca 1.4.327 e os terminais legados também podem vir sem outcome.
+const workerStates = new Set(["starting", "ready", "start_unknown", "failed", "succeeded", "stopping",
+  "stop_unknown", "stopped", "abandoned", "unsupervised", "cancelled", "exited"]);
 const time = (value) => Number.isSafeInteger(value) && value >= 0;
 const session = (value) => value.replace(/^orca_session_id:/, "");
 const failed = (code) => { throw Object.assign(new Error(), { code }); };
@@ -77,7 +80,7 @@ export function countHeavy(output, platform) {
 function processes(read, platform) {
   if (platform === "win32") {
     return read("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-      "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress"], { timeout: 10000 });
+      "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress"], { timeout: 10000 });
   }
   return read("ps", ["-eo", "pid=,ppid=,args="]);
 }
@@ -103,9 +106,10 @@ function inventory(trees, projects, now, limits, sources) {
   for (const tree of trees) {
     if (!Array.isArray(tree?.agents)) { sources.worktrees = partial(); continue; }
     for (const a of tree.agents) {
-      if (!id(a?.orcaSessionId) || !id(a.state) || !time(a.updatedAt)) { sources.worktrees = partial(); continue; }
-      const main = a.mainAgent;
+      const main = a?.mainAgent;
       const failure = main?.state === "done" && main.outcome === "failure";
+      if (a?.state === "done" && !failure && (a.orcaSessionId == null || a.orcaSessionId === "")) continue;
+      if (!id(a?.orcaSessionId) || !id(a.state) || !time(a.updatedAt)) { sources.worktrees = partial(); continue; }
       if (failure && !time(main.stateStartedAt)) sources.worktrees = partial();
       agents.push({
         id: session(a.orcaSessionId), bot: tree.botHome && label(tree.bot) ? tree.bot : null,
@@ -159,8 +163,7 @@ function collectOrca({ input, read, command, sources, now, projects, limits, pen
       if (page.scope?.source !== "all") sources.workers = partial("scope");
       if (!Array.isArray(page.workers)) failed();
       for (const w of page.workers) {
-        if (!id(w?.dispatchId) || !id(w.state) || !id(w.liveness) ||
-            (!id(w.outcome) && !["succeeded", "failed", "cancelled"].includes(w.state))) {
+        if (!id(w?.dispatchId) || !id(w.state) || !id(w.liveness) || (!id(w.outcome) && !workerStates.has(w.state))) {
           sources.workers = partial();
           continue;
         }
@@ -296,6 +299,9 @@ function collectHost({ input, stateFile, dryRun, limits, sources, orca, first, c
   return host;
 }
 
+export const projectId = (value) => typeof value === "string" && /^[\p{L}\d_.-][\p{L}\p{M}\d_./ -]*$/u.test(value) &&
+  !value.split("/").some((s) => s === "." || s === "..") ? value : null;
+
 export function profileProjects(profile) {
   const projects = [];
   const rejected = [];
@@ -307,7 +313,7 @@ export function profileProjects(profile) {
       if (!label(project?.id) || !project.id.trim() || typeof project.repo_path !== "string" || !project.repo_path.trim() ||
           [project.min_free_gb, project.max_worktrees].some((v) => v !== undefined && !(Number.isSafeInteger(v) && v > 0))) {
         rejected.push(`org-${i}-project-${j}`);
-      } else projects.push(project);
+      } else projects.push({ ...project, report_id: projectId(project.id) ?? `org-${i}-project-${j}` });
     }
   }
   return { projects, rejected };
@@ -344,13 +350,22 @@ export function collectTelemetry({
   };
   const heavy_observed = metric("processes", () => countHeavy(input ? input.processes : processes(read, platform), input?.platform ?? platform));
   const containers_running = metric("docker", () => {
-    const output = input ? input.docker : read("docker", ["ps", "--format", "{{json .}}"]);
-    if (typeof output !== "string") return null;
+    let output;
+    try {
+      if (input && input.docker == null) failed("ENOENT");
+      output = input ? input.docker : read("docker", ["ps", "--format", "{{json .}}"]);
+    } catch (err) {
+      // O diagnóstico pode conter caminhos privados. Guarde apenas o código.
+      const detail = String(err.stderr ?? "");
+      if (!err.code && !/denied|permission|negado/i.test(detail) &&
+          /failed to connect to the docker API|cannot connect to the docker daemon|error during connect/i.test(detail)) failed("offline");
+      throw err;
+    }
+    if (typeof output !== "string") failed();
     const rows = output.trim() ? output.trim().split(/\r?\n/) : [];
-    for (const row of rows) if (!id(JSON.parse(row).ID)) failed();
+    for (const row of rows) if (!id(JSON.parse(row)?.ID)) throw new SyntaxError();
     return rows.length;
   });
-  if (containers_running === null) sources.docker.status = "unavailable";
   const volumes = new Map();
   for (const project of projects) {
     if (!project.repo_path) continue;
@@ -362,7 +377,8 @@ export function collectTelemetry({
     if (previous && previous.min_free_gb >= (project.min_free_gb ?? 10)) continue;
     const disk = checkWorktreeCapacity({ worktreePath: project.repo_path, config: project,
       statfs: input ? () => ({ bavail: BigInt(input.disks?.[project.id]), bsize: 1n }) : statfs });
-    volumes.set(volume, { project_id: project.id, free_bytes: disk.free_bytes, min_free_gb: disk.min_free_gb, reason: disk.reason ?? null });
+    const project_id = /^[\p{L}\p{M}\d_. ()&+-]+$/u.test(project.id) ? project.id : project.report_id;
+    volumes.set(volume, { project_id, free_bytes: disk.free_bytes, min_free_gb: disk.min_free_gb, reason: disk.reason ?? null });
   }
   const disks = [...volumes.values()];
   if (disks.length) sources.disk ??= { status: disks.every((d) => d.free_bytes !== null) ? "ok" :

@@ -111,9 +111,10 @@ function reportDestination(out, inputs) {
     return path.join(existsSync(dir) ? realpathSync.native(dir) : dir, path.basename(file)).toLowerCase();
   };
   const absolute = path.resolve(out);
+  if (/^[\\/]{2}/.test(out) || /^[\\/]{2}/.test(absolute)) throw new Error("invalid_output");
   const dest = canonical(absolute);
-  if (inputs.map(canonical).includes(dest) || !dest.endsWith(".json") ||
-      /(?:^|[\\/])(?:\.aihaus|memory|roles|orgs)(?:[\\/]|$)/.test(dest) ||
+  if (/^[\\/]{2}/.test(dest) || inputs.map(canonical).includes(dest) || !dest.endsWith(".json") ||
+      /(?:^|[\\/])(?:\.aihaus|memory|roles|orgs|core)(?:[\\/]|$)/.test(dest) ||
       /^(?:config|project-config|agency-profile|host-state|watchdog-state|state)\.json$/.test(path.basename(dest)) ||
       path.basename(dest).includes(":")) throw new Error("invalid_output");
   return absolute;
@@ -784,7 +785,9 @@ export async function main(argv) {
     return 2;
   } catch (err) {
     if (cmd === "optimizer-report") {
-      print({ ok: false, error: "optimizer_report_error" });
+      const known = ["invalid_options", "invalid_inputs", "invalid_output"];
+      print({ ok: false, error: known.includes(err.message) ? err.message :
+        err.code === "EEXIST" ? "invalid_output" : "optimizer_report_error" });
       return 2;
     }
     print({ ok: false, error: err?.message ?? String(err) });
