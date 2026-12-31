@@ -85,6 +85,75 @@ function processes(read, platform) {
   return read("ps", ["-eo", "pid=,ppid=,args="]);
 }
 
+const dockerStates = new Set(["created", "running", "paused", "restarting", "removing", "exited", "dead"]);
+const active = (state) => ["running", "paused", "restarting"].includes(state);
+const inspectFormat = '{{.Id}}|{{.State.Status}}|{{.State.FinishedAt}}|{{if index .Config.Labels "run_id"}}1{{else}}0{{end}}|' +
+  "{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}|{{.HostConfig.CpuQuota}}";
+
+function collectDocker(input, read, now, sources) {
+  let output;
+  try {
+    if (input && input.docker == null) failed("ENOENT");
+    output = input ? input.docker : read("docker", ["ps", "--all", "--no-trunc", "--format", "{{.ID}}|{{.State}}"]);
+    if (typeof output !== "string") failed();
+  } catch (err) {
+    const detail = String(err.stderr ?? "");
+    sources.docker = !err.code && !/denied|permission|negado/i.test(detail) &&
+      /failed to connect to the docker API|cannot connect to the docker daemon|error during connect/i.test(detail)
+      ? { status: "unavailable", code: "offline" } : failure(err);
+    return { containers_running: null, containers: null };
+  }
+  const ids = new Set();
+  let containers_running = 0;
+  for (const line of output.trim() ? output.trim().split(/\r?\n/) : []) {
+    const [id, state, extra] = line.split("|");
+    if (!/^[a-f0-9]{64}$/.test(id) || !dockerStates.has(state) || extra !== undefined || ids.has(id)) {
+      sources.docker = { status: "error", code: "read_failed" };
+      return { containers_running: null, containers: null };
+    }
+    ids.add(id);
+    if (active(state)) containers_running++;
+  }
+  const containers = { inspected: 0, marked: 0, skipped: ids.size, stopped_over_24h: 0, restart: [], unlimited: [] };
+  const pending = new Set([...ids].slice(0, 128));
+  sources.docker = ids.size > pending.size ? partial("container_limit") : { status: "ok" };
+  if (pending.size) {
+    try {
+      output = input ? input.docker_inspect : read("docker", ["inspect", "--type", "container", "--format", inspectFormat, ...pending]);
+    } catch (err) {
+      // Um ID pode ter sumido. O Docker ainda devolve as linhas válidas dos demais.
+      output = err.stdout;
+      sources.docker = partial(err.code === "ETIMEDOUT" ? "ETIMEDOUT" : "inspect_failed");
+    }
+    const at = now();
+    for (const line of typeof output === "string" ? output.trim().split(/\r?\n/) : []) {
+      const [id, state, finished, marked, policy, memory, cpus, quota, extra] = line.split("|");
+      const stopped = state === "exited" || state === "dead";
+      const end = Date.parse(finished);
+      if (!pending.has(id) || !dockerStates.has(state) || (stopped && (!/^\d{4}-\d\d-\d\dT/.test(finished) || !(end > 0 && end <= at))) ||
+          !["0", "1"].includes(marked) || !["", "no", "on-failure", "unless-stopped", "always"].includes(policy) ||
+          ![memory, cpus, quota].every((n) => /^-?\d+$/.test(n)) || extra !== undefined) {
+        if (line) sources.docker = partial("inspect_failed");
+        continue;
+      }
+      pending.delete(id);
+      containers.inspected++;
+      containers.skipped--;
+      if (stopped && at - end > 1440 * minute) containers.stopped_over_24h++;
+      if (marked === "0") continue;
+      containers.marked++;
+      const short = id.slice(0, 12);
+      if (policy === "always" || policy === "unless-stopped") containers.restart.push({ id: short, code: policy });
+      const noCpu = +cpus <= 0 && +quota <= 0;
+      if (active(state) && (+memory <= 0 || noCpu)) {
+        containers.unlimited.push({ id: short, code: +memory > 0 ? "cpu" : noCpu ? "memory_cpu" : "memory" });
+      }
+    }
+    if (pending.size && sources.docker.code !== "ETIMEDOUT") sources.docker = partial("inspect_failed");
+  }
+  return { containers_running, containers };
+}
+
 function decision(text) {
   const tail = text.slice(-600).replace(/[\s*_~]+$/u, "").replace(/\s*\(sim\s*\/\s*não\)$/iu, "").replace(/[\s*_~]+$/u, "");
   if (!tail.endsWith("?")) return false;
@@ -349,23 +418,7 @@ export function collectTelemetry({
     }
   };
   const heavy_observed = metric("processes", () => countHeavy(input ? input.processes : processes(read, platform), input?.platform ?? platform));
-  const containers_running = metric("docker", () => {
-    let output;
-    try {
-      if (input && input.docker == null) failed("ENOENT");
-      output = input ? input.docker : read("docker", ["ps", "--format", "{{json .}}"]);
-    } catch (err) {
-      // O diagnóstico pode conter caminhos privados. Guarde apenas o código.
-      const detail = String(err.stderr ?? "");
-      if (!err.code && !/denied|permission|negado/i.test(detail) &&
-          /failed to connect to the docker API|cannot connect to the docker daemon|error during connect/i.test(detail)) failed("offline");
-      throw err;
-    }
-    if (typeof output !== "string") failed();
-    const rows = output.trim() ? output.trim().split(/\r?\n/) : [];
-    for (const row of rows) if (!id(JSON.parse(row)?.ID)) throw new SyntaxError();
-    return rows.length;
-  });
+  const docker = collectDocker(input, read, now, sources);
   const volumes = new Map();
   for (const project of projects) {
     if (!project.repo_path) continue;
@@ -406,6 +459,6 @@ export function collectTelemetry({
   return {
     collected_at: new Date(now()).toISOString(),
     limits: { ...publicLimits, source: profile.host_limits ? "profile" : "default" }, sources,
-    host: { ...host, ram_total_gb, ram_free_gb, disks, containers_running, heavy_observed }, orca,
+    host: { ...host, ram_total_gb, ram_free_gb, disks, ...docker, heavy_observed }, orca,
   };
 }
