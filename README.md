@@ -111,7 +111,7 @@ No [fluxo de dúvidas](docs/ROUTINES-AND-GOVERNANCE.md#fluxo-de-dúvidas), PO e 
 
 Veja como [configurar os limites, pausar e limpar por rodada](docs/ROUTINES-AND-GOVERNANCE.md#guarda-de-disco-e-limpeza-incremental). Só prossiga com a operação pesada se a guarda retornar `clean` e saída 0.
 
-Use um [perfil privado por host](docs/ROUTINES-AND-GOVERNANCE.md#capacidade-do-host) para compartilhar a fila de comandos pesados. Por padrão, CPU ou RAM acima de 80% retêm novos disparos. O que já está em execução continua.
+Use um [perfil privado por host](docs/ROUTINES-AND-GOVERNANCE.md#capacidade-do-host) para executar um teste por vez. Testes pesados começam abaixo de 80% de RAM, pequenos abaixo de 88% e workers abaixo de 90%. Acima de 92%, a guarda encerra apenas a árvore do teste pequeno.
 
 ---
 

@@ -4,7 +4,7 @@ import { statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { withQueueState } from "./gates.mjs";
-import { checkResources } from "./holds.mjs";
+import { checkResources, ramThresholds } from "./holds.mjs";
 import { admitHost, cpuDelta, hostLimits, sampleHost } from "./host-limits.mjs";
 import { readJson } from "./state-file.mjs";
 import { checkWorktreeCapacity } from "./watchdog.mjs";
@@ -199,7 +199,7 @@ function inventory(trees, projects, now, limits, sources) {
         now - tree.lastActivityAt < limits.idle_worktree_minutes * minute) continue;
     if (!key || !id(tree.repoId)) { sources.worktrees = partial(); continue; }
     idle.push({ id: key, repo_id: tree.repoId,
-      last_activity_at: tree.lastActivityAt, at_limit: counts.get(tree.repoId) >= (repos.get(tree.repoId)?.max_worktrees ?? 4) });
+      last_activity_at: tree.lastActivityAt, at_limit: counts.get(tree.repoId) >= (repos.get(tree.repoId)?.max_worktrees ?? limits.max_worktrees) });
   }
   return { agents, idle_worktrees: idle, worktree_activity: activity };
 }
@@ -320,7 +320,7 @@ function collectOrca({ input, read, command, sources, now, projects, limits, pen
   return result;
 }
 
-function collectHost({ input, stateFile, dryRun, limits, sources, orca, first, current, now, statfs, isAlive, delay, sample }) {
+function collectHost({ input, projects, stateFile, dryRun, limits, sources, orca, first, current, now, statfs, isAlive, delay, sample }) {
   const host = { heavy_running: null, heavy_queued: null, queue_wait_minutes: null, holds: null, capacity: "unmeasured",
     cpu_percent: null, cpu_window_seconds: null, ram_percent: current.ram };
   const working = new Map((orca.agents ?? []).filter((a) => a.state === "working" && a.state_started_at !== null)
@@ -330,15 +330,20 @@ function collectHost({ input, stateFile, dryRun, limits, sources, orca, first, c
     const readings = [first, current];
     const remaining = limits.cpu_window_seconds * 1000 - (current.at - first.at);
     const cpu = cpuDelta(first, current);
-    if (!input && current.at >= first.at && remaining > 0 && (cpu !== null || current.ram !== null) &&
-        (cpu === null || cpu <= limits.resume_percent) && (current.ram === null || current.ram <= limits.resume_percent) &&
-        readJson(stateFile, {}).holds?.some((h) => h.status === "active" && h.reason === "capacity_high")) {
-      delay(remaining);
+    const active = !input && readJson(stateFile, {}).holds?.filter((h) => h.status === "active" && h.reason === "capacity_high");
+    const thresholds = ramThresholds(limits);
+    const ramWait = active && active.some((h) => h.resource?.metric === "ram" &&
+      Object.keys(h.ram_since ?? thresholds).some((kind) => current.ram < thresholds[kind]))
+      ? limits.ram_recovery_seconds * 1000 - (current.at - first.at) : 0;
+    const cpuWait = active && active.some((h) => h.resource?.metric !== "ram") &&
+      cpu !== null && cpu < limits.max_cpu_percent ? remaining : 0;
+    if (current.at >= first.at && current.ram !== null && Math.max(cpuWait, ramWait) > 0) {
+      delay(Math.max(cpuWait, ramWait));
       current = sample();
       readings.push(current);
       host.ram_percent = current.ram;
     }
-    const resources = input ? new Map(Object.entries(input.resources ?? {})) : checkResources({ stateFile, statfs });
+    const resources = input ? new Map(Object.entries(input.resources ?? {})) : checkResources({ stateFile, statfs, limits, projects });
     const update = (state, ms) => {
       const heavy = state.jobs.filter((j) => j.lane === "heavy");
       const queued = heavy.filter((j) => j.status === "queued");
@@ -355,12 +360,18 @@ function collectHost({ input, stateFile, dryRun, limits, sources, orca, first, c
       state.samples = samples.slice(-20);
       const holds = usage.holds.filter((h) => h.status !== "released").map((h) => ({
         id: h.id, reason: h.reason, status: h.status, created_at: h.created_at,
-        waiting: h.waiting.filter((w) => stopped.has(session(w.session))).map((w) => ({ id: session(w.session), since: w.since })),
+        ...(h.ram_since && { blocked: Object.keys(h.ram_since),
+          queue_stuck: queued.some((j) => Object.hasOwn(h.ram_since, j.small ? "small" : "heavy") &&
+            ms - Date.parse(j.created_at) >= 3600_000) }),
+        waiting: h.waiting.filter((w) => stopped.has(session(w.session))).map((w) => ({
+          id: session(w.session), since: w.since, kind: w.kind === "worker" || w.kind === "small" ? w.kind : "heavy",
+        })),
       }));
       const oldest = queued.reduce((age, j) => Math.max(age, ms - Date.parse(j.created_at)), 0);
       Object.assign(host, { heavy_running: heavy.filter((j) => j.status === "running").length,
         heavy_queued: queued.length, queue_wait_minutes: oldest / minute, holds,
-        capacity: usage.capacity, cpu_percent: usage.cpu_percent, cpu_window_seconds: usage.cpu_window_seconds || null });
+        capacity: usage.capacity, high_baseline: usage.high_baseline && !orca.workers_active,
+        cpu_percent: usage.cpu_percent, cpu_window_seconds: usage.cpu_window_seconds || null });
     };
     if (input || dryRun) update(input ? structuredClone(input.host_state ?? { jobs: [] }) : readJson(stateFile, { jobs: [] }), now());
     else withQueueState({ stateFile, isAlive, now }, update);
@@ -373,7 +384,7 @@ function collectHost({ input, stateFile, dryRun, limits, sources, orca, first, c
     if (host.cpu_percent !== null) host.cpu_window_seconds = span / 1000;
   }
   if (host.capacity !== "held" &&
-      (host.cpu_percent > limits.max_cpu_percent || host.ram_percent > limits.max_ram_percent)) host.capacity = "high";
+      (host.cpu_percent > limits.max_cpu_percent || host.ram_percent >= limits.max_ram_percent)) host.capacity = "high";
   return host;
 }
 
@@ -437,7 +448,7 @@ export function collectTelemetry({
     }
     const previous = volumes.get(volume);
     if (previous && previous.min_free_gb >= (project.min_free_gb ?? 10)) continue;
-    const disk = checkWorktreeCapacity({ worktreePath: project.repo_path, config: project,
+    const disk = checkWorktreeCapacity({ worktreePath: project.repo_path, config: project, limits,
       statfs: input ? () => ({ bavail: BigInt(input.disks?.[project.id]), bsize: 1n }) : statfs });
     const project_id = /^[\p{L}\p{M}\d_. ()&+-]+$/u.test(project.id) ? project.id : project.report_id;
     volumes.set(volume, { project_id, free_bytes: disk.free_bytes, min_free_gb: disk.min_free_gb, reason: disk.reason ?? null });
@@ -458,7 +469,7 @@ export function collectTelemetry({
   const orca = collectOrca({ input, read, command, sources, now: now(), projects, limits, pending, reminders });
   orca.pending_reads ??= pending;
   const current = sample(1);
-  const host = collectHost({ input, stateFile, dryRun, limits, sources, orca, first, current, now, statfs, isAlive, delay, sample });
+  const host = collectHost({ input, projects, stateFile, dryRun, limits, sources, orca, first, current, now, statfs, isAlive, delay, sample });
   const ram_total_gb = metric("ram", () => {
     const total = input ? input.ram_total_gb : system.totalmem() / gb;
     return host.ram_percent !== null && Number.isFinite(total) && total > 0 ? total : null;

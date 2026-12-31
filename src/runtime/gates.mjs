@@ -308,6 +308,21 @@ export function verifyBundle({ repo, baseRef, candidateRef = "HEAD", manifest } 
   };
 }
 
+const validPid = (pid) => Number.isSafeInteger(pid) && pid > 0 && pid <= 0x7fffffff;
+
+function cancelJob(state, job, reason, transfer = false) {
+  if (!transfer && job.returning && job.position && job.status === "queued") {
+    const displaced = state.jobs.find((j) => j.seq === job.position && j.status === "queued" && !j.returning);
+    if (displaced) {
+      delete displaced.position;
+      delete displaced.position_at;
+    }
+  }
+  job.status = "cancelled";
+  if (reason) job.cancelled_reason = reason;
+  delete job.reserve;
+}
+
 export function withQueueState({ stateFile, now = Date.now, isAlive = pidAlive, operation }, fn) {
   const abs = path.resolve(stateFile);
   mkdirSync(path.dirname(abs), { recursive: true });
@@ -321,18 +336,30 @@ export function withQueueState({ stateFile, now = Date.now, isAlive = pidAlive, 
         dirty = true;
       }
       const owner = job.owner;
-      if (!owner || !["running", "queued"].includes(job.status)) continue;
-      if (Date.parse(job.heartbeat_at) > nowMs) {
-        job.heartbeat_at = new Date(nowMs).toISOString();
+      if (!["running", "queued"].includes(job.status) || (!owner && job.lane !== "heavy")) continue;
+      let heartbeat = Date.parse(job.heartbeat_at);
+      if (!Number.isFinite(heartbeat) || heartbeat > nowMs) {
+        const fallback = Date.parse(job.admitted_at ?? job.created_at);
+        heartbeat = !Number.isFinite(heartbeat) && fallback <= nowMs ? fallback : nowMs;
+        job.heartbeat_at = new Date(heartbeat).toISOString();
         dirty = true;
       }
-      const local = owner.host === localOwner.host && owner.platform === localOwner.platform;
-      // No Windows o cmd.exe pode morrer com o invólucro e deixar o comando em execução.
-      if (nowMs - Date.parse(job.heartbeat_at) > 600_000 ||
-          (local && !isAlive(owner.pid) && !(owner.child_pid && (owner.platform === "win32" || isAlive(owner.child_pid))))) {
-        job.status = "cancelled";
-        job.cancelled_reason = "owner_dead";
-        delete job.reserve;
+      const local = owner?.host === localOwner.host && owner.platform === localOwner.platform;
+      const expired = nowMs - heartbeat > 600_000;
+      const alive = local && validPid(owner.pid) && isAlive(owner.pid);
+      const child = local && validPid(owner.child_pid) && isAlive(owner.child_pid);
+      // Um PID ainda existente pode ter sido reutilizado. Só um novo heartbeat renova o prazo.
+      if (expired && (alive || child)) {
+        const seen = Date.parse(job.stale_seen_at);
+        if (!Number.isFinite(seen) || seen > nowMs) {
+          job.stale_seen_at = new Date(nowMs).toISOString();
+          dirty = true;
+          continue;
+        }
+        if (nowMs - seen < 600_000) continue;
+      }
+      if (expired || (!alive && !child && local && validPid(owner.pid))) {
+        cancelJob(state, job, "owner_dead");
         dirty = true;
       }
     }
@@ -346,6 +373,11 @@ export function withQueueState({ stateFile, now = Date.now, isAlive = pidAlive, 
     if (dirty) writeJsonAtomic(abs, state);
     return result;
   });
+}
+
+function queueOrder(a, b) {
+  return Date.parse(a.position_at ?? a.created_at) - Date.parse(b.position_at ?? b.created_at) ||
+    (a.position ?? a.seq) - (b.position ?? b.seq);
 }
 
 export function testQueue({ stateFile, operation, input = {}, now, isAlive, admit } = {}) {
@@ -366,7 +398,7 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
       return save({ lane_config: laneCfg.lane_config });
     }
     if (operation === "enqueue") {
-      if (!PRIORITIES.includes(input.priority)) throw new Error(`Prioridade inválida: ${input.priority}`);
+      if (!PRIORITIES.includes(input.priority) && !(lane === "heavy" && input.priority === "card-return")) throw new Error(`Prioridade inválida: ${input.priority}`);
       if (lane === "heavy" && input.slot && state.jobs.some((j) =>
         j.lane === lane && j.status === "running" && String(j.seq) === input.slot)) {
         return save({ nested: true });
@@ -374,14 +406,39 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
       const sha = String(input.sha || "").toLowerCase();
       const cwd = path.resolve(input.cwd || ".");
       const cancelled = [];
+      let replaced;
       for (const j of state.jobs) {
         if (j.lane === lane && j.status === "queued" && j.sha !== sha && ((input.run_id && j.run_id === input.run_id) || j.cwd === cwd)) {
-          j.status = "cancelled";
-          j.cancelled_reason = "superseded_sha";
+          if (!replaced && j.returning && input.priority === "card-return" && j.project === (input.project || cwd)) {
+            replaced = j;
+          }
+          cancelJob(state, j, "superseded_sha", j === replaced);
           cancelled.push(j.seq);
         }
       }
-      const job = { seq: ++state.seq, lane, run_id: input.run_id ?? null, cwd, sha, priority: input.priority, status: "queued", created_at: nowIso };
+      const job = { seq: ++state.seq, lane, run_id: input.run_id ?? null, cwd, sha, priority: input.priority === "card-return" ? "card-dev" : input.priority, status: "queued", created_at: nowIso };
+      if (lane === "heavy") {
+        job.small = input.small === true;
+        job.project = input.project || cwd;
+        if (input.priority === "card-return") {
+          job.returning = true;
+          // O SHA novo herda a troca sem deslocar o mesmo pedido pela segunda vez.
+          if (replaced) {
+            job.position = replaced.position;
+            job.position_at = replaced.position_at;
+          } else {
+            const first = state.jobs.filter((j) => j.lane === lane && j.status === "queued" &&
+              j.priority === "card-dev" && !j.returning && !j.position && (j.project ?? j.cwd) === job.project)
+              .sort(queueOrder)[0];
+            if (first) {
+              job.position = first.seq;
+              job.position_at = first.created_at;
+              first.position = job.seq;
+              first.position_at = job.created_at;
+            }
+          }
+        }
+      }
       if (input.owner) Object.assign(job, { owner: input.owner, heartbeat_at: nowIso });
       state.jobs.push(job);
       return save({ job, cancelled });
@@ -390,27 +447,37 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
     if (operation === "heartbeat") {
       if (!job?.owner) throw new Error("Job sem dono.");
       job.heartbeat_at = nowIso;
+      delete job.stale_seen_at;
       if (input.child_pid) job.owner.child_pid = input.child_pid;
       return save({ job });
     }
     if (operation === "claim" || operation === "status") {
-      const queued = state.jobs.filter((j) => j.lane === lane && j.status === "queued")
-        .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.seq - b.seq);
+      let result;
+      if (operation === "claim") {
+        if (admit && job?.status !== "queued") return save({ job: null, reason: job?.cancelled_reason ?? "not_next" });
+        if (lane === "heavy" && state.jobs.some((j) => j.lane === lane && j.status === "running")) {
+          return save({ job: null, reason: "test_running" });
+        }
+        // Verifique a causa sob a mesma trava, antes de escolher entre os elegíveis.
+        if (admit) {
+          result = admit(state, nowMs, job);
+          if (!result.ok) return save({ ...result, job: null });
+        }
+      }
+      const queued = state.jobs.filter((j) => j.lane === lane && j.status === "queued" &&
+          (!result?.heavy_blocked || j.small))
+        .sort(queueOrder);
       const urgent = queued.find((j) => j.priority === "prod") ?? queued.find((j) => j.priority === "staging");
       let picked = urgent ?? null;
       if (!picked && queued.length) {
-        const waitS = (j) => (nowMs - Date.parse(j.created_at)) / 1000;
+        const waitS = (j) => (nowMs - Date.parse(j.position_at ?? j.created_at)) / 1000;
         const cfg = laneCfg.lane_config;
         const escalatedCard = queued.find((j) => j.priority === "card-dev" && waitS(j) >= cfg.escalate_wait_s);
         const quotaCard = queued.find((j) => j.priority === "card-dev" && laneCfg.dev_int_streak >= cfg.quota_dev_int_limit && waitS(j) >= cfg.quota_min_wait_s);
         picked = quotaCard ?? escalatedCard ?? queued.find((j) => j.priority === "dev-int") ?? queued[0];
       }
-      if (operation === "claim" && admit) {
-        if (!job || job.status !== "queued" || picked !== job) {
-          return save({ job: null, reason: job?.cancelled_reason ?? "not_next" });
-        }
-        const result = admit(state, nowMs);
-        if (!result.ok) return save({ ...result, job: null });
+      if (result) {
+        if (picked !== job) return save({ job: null, reason: "not_next" });
         Object.assign(picked, { admitted_at: nowIso, reserve: result.reserve, capacity: result.capacity });
       }
       if (operation === "claim" && picked) {
@@ -423,8 +490,11 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
     }
     if (operation === "complete" || operation === "cancel") {
       if (!job) throw new Error(`Job não encontrado: seq=${input.seq}`);
-      job.status = operation === "cancel" ? "cancelled" : input.status || "completed";
-      delete job.reserve;
+      if (operation === "cancel") cancelJob(state, job);
+      else {
+        job.status = input.status || "completed";
+        delete job.reserve;
+      }
       return save({ job });
     }
     throw new Error(`Operação inválida na fila de testes: ${operation}`);

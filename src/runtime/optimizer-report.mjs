@@ -191,7 +191,7 @@ export function optimizerReport({ profile, stateFile, watchdogFile, specDir, now
     worktrees: { idle: metric("worktrees", Array.isArray(orca?.idle_worktrees) ? orca.idle_worktrees.length : null) },
   };
   const capacity = host?.capacity === "held" ? "held" :
-    cpu_percent > limits.max_cpu_percent || ram_percent > limits.max_ram_percent ? "high" :
+    cpu_percent > limits.max_cpu_percent || ram_percent >= limits.max_ram_percent ? "high" :
     cpu_percent === null || ram_percent === null || host?.capacity !== "open" ? "unmeasured" : "open";
   const history = Array.isArray(state.observed_history) ? state.observed_history.slice(-96) : [];
   const calibration = calibrate(history);

@@ -39,7 +39,7 @@
 - [ ] No Orca, `watchdog-state.json` inicializado e alimentado com os dados do piloto
 - [ ] Uma [coleta do Vigia](../docs/ROUTINES-AND-GOVERNANCE.md#coleta-do-vigia) por host com `--collect --precheck`, timeout de 180 s e perfil privado. Confira `observed.sources`, `last_alerts` e o silêncio na repetição. Mantenha os Vigias por projeto sem `--collect`.
 - [ ] Bots com as regras comuns de `core/roles/templates/SOUL.md`. Confirme `spec-check --spec-file`, a guarda `watchdog --worktree` e o recibo de `p02` por rodada.
-- [ ] Defina um perfil compartilhado por host, com `host_limits` e estado privado fora do Git. Confira `hold --profile "<perfil.json>" --operation status`, a reserva de worker pesado e o uso de `heavy-run`.
+- [ ] Defina um perfil compartilhado por host, com `host_limits` e estado privado fora do Git. Confira `hold --profile "<perfil.json>" --operation status`, a reserva de worker de código ou revisão e o uso de `heavy-run`.
 - [ ] Teste ponta a ponta com uma tarefa trivial via PM Global → PO e uma consulta de acompanhamento sem acionar workers
 - [ ] Cada prompt de worker começou pelas quatro camadas (C1 papel, C2 organização, C3 projeto, C4 memória do papel no projeto) e o `worker_done` incluiu **Lições novas**
 - [ ] No Orca, o Otimizador só buscou sessões autorizadas após `orca search --index-status --json` indicar `enabled: true` e indexação concluída. Sem índice, registrou a lacuna e prosseguiu com L4.
