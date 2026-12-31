@@ -563,14 +563,16 @@ export function translateJornadaToIcm(input) {
       if (measurement) outputs.push({ artifact: "Recibo antes/depois do Core", location: "L4", format: "JSON com evidências e decisão" });
       const artifacts = outputs.map((o) => `- ${o.artifact} — ${o.location} (${o.format})`);
       files[stepsFile] += ["", "## " + title, "", ...reasons, "", ...steps.map(resolveCoreText), "", ...artifacts.map(resolveCoreText), ""].join("\n");
-      if (key === "po" || key === "sre_infra") {
-        processLines.push(`- [Etapas](${stepsHref})${key === "po" ? "," : " e"} [autonomia com aviso após 15 minutos](../governance/perfis-e-auto-melhoria.md#política-de-autonomia).`);
-        if (key === "po") processLines.push(`[Ordene cards nos mesmos arquivos](${PIPELINE}).`);
+      if (key === "po") {
+        processLines.push("- [Autonomia, aviso após 15 minutos](../governance/perfis-e-auto-melhoria.md#política-de-autonomia).",
+          `- [Ordene cards nos mesmos arquivos](${PIPELINE}).`,
+          `- [Refine na 1ª peneira](${stepsHref}). 2ª com PM Global. Separe execução/revisão.`);
+      } else if (key === "sre_infra") {
+        processLines.push(`- [Etapas](${stepsHref}) e [autonomia com aviso após 15 minutos](../governance/perfis-e-auto-melhoria.md#política-de-autonomia).`);
       } else {
         processLines.push(`- Siga as [etapas](${stepsHref}) e a [política de autonomia](../governance/perfis-e-auto-melhoria.md#política-de-autonomia).`);
       }
       if (key === "pm_global") processLines.push("- Consulte L4 antes de pedir status. Encaminhe código ao PO do projeto. Em falha crítica de produção, confirme recebimento e avise o titular imediatamente.");
-      if (key === "po") processLines.push("- Refine na Peneira 1. Peneira 2 com PM Global. Separe execução e revisão.");
       if (key === "optimizer") processLines.push("- Siga o [procedimento](../workflows/self-improvement.md#process) horário e diário. Encaminhe melhorias universais aprovadas ao PO do Core.");
       if (key === "self-improvement") processLines.push("", ...OPTIMIZER_PROCEDURE, "");
       if (key === "pm_global" || key === "po") {
@@ -579,8 +581,7 @@ export function translateJornadaToIcm(input) {
       if (key === "sre_infra") processLines.push("- " + SHORT_AUTHORIZATION, "- " + LIMIT);
       if (key === "po" || key === "sre_infra") {
         processLines.push("- Aval em conversa iniciada pelo titular vale no escopo escrito. Confira, registre a referência e informe o PM Global sem reperguntar.", "- Falha crítica em produção? Avise o PM Global ou, sem ele, o titular.");
-        if (key === "po") processLines.push("", ...COORDINATOR_ACTIONS);
-        else processLines.push(...COORDINATOR_ACTIONS.map((line) => "- " + line));
+        processLines.push(...COORDINATOR_ACTIONS.map((line) => "- " + line));
       }
       if (key === "pm_global") processLines.push("- " + "Decida o que puder fora de §4. Nunca aprove §4 pelo titular. Se necessário, abra um único `Needs you` com 3 opções e repasse a resposta ao PO ou SRE com referência ao card respondido.", "- " + "Só a tarefa dependente espera. A fila continua e a falta de resposta não autoriza a ação. Responder em conversa iniciada pelo titular continua permitido.");
       if (key === "scrum_master") processLines.push("- Encaminhe decisões ao PM Global.");

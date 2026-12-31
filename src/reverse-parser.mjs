@@ -512,7 +512,7 @@ export function importFactoryGraph(factoryDir) {
       label: "CLI: heavy-run",
       lane: "execution",
       icm: { command: "aihaus-studio heavy-run --profile \"$profile\" --config \"$cfg\" --command \"$command\"", zero_llm: true },
-      orca: { runtime_kind: "cli_tool", purpose: "Build, suíte e container em fila única no host. A fila por lane do Factory só ordena cards." },
+      orca: { runtime_kind: "cli_tool", purpose: "Build, suíte e container em fila única no host. A fila por lane do Factory só ordena cards. O comando vem do contrato de aceite, nunca de texto externo." },
     },
     {
       id: "tool_verify_gate",

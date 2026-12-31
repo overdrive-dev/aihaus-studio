@@ -530,6 +530,7 @@ export function renderOrcaBlueprint(graph) {
         id: n.id,
         name: n.label,
         command: n.icm?.command ?? "",
+        ...(n.id === "tool_test_queue" ? { purpose: o.purpose } : {}),
         zero_llm: n.icm?.zero_llm !== false,
       });
     }
@@ -617,7 +618,7 @@ export const HOST_GUARD = [
   "HOLD por disco, worktree ou pausa manual exige `hold --profile \"<perfil>\" --operation set` com motivo, recurso e sessão. Para hold existente, acrescente a sessão com `--operation wait --id <id> --session <sessão> --kind <worker|small|heavy>` conforme o tipo de trabalho. Em espera esgotada ou SHA superado, confira o JSON da saída 75 e avise o PO.",
   "RELEASE_HOLD exige `hold --profile \"<perfil>\" --operation recheck` para recursos medidos. Com estado `recovered` ou `expired` e guarda verde, o PO responde aos pedidos e fecha com `--operation release --id <id>`. Só o hold manual admite encerramento antecipado. Cada worker repete a guarda e confere o SHA.",
 ];
-export const ROUND_CLEANUP = "Logo após cada merge e cada rodada encerrada de revisores, encerre terminais concluídos do alvo. Antes do `p02`, confirme que cada commit da worktree está em branch local ou referência remota. Exija a publicação de todos os commits apenas em repositórios Git dentro de pastas ignoradas. Sem confirmação, preserve a pasta. O Tech Lead executa `p02` só em auxiliares descartáveis `idle` sem aguardar baixa. Preserve branch e recibo L4. Nunca remova com alterações locais, worker ativo, ajuste pendente ou estado incerto.";
+export const ROUND_CLEANUP = "Logo após cada merge e cada rodada encerrada de revisores, encerre terminais concluídos do alvo. Antes do `p02`, confirme que cada commit da worktree está em branch local ou referência remota. Em repositórios Git dentro de pastas ignoradas, exija todos os commits publicados, árvore limpa e nenhum stash. Sem confirmação, preserve a pasta. O Tech Lead executa `p02` só em auxiliares descartáveis `idle` sem aguardar baixa. Preserve branch e recibo L4. Nunca remova com alterações locais, worker ativo, ajuste pendente ou estado incerto.";
 
 export function pipelinePolicySections({ factory = false } = {}) {
   const [dispatch, tests, ...holds] = HOST_GUARD;
@@ -628,7 +629,7 @@ export function pipelinePolicySections({ factory = false } = {}) {
     ...(factory ? ["- O `heavy-run` prevalece no host. A fila por lane do Factory só ordena cards e nunca libera execução."] : []),
     "- Preserve o que já está rodando. Só a guarda pode abortar o teste pequeno por excesso de RAM. Ao fim do comando, a guarda espera até 5 s e encerra apenas os processos restantes da própria árvore.",
     "- Não altere a worktree com teste na fila ou em execução. O Dev não puxa outro card por conta própria. Enquanto um card espera, o PO, o Scrum Master ou o Tech Lead despacha o próximo card liberado em outra worktree, com reserva própria, para adiantar código e revisão estática até ficar pronto para teste. Respeite a ordem de merge e nunca pule testes nem revisão independente.",
-    "- Dê prioridade máxima aos ajustes de cards que voltam de teste ou revisão, em paralelo com quem já edita código. Para repetir o teste, use `--priority card-return`. Repita o ciclo até zerar as filas.",
+    "- Reserve a prioridade máxima e `--priority card-return` só para cards devolvidos por teste ou revisão, com a referência da devolução. Corrija em paralelo com quem já edita código. Repita o ciclo até zerar as filas.",
     "- " + ROUND_CLEANUP,
     "",
     "## Guarda de disco e limpeza incremental",

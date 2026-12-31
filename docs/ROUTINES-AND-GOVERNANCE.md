@@ -49,8 +49,8 @@ Exemplo de baseline com limites definidos antes do ensaio
 - Escreva código e faça revisão estática em paralelo nos cards liberados. Respeite a [guarda de disco e de worktrees](#guarda-de-disco-e-limpeza-incremental). Se os cards alteram os mesmos arquivos, o PO define a ordem antes de qualquer trabalho em paralelo.
 - Rode builds, suítes e containers um por vez pela [fila do host](#capacidade-do-host), com `heavy-run`.
 - Não altere a worktree com teste na fila ou em execução. O Dev não puxa outro card por conta própria. Enquanto um card espera, o PO, o Scrum Master ou o Tech Lead despacha o próximo card liberado em outra worktree, com reserva própria, para adiantar código e revisão estática até ficar pronto para teste. Respeite a ordem de merge e nunca pule testes nem revisão independente.
-- Dê prioridade máxima aos ajustes de teste ou revisão em paralelo com as demais edições. Use `--priority card-return` ao testar novamente. Repita até zerar as filas.
-- Logo após cada merge e cada rodada encerrada de revisores, o Tech Lead faz a [limpeza com p02](#limpeza-por-rodada-com-p02). Antes do `p02`, confirme que cada commit da worktree está em branch local ou referência remota. Exija a publicação de todos os commits apenas em repositórios Git dentro de pastas ignoradas. Sem confirmação, preserve a pasta. A baixa exige o recibo final.
+- Reserve a prioridade máxima e `--priority card-return` só para cards devolvidos por teste ou revisão, com a referência da devolução. Corrija em paralelo com quem já edita código. Repita o ciclo até zerar as filas.
+- Logo após cada merge e cada rodada encerrada de revisores, o Tech Lead faz a [limpeza com p02](#limpeza-por-rodada-com-p02). Antes do `p02`, confirme que cada commit da worktree está em branch local ou referência remota. Em repositórios Git dentro de pastas ignoradas, exija todos os commits publicados, árvore limpa e nenhum stash. Sem confirmação, preserve a pasta. A baixa exige o recibo final.
 
 ## Ativação por fases
 

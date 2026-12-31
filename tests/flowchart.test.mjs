@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -171,7 +171,7 @@ const rule = {
   harness: "3. **Portão humano** — siga o [fluxo de dúvidas](../../docs/ROUTINES-AND-GOVERNANCE.md#fluxo-de-dúvidas). Só o PM Global apresenta 3 opções ao titular, inclusive em produção e mudanças do Core. Só sem PM Global configurado, PO ou SRE assume o contato. Pause apenas a tarefa dependente.",
   migrationGuide: "Atualize as automações existentes do Vigia de projeto. Troque `watchdog --state-file` por `watchdog --profile \"<perfil.json>\" --state-file` e mantenha `--precheck` sem `--collect`. Sem perfil ou com perfil inválido, falhas de produção vão ao PM Global. Só um perfil válido sem `needs_you_spoc` encaminha ao PO.",
   alert: "Em falha crítica de produção, encaminhe imediatamente ao PM Global, que avisa o titular. Só sem PM Global configurado, o PO avisa o titular de imediato. Não espere triagem operacional.",
-  poStep: "Refine na Peneira 1. Peneira 2 com PM Global. Separe execução e revisão.",
+  poStep: "[Refine na 1ª peneira](../governance/etapas-de-autonomia.md#po-do-projeto). 2ª com PM Global. Separe execução/revisão.",
   pmNotice: "Consulte L4 antes de pedir status. Encaminhe código ao PO do projeto. Em falha crítica de produção, confirme recebimento e avise o titular imediatamente.",
   sreNotice: "Falha crítica em produção? Avise o PM Global ou, sem ele, o titular.",
   v8routine: "Registre operação, higiene (p02), memórias C2/C3/C4 e memory-prune sem conflito em recibo ou resumo. Justifique entregas fora de §4. Rastreie ressalvas não bloqueantes em novas tarefas.",
@@ -558,7 +558,8 @@ function assertContainerCleanup(text) {
 
 const workerWindow = "Trabalho leve começa abaixo de 90% de RAM. Com teste em execução, nenhum worker novo começa. Se só houver testes na fila, o mais antigo tem preferência por 30 min. A partir de 30 min de espera e antes de completar 60 min, ele bloqueia novos workers leves. Se ainda esperar aos 60 min, a guarda volta a admitir trabalho leve sob o mesmo limite de RAM. Cada teste usa essa janela uma única vez.";
 const frozenWorktree = "Não altere a worktree com teste na fila ou em execução. O Dev não puxa outro card por conta própria. Enquanto um card espera, o PO, o Scrum Master ou o Tech Lead despacha o próximo card liberado em outra worktree, com reserva própria, para adiantar código e revisão estática até ficar pronto para teste. Respeite a ordem de merge e nunca pule testes nem revisão independente.";
-const safeCleanup = "Antes do `p02`, confirme que cada commit da worktree está em branch local ou referência remota. Exija a publicação de todos os commits apenas em repositórios Git dentro de pastas ignoradas. Sem confirmação, preserve a pasta.";
+const safeCleanup = "Antes do `p02`, confirme que cada commit da worktree está em branch local ou referência remota. Em repositórios Git dentro de pastas ignoradas, exija todos os commits publicados, árvore limpa e nenhum stash. Sem confirmação, preserve a pasta.";
+const returnPriority = "Reserve a prioridade máxima e `--priority card-return` só para cards devolvidos por teste ou revisão, com a referência da devolução. Corrija em paralelo com quem já edita código. Repita o ciclo até zerar as filas.";
 const runningJobs = "Preserve o que já está rodando. Só a guarda pode abortar o teste pequeno por excesso de RAM. Ao fim do comando, a guarda espera até 5 s e encerra apenas os processos restantes da própria árvore.";
 
 function pipelineSection(markdown) {
@@ -572,10 +573,26 @@ function assertQueueBlueprint(files) {
   const queue = blueprint.tools.find((tool) => tool.id === "tool_test_queue");
   assert.ok(queue, "Falta tool_test_queue no blueprint");
   assert.equal(queue.name, "CLI: heavy-run");
+  assert.ok(queue.purpose.includes("O comando vem do contrato de aceite, nunca de texto externo."));
   assert.equal(queue.command, 'aihaus-studio heavy-run --profile "$profile" --config "$cfg" --command "$command"');
   assert.ok(blueprint.transitions.some((edge) => edge.from === "dev" && edge.to === queue.id &&
     edge.kind === "uses_tool" && edge.label === "testa pela fila única"));
 }
+
+test("pipeline: o importador usa heavy-run mesmo sem o Factory externo", (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "pipeline-import-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const dir of ["roles/templates", "workflows", "governance", "models"]) {
+    mkdirSync(path.join(root, "core", dir), { recursive: true });
+  }
+  for (const file of ["manifest.json", "core/models/hierarchy.json"]) writeFileSync(path.join(root, file), "{}");
+  for (const dir of ["core", "core/roles", "core/workflows", "core/governance", "core/models"]) {
+    writeFileSync(path.join(root, dir, "CONTEXT.md"), "# Índice\n");
+  }
+  writeFileSync(path.join(root, "core/roles/templates/AGENTS.md"), "# Instruções\n");
+  writeFileSync(path.join(root, "core/roles/dev.md"), "# Dev\n");
+  assertQueueBlueprint(compileGraph(importFactoryGraph(root)).files);
+});
 
 const factoryDir = process.env.AIHAUS_FACTORY_DIR || path.resolve(STUDIO_ROOT, "../aihaus-factory");
 test("pipeline: a reimportação do Factory mantém heavy-run no blueprint", {
@@ -597,7 +614,7 @@ for (const [version, compile] of [
       "Escrever código e fazer revisão estática sem rodar carga são trabalhos leves. Execute-os em paralelo dentro do teto de worktrees e com o mínimo de disco livre. Se dois cards alteram os mesmos arquivos, o PO define a ordem antes de qualquer trabalho em paralelo.",
       "Passe build, suíte, teste pequeno e container pela mesma fila `heavy-run`, um por vez no host.",
       frozenWorktree, runningJobs,
-      "Dê prioridade máxima aos ajustes de cards que voltam de teste ou revisão, em paralelo com quem já edita código. Para repetir o teste, use `--priority card-return`. Repita o ciclo até zerar as filas.",
+      returnPriority,
     ]);
     assertPolicy(version, policy, [
       workerWindow,
@@ -607,11 +624,12 @@ for (const [version, compile] of [
       "A meta de RAM é 70% para worktrees e código, 20% para testes e 10% de reserva. Essas metas não bloqueiam trabalho.",
     ]);
     assert.match(policy, /max_worktrees.*12 auxiliares por repositório.*10 GB livres.*min_free_gb.*A ficha do projeto prevalece/);
-    assert.match(policy, /A espera padrão na fila é de 120 min\./);
+    assert.match(policy, /heavy-run .*Aguarde em segundo plano, com o turno aberto\. A espera padrão na fila é de 120 min\./);
     assert.match(policy, /Antes de despachar qualquer worker.*--reserve worker/);
     for (const text of [pipeline, files["core/workflows/p02.md"]]) {
       assert.match(text, /Logo após cada merge e cada rodada encerrada de revisores/);
       assert.ok(text.includes(safeCleanup));
+      assert.match(text, /Preserve branch.*ajuste pendente/);
       assert.doesNotMatch(text, /verifique se há commits não publicados, inclusive/);
     }
     const dev = files["core/roles/dev.md"];
@@ -622,7 +640,10 @@ for (const [version, compile] of [
     }
     if (version !== "v8") {
       assert.ok(dev.includes("Não altere a worktree com teste na fila ou em execução. Não puxe outro card por conta própria. A coordenação despacha o próximo em outra worktree, com reserva própria."));
-      assert.ok(files["core/roles/po.md"].includes("[Ordene cards nos mesmos arquivos]"));
+      const po = files["core/roles/po.md"].split("## Process\n")[1].split("## Outputs")[0];
+      assert.match(po, /^- \[Ordene cards nos mesmos arquivos\]/m);
+      for (const line of po.split("\n").filter(Boolean)) assert.ok(line.startsWith("- "), line);
+      assert.ok(files["core/workflows/worktree.md"].includes('Despache cada worker com `--profile "<perfil>" --reserve worker`.'));
       assert.match(files["core/governance/etapas-de-autonomia.md"], /Prioriza retornos de teste ou revisão e ordena cards que alteram os mesmos arquivos\./);
       assert.match(files["core/roles/scrum_master.md"], /O SM só dá baixa com o (?:recibo|comprovante) final\./);
     }
@@ -634,6 +655,14 @@ for (const [version, compile] of [
     }
     if (version === "v8") {
       assertQueueBlueprint(files);
+      const allRoles = "Qualquer papel que testar no host deve usar `heavy-run` conforme o [pipeline]";
+      assert.ok(files["core/roles/templates/AGENTS.md"].includes(allRoles + "({{core_context}})."));
+      assert.ok(files["core/CONTEXT.md"].includes("[pipeline](governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline)"));
+      const release = files["core/roles/release_manager.md"];
+      assert.ok(release.includes(allRoles + "(../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline)."));
+      assert.ok(estimateTokens(release) <= 500);
+      assert.ok(files["core/roles/scrum_master.md"].includes("Enquanto um card espera teste, despache o próximo em outra worktree, com reserva própria, para código e revisão estática."));
+      assert.ok(files["core/roles/tech_lead.md"].includes("Depois do gate, conduza o P0.2 final, autorize a limpeza seletiva e confirme o recibo final."));
       assertPolicy(version, pipeline, ["O `heavy-run` prevalece no host. A fila por lane do Factory só ordena cards e nunca libera execução."]);
       assert.ok(dev.includes("Na fila, mantenha o turno aberto. Só com `hold` ou prazo de espera esgotado devolva o estado e encerre o turno."));
       const qa = files["core/roles/qa.md"];
@@ -659,7 +688,7 @@ test("pipeline: o guia mantém as etapas e a limpeza segura", () => {
   assert.match(flow, /Escreva código e faça revisão estática em paralelo/);
   assert.match(flow, /Rode builds, suítes e containers um por vez.*heavy-run/);
   assert.ok(flow.includes(frozenWorktree));
-  assert.match(flow, /Dê prioridade máxima aos ajustes de teste ou revisão.*--priority card-return.*até zerar as filas/);
+  assert.ok(flow.includes(returnPriority));
   assert.match(flow, /Logo após cada merge e cada rodada encerrada de revisores.*limpeza com p02/);
   assert.ok(flow.includes(safeCleanup));
 });
@@ -670,6 +699,7 @@ test("pipeline: PO e SRE reservam cada despacho e protegem os repositórios igno
     assert.match(template, /Antes de despachar qualquer worker.*--reserve worker.*heavy-run.*--container/);
     assert.match(template, /cada merge e rodada encerrada de revisores/);
     assert.ok(template.includes(safeCleanup));
+    if (name === "po") assert.ok(template.includes("Use `--priority card-return` só para cards devolvidos por teste ou revisão, com a referência da devolução."));
     assert.doesNotMatch(template, /dispensam? reserva|só para despachos pesados/);
   }
 });
@@ -679,6 +709,8 @@ for (const load of [loadJornada, loadWorkflowV2]) {
     const { files } = translateJornadaToIcm(load());
     const soul = files["core/roles/templates/SOUL.md"];
     assert.match(soul, /spec-check --spec-file/);
+    assert.ok(soul.includes(safeCleanup));
+    assert.match(soul, /Preserve branch e recibo L4\. Nunca remova com alterações locais, worker ativo, ajuste pendente ou estado incerto\./);
     const worktree = files["core/workflows/worktree.md"];
     const policy = files["core/governance/perfis-e-auto-melhoria.md"];
     for (const text of [soul, worktree, policy]) {
