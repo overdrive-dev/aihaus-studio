@@ -674,7 +674,7 @@ test("watchdog: teto por repositório conta auxiliares ociosas e só afeta novas
   const git = initGitRepo(repo);
   const args = { worktreePath: dir, repo, statfs: () => ({ bavail: 12n, bsize: 1024n ** 3n }) };
   assert.equal(checkWorktreeCapacity(args).worktree_count, 0);
-  assert.equal(checkWorktreeCapacity(args).max_worktrees, 4);
+  assert.equal(checkWorktreeCapacity(args).max_worktrees, 12);
   git("worktree", "add", "--detach", path.join(dir, "revisor"), "HEAD");
   assert.equal(checkWorktreeCapacity(args).ok, true);
   const config = { max_worktrees: 1 };
@@ -1167,7 +1167,7 @@ function p02Fixture(t) {
 test("p02: teto cheio, ignorados protegidos, regeneráveis com link e vaga liberada", (t) => {
   const { repo, root, git, wt, receiptOut, clean } = p02Fixture(t);
   for (let i = 1; i <= 3; i++) git("worktree", "add", "--detach", path.join(root, `wt-${i}`), "HEAD");
-  const check = () => checkWorktreeCapacity({ repo, worktreePath: root, statfs: () => ({ bavail: 11n, bsize: 1024n ** 3n }) });
+  const check = () => checkWorktreeCapacity({ repo, worktreePath: root, config: { max_worktrees: 4 }, statfs: () => ({ bavail: 11n, bsize: 1024n ** 3n }) });
   assert.equal(check().reason, "worktree_limit");
   const external = path.join(root, "externo");
   mkdirSync(external);

@@ -42,7 +42,7 @@ function liveCollection(t, { seconds = 60, duration = 12000, platform = "linux",
   bot(input, "sample", [agent("a", 10, { state: "done" })]);
   const opts = {
     stateFile: host, platform, env: { ORCA_CLI_COMMAND: "tool" }, now: () => ms + elapsed,
-    profile: { host_limits: { cpu_window_seconds: seconds } },
+    profile: { host_limits: { cpu_window_seconds: seconds, ram_recovery_seconds: seconds } },
     delay: (wait) => { assert.equal(existsSync(host + ".lock"), false); elapsed += wait; },
     system: {
       totalmem: () => 409600, freemem: () => (100 - ram) * 4096,
@@ -85,6 +85,17 @@ test("G1 o coletor não cria hold por uma leitura de RAM em 81%", (t) => {
   assert.equal(observed.host.capacity, "high");
   assert.deepEqual(readJson(host).holds, []);
   assert.equal(elapsed(), 12000);
+});
+
+test("coletor não espera por recuperação impossível do pesado a 85% com as outras classes livres", (t) => {
+  const { opts, host, elapsed } = liveCollection(t, { ram: 85 });
+  const state = readJson(host);
+  state.holds[0].ram_since = { heavy: null };
+  writeJsonAtomic(host, state);
+  const observed = collectTelemetry(opts);
+  assert.equal(elapsed(), 12000);
+  assert.equal(observed.host.high_baseline, true);
+  assert.deepEqual(readJson(host).holds[0].ram_since, { heavy: null });
 });
 
 test("G1 conserva o hold se a última amostra piorar e usa a RAM final nas métricas", (t) => {
@@ -292,6 +303,23 @@ test("ociosas por idade, conjunto e teto do repositório, excluindo principais, 
   assert.deepEqual(rules(check(input, profile)), ["idle_worktrees"]);
 });
 
+test("telemetria usa teto de 12, ajuste do host e ficha do projeto", () => {
+  const input = clean();
+  const trees = input.worktrees.result.worktrees;
+  trees.push({ workspaceKind: "git", repoId: "r", isMainWorktree: true, path: ".", worktreeId: "main", agents: [] });
+  const atLimit = (profile) => observe(input, profile).orca.idle_worktrees[0].at_limit;
+  for (let i = 1; i <= 13; i++) {
+    trees.push({ workspaceKind: "git", repoId: "r", isMainWorktree: false, isPinned: false, isArchived: false,
+      lastActivityAt: ago(120), agents: [], worktreeId: String(i) });
+    if (i >= 11) assert.equal(atLimit(), i >= 12);
+  }
+  const profile = { host_limits: { max_worktrees: 14 } };
+  assert.equal(atLimit(profile), false);
+  profile.organizations = [{ projects: [{ id: "p", repo_path: ".", max_worktrees: 13 }] }];
+  input.disks = { p: 10 * 1024 ** 3 };
+  assert.equal(atLimit(profile), true);
+});
+
 function idleRounds(t) {
   const { stateFile } = files(t);
   const input = clean();
@@ -329,12 +357,12 @@ test("idle_worktrees avisa pasta nova dentro da hora e a primeira passagem ao te
   trees.push(tree("d"));
   assert.deepEqual(notified(5), ["d"]);
   assert.deepEqual(readJson(stateFile).last_alerts.map((a) => a.emitted_at), [iso(0), iso(-5)]);
-  const extras = [1, 2, 3].map((n) => ({ ...tree("extra" + n, "a"), isPinned: true }));
+  const extras = Array.from({ length: hostLimits().max_worktrees - 1 }, (_, n) => ({ ...tree("extra" + n, "a"), isPinned: true }));
   trees.push(...extras);
   assert.deepEqual(notified(10), ["a"]);
   trees.pop();
   assert.deepEqual(notified(20), []);
-  trees.push(extras[2]);
+  trees.push(extras.at(-1));
   assert.deepEqual(notified(80), []);
   assert.deepEqual(notified(1440), ["b", "c"]);
   assert.deepEqual(notified(1450), ["a", "d"]);
@@ -342,19 +370,19 @@ test("idle_worktrees avisa pasta nova dentro da hora e a primeira passagem ao te
 
 test("idle_worktrees mantém o aviso no teto após renovar fora dele até a atividade mudar", (t) => {
   const { input, trees, tree, notified } = idleRounds(t);
-  const extras = [1, 2, 3].map((n) => ({ ...tree("extra" + n, "a"), isPinned: true }));
+  const extras = Array.from({ length: hostLimits().max_worktrees - 1 }, (_, n) => ({ ...tree("extra" + n, "a"), isPinned: true }));
   trees.push(...extras);
   assert.deepEqual(notified(0), ["a", "b", "c"]);
   trees.pop();
   assert.deepEqual(notified(1440), ["a", "b", "c"]);
-  trees.push(extras[2]);
+  trees.push(extras.at(-1));
   assert.deepEqual(notified(1455), []);
   trees.pop();
   input.worktrees.result.truncated = true;
   trees[0].lastActivityAt++;
   assert.deepEqual(notified(1460), ["a"]);
   input.worktrees.result.truncated = false;
-  trees.push(extras[2]);
+  trees.push(extras.at(-1));
   assert.deepEqual(notified(1470), ["a"]);
 });
 
@@ -585,8 +613,10 @@ test("processos nos três sistemas contam só a raiz e excluem MCP, shells e o c
 test("uso alto sozinho não alerta, fila e sessão há uma hora disparam capacity_stuck com baseline", () => {
   const input = clean();
   input.samples[1].cpu = [[80, 0, 0, 20, 0]];
-  input.samples[1].ram = 80;
+  input.samples[1].ram = 79.9;
   assert.equal(check(input).observed.host.capacity, "open");
+  input.samples[1].ram = 80;
+  assert.equal(check(input).observed.host.capacity, "high");
   input.samples[1].cpu = [[81, 0, 0, 19, 0]];
   input.samples[1].ram = 85;
   assert.deepEqual(check(input).observed.host.holds, []);
@@ -945,14 +975,14 @@ test("decisão estrita cobre marcação, pontos internos e termos, sem exigir ch
   assert.deepEqual(result.alerts.map((a) => a.target_id), positive.map((_, i) => "c" + i));
 });
 
-test("IDs do Orca rejeitam texto e caminhos, e o teto padrão conta quatro auxiliares", () => {
+test("IDs do Orca rejeitam texto e caminhos, e o teto padrão conta as auxiliares", () => {
   const input = clean();
   const tree = { workspaceKind: "git", repoId: "repo", isMainWorktree: false, isPinned: false, isArchived: false,
     lastActivityAt: ago(120), agents: [], worktreeId: "repo::private/folder" };
   const trees = input.worktrees.result.worktrees;
-  trees.push(tree, ...[1, 2].map((n) => ({ ...tree, worktreeId: "t" + n, lastActivityAt: ago(1) })));
+  trees.push(tree, ...Array.from({ length: hostLimits().max_worktrees - 2 }, (_, n) => ({ ...tree, worktreeId: "t" + n, lastActivityAt: ago(1) })));
   assert.equal(check(input).alert_count, 0);
-  trees.push({ ...tree, worktreeId: "t3", lastActivityAt: ago(1) });
+  trees.push({ ...tree, worktreeId: "final", lastActivityAt: ago(1) });
   bot(input, "test", [agent("private/path", 31), agent("ignore this", 31), agent("valid:a-1.2", 31)],
     [{ uid: "<private>", status: "waiting", lastActivityAt: ago(500) }]);
   input.workers[0].result.workers.push({ dispatchId: "private/path", state: "ready", outcome: "in_progress", liveness: "exited" });
@@ -1352,7 +1382,7 @@ test("cada motivo de hold preserva held sobre high, só capacity_high calibra a 
   for (const reason of ["manual", "disk_low", "worktree_limit", "capacity_high"]) {
     const input = clean();
     input.samples[1].ram = 85;
-    input.host_state = { jobs: [], holds: [{ id: "h", reason, status: "active", created_at: iso(1),
+    input.host_state = { jobs: [], holds: [{ id: "h", reason, resource: { metric: "ram" }, status: "active", created_at: iso(1),
       expires_at: iso(-5), waiting: [] }] };
     const observed = observe(input);
     assert.equal(observed.host.capacity, "held");
@@ -1783,4 +1813,24 @@ test("relatório em leitura coleta sem alterar fila nem consumir cooldown e mant
   assert.equal(partial.capacity.ram_percent, null);
   assert.equal(partial.parallelism.workers.current, null);
   assert.doesNotMatch(JSON.stringify(partial), /SENTINELA/);
+});
+
+test("Vigia avisa por classe recuperada e ignora espera já liberada em capacity_stuck", () => {
+  const input = clean();
+  bot(input, "test", ["worker", "small", "old"].map((id) => agent(id, 1, { state: "done" })));
+  for (const sample of input.samples) sample.ram = 85;
+  const waiting = ["small", "worker"].map((kind) => ({ session: kind, kind, since: iso(61) }));
+  const hold = { id: "ram", reason: "capacity_high", resource: { metric: "ram" }, status: "active",
+    created_at: iso(62), waiting };
+  input.host_state = { jobs: [{ lane: "heavy", small: true, status: "queued", created_at: iso(61) }], holds: [hold] };
+  const result = check(input);
+  assert.deepEqual(rules(result), ["hold_recovered", "hold_recovered"]);
+  assert.deepEqual(result.alerts.map((a) => a.session).sort(), ["small", "worker"]);
+  assert.equal(result.observed.host.holds[0].status, "active");
+  waiting.push({ session: "old", since: iso(61) });
+  assert.deepEqual(rules(check(input)), ["capacity_stuck", "hold_recovered", "hold_recovered"]);
+  input.samples[1].ram = 88;
+  assert.deepEqual(check(input).alerts.filter((a) => a.rule_id === "hold_recovered").map((a) => a.session), ["worker"]);
+  input.samples[1].ram = 90;
+  assert.deepEqual(rules(check(input)), ["capacity_stuck"]);
 });
