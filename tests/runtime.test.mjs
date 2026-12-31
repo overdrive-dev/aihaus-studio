@@ -306,7 +306,7 @@ test("CLI diff-check: união com a ficha preserva a precedência do snapshot sob
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const input = path.join(dir, "input.json");
   const config = path.join(dir, "config.json");
-  const args = ["diff-check", "--input", input, "--sensitive", "auth/", "--config", config];
+  const args = ["diff-check", "--input", input, "--sensitive", "auth/", "--config", config, "--checks-green"];
   const files = ["auth/a.md", "b.md", "c.md"];
   writeFileSync(input, JSON.stringify({ files }));
   writeFileSync(config, JSON.stringify({ sensitive_paths: ["b.md"] }));
@@ -760,40 +760,138 @@ test("watchdog: fluxo, higiene, capacidade/pipeline e cooldown em dry-run", () =
   }
 });
 
-test("verify-gate: Via Rápida exige elegibilidade e parecer independente verde no SHA", () => {
+for (const reviewLevel of ["quick_path", "single_reviewer", "tribunal_3_3"]) {
   const sha = "a".repeat(40);
-  const diffReport = runDiffCheck({ snapshot: { files: [{ path: "guia.md", lines: 2 }] } });
+  const other = "b".repeat(40);
+  const diffReport = { level: reviewLevel, checks_green: true, head_sha: sha, base_sha: other };
   const reviewer = { role: "reviewer", actor: "rev", verdict: "pass", sha };
-  const gate = { reviewLevel: "quick_path", expectedSha: sha, devActor: "dev", diffReport, verdicts: [reviewer] };
-  for (const [change, code] of [
-    [{ diffReport: null }, "quick_path_not_eligible"],
-    [{ diffReport: { ...diffReport, checks_green: false } }, "quick_path_not_eligible"],
-    [{ diffReport: { ...diffReport, level: "tribunal_3_3" } }, "quick_path_not_eligible"],
-    [{ devActor: null }, "missing_dev_actor"],
-    [{ verdicts: [] }, "missing_verdict"],
-    [{ verdicts: [{ ...reviewer, role: "qa" }] }, "missing_verdict"],
-    [{ verdicts: [{ ...reviewer, actor: " DEV " }] }, "review_not_independent"],
-    [{ verdicts: [{ ...reviewer, actor: " " }] }, "review_not_independent"],
-    [{ verdicts: [{ ...reviewer, verdict: "fail" }] }, "blocking_findings"],
-    [{ verdicts: [{ ...reviewer, findings: [{ severity: "P0" }] }] }, "blocking_findings"],
-    [{ cycle: 3, waiver: { approved_by: "po", sha },
-      verdicts: [{ ...reviewer, verdict: "fail", findings: [{ severity: "P0" }] }] }, "blocking_findings"],
-      [{ cycle: 3, waiver: { approved_by: "po", sha }, verdicts: [] }, "missing_verdict"],
-    [{ verdicts: [{ ...reviewer, sha: "b".repeat(40) }] }, "verdict_sha_mismatch"],
-    [{ verdicts: [{ ...reviewer, sha: undefined }] }, "verdict_sha_mismatch"],
-    [{ verdicts: [{ ...reviewer, verdict: undefined }] }, "invalid_verdict"],
-    [{ verdicts: [{ ...reviewer, actor: "outro", verdict: "fail" }, reviewer] }, "invalid_verdict"],
+  const others = reviewLevel === "tribunal_3_3"
+    ? ["qa", "cybersec"].map((role) => ({ ...reviewer, role, actor: role })) : [];
+  const review = (fields) => [{ ...reviewer, ...fields }, ...others];
+  const gate = { reviewLevel, expectedSha: sha, devActor: "dev", diffReport, verdicts: review({}) };
+  const waiver = { approved_by: "po", sha };
+  const failed = { ...reviewer, actor: "outro", verdict: "fail" };
+  const finding = (severity, fields) => review({ verdict: "fail", findings: [{ severity, ...fields }] });
+  const waived = { cycle: 3, waiver, verdicts: finding(" p1 ") };
+  const report = (fields) => ({ diffReport: { ...diffReport, ...fields } });
+
+  for (const [name, change, code] of [
+    ["sem parecer", { verdicts: [] }, "missing_verdict"],
+    ["sem papel", { verdicts: review({ role: undefined }) }, "missing_verdict"],
+    ...(others.length ? [
+      ["sem QA", { verdicts: [reviewer, others[1]] }, "missing_verdict"],
+      ["sem CyberSec", { verdicts: [reviewer, others[0]] }, "missing_verdict"],
+      ["mesmo autor em dois papéis", { verdicts: review({ actor: " QA " }) }, "review_not_independent"],
+    ] : [["sem revisor", { verdicts: review({ role: "qa" }) }, "missing_verdict"]]),
+    ["sem veredito", { verdicts: review({ verdict: undefined }) }, "invalid_verdict"],
+    ["veredito desconhecido", { verdicts: review({ verdict: "reprovado" }) }, "invalid_verdict"],
+    ["sem SHA", { verdicts: review({ sha: undefined }) }, "verdict_sha_mismatch"],
+    ["SHA curto", { verdicts: review({ sha: sha.slice(0, 7) }) }, "verdict_sha_mismatch"],
+    ["outro SHA", { verdicts: review({ sha: other }) }, "verdict_sha_mismatch"],
+    ["sem Dev", { devActor: undefined }, "missing_dev_actor"],
+    ["Dev vazio", { devActor: " " }, "missing_dev_actor"],
+    ["autorrevisão", { devActor: " REV " }, "review_not_independent"],
+    ["autor com espaços", { verdicts: review({ actor: " DEV " }) }, "review_not_independent"],
+    ["autor vazio", { verdicts: review({ actor: " " }) }, "review_not_independent"],
+    ["autor inválido", { verdicts: review({ actor: 42 }) }, "review_not_independent"],
+    ["fail e pass", { verdicts: [failed, ...gate.verdicts] }, "duplicate_verdict"],
+    ["pass e fail", { verdicts: [...gate.verdicts, failed] }, "duplicate_verdict"],
+    ["fail sem achado", { verdicts: review({ verdict: "fail" }) }, "blocking_findings"],
+    ["waiver sem P1", { ...waived, verdicts: review({ verdict: "fail" }) }, "blocking_findings"],
+    ["achados inválidos", { verdicts: review({ findings: {} }) }, "invalid_findings"],
+    ["pass com gravidade inválida", { verdicts: review({ findings: [{ severity: "grave" }] }) }, "invalid_severity"],
+    ["P0", { verdicts: review({ findings: [{ severity: "P0" }] }) }, "blocking_findings"],
+    ["P0 com waiver", { ...waived, verdicts: finding(" P0") }, "blocking_findings"],
+    ["P1 no ciclo 2", { ...waived, cycle: 2 }, "blocking_findings"],
+    ["waiver de outro SHA", { ...waived, waiver: { ...waiver, sha: other } }, "blocking_findings"],
+    ["waiver do Dev", { ...waived, waiver: { ...waiver, approved_by: "dev" } }, "blocking_findings"],
+    ["reserva do titular", { ...waived, verdicts: finding("P1", { owner_reserved: true }) }, "blocking_findings"],
+    ["waiver sem parecer", { ...waived, verdicts: [] }, "missing_verdict"],
+    ["sem relatório", { diffReport: null }, "missing_diff_report"],
+    ["relatório sem SHA", report({ head_sha: undefined }), "diff_sha_mismatch"],
+    ["relatório de outro SHA", report({ head_sha: other }), "diff_sha_mismatch"],
+    ["checks omitidos", report({ checks_green: undefined }), "checks_not_green"],
+    ["checks vermelhos", report({ checks_green: false }), "checks_not_green"],
+    ["nível desconhecido", { reviewLevel: "constructor" }, "invalid_review_level"],
+    ["nível do diff inválido", report({ level: "constructor" }), "invalid_review_level"],
+    ...["CRITICAL", "grave", "P4", "", undefined].map((severity) =>
+      [`severidade ${severity}`, { ...waived, verdicts: finding(severity) }, "invalid_severity"]),
   ]) {
-    const result = verifyGate({ ...gate, ...change });
-    assert.equal(result.ok, false, code);
-    assert.ok(result.violations.some((v) => v.code === code), code);
+    test(`verify-gate: ${reviewLevel} recusa ${name}`, () => {
+      const result = verifyGate({ ...gate, ...change });
+      assert.equal(result.ok, false);
+      assert.ok(result.violations.some((v) => v.code === code && v.message), JSON.stringify(result.violations));
+    });
   }
-  assert.equal(verifyGate(gate).status, "pass");
-  const waived = { ...gate, waiver: { approved_by: "po", sha },
-    verdicts: [{ ...reviewer, verdict: "fail", findings: [{ severity: "P1" }] }] };
-  assert.equal(verifyGate({ ...waived, cycle: 2 }).status, "fail");
-  assert.equal(verifyGate({ ...waived, cycle: 3 }).status, "pass_with_notes");
-  assert.equal(verifyGate({ ...gate, verdicts: [{ ...reviewer, findings: [{ severity: "P2" }] }] }).status, "pass_with_notes");
+
+  test(`verify-gate: ${reviewLevel} aceita aprovação, notas e waiver de P1 no ciclo 3`, () => {
+    assert.equal(verifyGate(gate).status, "pass");
+    const result = verifyGate({ ...gate, ...waived });
+    assert.equal(result.status, "pass_with_notes");
+    assert.equal(result.waiver_applied, true);
+    const verdicts = review({ verdict: "pass_with_notes", findings: [{ severity: "p2" }, { severity: " P3 " }] });
+    const notes = verifyGate({ ...gate, verdicts });
+    assert.equal(notes.status, "pass_with_notes");
+    assert.deepEqual(notes.notes.map((n) => n.severity), ["P2", "P3"]);
+  });
+
+  test(`verify-gate: ${reviewLevel} respeita o nível mínimo do diff`, () => {
+    const levels = ["quick_path", "single_reviewer", "tribunal_3_3"];
+    for (const level of levels) {
+      const result = verifyGate({ ...gate, ...report({ level }) });
+      if (levels.indexOf(level) > levels.indexOf(reviewLevel)) {
+        assert.equal(result.ok, false);
+        assert.ok(result.violations.some((v) => v.code === "review_level_too_low" && v.message));
+      } else assert.equal(result.ok, true);
+    }
+  });
+}
+
+test("CLI diff-check → verify-gate: vincula a base e o candidato com checks explícitos", (t) => {
+  const dir = tempDir("gate-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const repo = path.join(dir, "repo");
+  mkdirSync(repo);
+  const git = initGitRepo(repo);
+  const base = git("rev-parse", "HEAD");
+  writeFileSync(path.join(repo, "guia.md"), "texto\n");
+  git("add", ".");
+  git("commit", "-m", "docs");
+  const sha = git("rev-parse", "HEAD");
+  const input = path.join(dir, "gate.json");
+  const diff = (...args) => runCli(0, "diff-check", "--repo", repo, ...args);
+  const verify = (status, diffReport) => {
+    writeFileSync(input, JSON.stringify({ expectedSha: sha, reviewLevel: diffReport.level, devActor: "dev",
+      diffReport, verdicts: [{ role: "reviewer", actor: "rev", verdict: "pass", sha }] }));
+    return runCli(status, "verify-gate", "--input", input, "--repo", repo);
+  };
+  const green = diff("--checks-green");
+  assert.equal(green.base_sha, base);
+  assert.equal(green.head_sha, sha);
+  assert.equal(green.level, "quick_path");
+  assert.equal(verify(0, green).status, "pass");
+  for (const args of [[], ["--checks-green", "false"]]) {
+    const result = diff(...args);
+    assert.equal(result.checks_green, false);
+    assert.equal(result.level, "single_reviewer");
+    assert.equal(verify(2, result).violations[0].code, "checks_not_green");
+  }
+  const previous = diff("--base", sha, "--head", base, "--checks-green", "true");
+  assert.equal(previous.head_sha, base);
+  assert.equal(verify(2, previous).violations[0].code, "diff_sha_mismatch");
+  writeFileSync(path.join(repo, "local.md"), "local");
+  const local = diff("--working-tree", "--checks-green");
+  assert.equal(local.head_sha, null);
+  rmSync(path.join(repo, "local.md"));
+  assert.equal(verify(2, local).violations[0].code, "dirty_diff");
+});
+
+test("diff-check: snapshot sem declaração de checks não habilita a Via Rápida", () => {
+  const snapshot = { files: ["guia.md"] };
+  assert.equal(runDiffCheck({ snapshot }).checks_green, false);
+  assert.equal(runDiffCheck({ snapshot }).level, "single_reviewer");
+  assert.equal(runDiffCheck({ snapshot: { ...snapshot, checks_green: true }, checksGreen: false }).checks_green, false);
+  assert.equal(runDiffCheck({ snapshot: { ...snapshot, checks_green: false }, checksGreen: true }).checks_green, false);
 });
 
 test("gates: verifyGate, planBundle, verifyBundle, testQueue e p02 em Git real", () => {
@@ -811,8 +909,10 @@ test("gates: verifyGate, planBundle, verifyBundle, testQueue e p02 em Git real",
     const shaA = git("rev-parse", "HEAD");
 
     // verifyGate passes 3/3 independent
+    const diffReport = runDiffCheck({ repo, checksGreen: true });
     const okGate = verifyGate({
       repo,
+      diffReport,
       expectedSha: shaA,
       devActor: "dev-bot",
       verdicts: [
@@ -825,6 +925,7 @@ test("gates: verifyGate, planBundle, verifyBundle, testQueue e p02 em Git real",
 
     // Cycle 3+ waiver works for non-P0
     const waived = verifyGate({
+      diffReport,
       expectedSha: shaA,
       devActor: "dev-bot",
       cycle: 3,

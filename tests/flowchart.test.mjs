@@ -58,7 +58,7 @@ test("autonomy_policy: exemplo, padrão legado e substituição do bloco pelo pr
 test("autonomy_policy: rejeita modos inválidos e tentativas de liberar decisões reservadas", () => {
   for (const block of [false, null, [], { memory: "auto" }, { hygiene: true }, { operations: null },
     { production: "autonomous" }, { core: "autonomous" }, { security: "autonomous" }, { needs_you: [] },
-    { dev_staging: "needs_you" }]) {
+    { dev_staging: "needs_you" }, { constructor: "autonomous" }]) {
     const project = { autonomy_policy: block };
     for (const input of [project, { organizations: [{ projects: [project] }] }]) {
       const result = validateAutonomyConfig(input);
@@ -133,7 +133,7 @@ const rule = {
     "3. Repita a medição dos mesmos indicadores com a mesma amostra e método. Registre valores, diferenças e evidências no recibo antes/depois em L4.",
     "4. No escopo aprovado, consolide só se atingir a meta sem violar limites. Reverta o candidato se falhar. Sem métrica comprovável ou com troca ambígua, suspenda a decisão e abra `Needs you` com 3 opções."
   ],
-  tech: "O `diff-check` indica `reviewers_required: 1` na Via Rápida. O `verify-gate` exige `diffReport` elegível com verificações verdes, `devActor` e parecer independente de `reviewer` no mesmo SHA. Bloqueie reprovações, salvo P1 fora de §4 com waiver do PO no mesmo SHA a partir da 3ª rodada. O waiver nunca libera P0 nem falta de parecer.",
+  tech: "Após build e testes verdes, rode `diff-check --checks-green`. Em todos os níveis, o `verify-gate` exige `diffReport` verde no SHA candidato, `devActor` e um parecer independente por papel no mesmo SHA. Respeite o nível mínimo do diff. Bloqueie reprovações, salvo P1 fora de §4 com waiver do PO no mesmo SHA a partir da 3ª rodada. O waiver nunca libera P0 nem falta de parecer.",
   release: "Integre em dev/homologação após revisão independente ou Tribunal verde, com recibo e sem Needs you fora de §4, mesmo sob handoff antigo. Publicação ou merge em produção exige `Needs you` com 3 opções na entrega. No Simples, peça o aval nesta etapa. Em Padrão/Complexo, respeite homologação e conferência de pacote.",
   v1release: "Aplica trava local verify-bundle, integra por prontidão após revisão independente e coordena SRE + Auditor Infra quando houver servidor. Em dev/homologação fora de §4, o PO segue sozinho sem Needs you, mesmo sob handoff antigo. Publicação ou merge em produção exige `Needs you` com 3 opções na entrega.",
   gate: "A Peneira 2 exige Needs you com 3 opções só para escopo reservado, como uso de dados reais de produção, custo novo, credencial ou permissão externa nova, risco médio/alto, segurança, infra estrutural, migração com parada em produção, ação destrutiva ou irreversível, regra de negócio, ambiguidade, contradição, mudança da ficha ou do Core (C1).",

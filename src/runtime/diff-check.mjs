@@ -5,11 +5,11 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 
-const LEVEL_RANK = {
+export const LEVEL_RANK = Object.freeze({
   quick_path: 0,
   single_reviewer: 1,
   tribunal_3_3: 2,
-};
+});
 
 const STRUCTURAL_PATTERNS = [
   /^dockerfile/i,
@@ -78,7 +78,11 @@ export function inspectGitDiff(repoDir, { baseRef = "HEAD~1", headRef = "HEAD", 
   const repo = path.resolve(repoDir);
   const filesMap = new Map();
 
-  const refs = includeWorkingTree ? [baseRef] : [baseRef, headRef];
+  const resolve = (ref) => runGit(repo, ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`]).trim();
+  const baseSha = resolve(baseRef);
+  const dirty = includeWorkingTree && !!runGit(repo, ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]);
+  const headSha = dirty ? null : resolve(includeWorkingTree ? "HEAD" : headRef);
+  const refs = dirty ? [baseSha] : [baseSha, headSha];
   const records = runGit(repo, ["diff", "--numstat", "-z", "-M", ...refs, "--"]).split("\0");
   for (let i = 0; i < records.length - 1; i++) {
     const [insRaw, delRaw, ...rest] = records[i].split("\t");
@@ -93,7 +97,7 @@ export function inspectGitDiff(repoDir, { baseRef = "HEAD~1", headRef = "HEAD", 
     if (previous) filesMap.get(file).previous_path = previous;
   }
 
-  if (includeWorkingTree) {
+  if (dirty) {
     const untracked = runGit(repo, ["ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", ":/"]);
     for (const name of untracked.split("\0")) {
       if (!name) continue;
@@ -106,7 +110,7 @@ export function inspectGitDiff(repoDir, { baseRef = "HEAD~1", headRef = "HEAD", 
 
   const files = [...filesMap.values()].sort((a, b) => a.path.localeCompare(b.path));
   const totalLines = files.reduce((acc, f) => acc + f.lines, 0);
-  return { files, totalLines, fileCount: files.length };
+  return { files, totalLines, fileCount: files.length, head_sha: headSha, base_sha: baseSha, dirty };
 }
 
 export function evaluateReviewLevel({
@@ -116,7 +120,7 @@ export function evaluateReviewLevel({
   initialLevel = null,
   isComplexBundle = false,
   ownerRequestedTribunal = false,
-  checksGreen = true,
+  checksGreen = false,
   maxQuickLines = 30,
   maxSingleFiles = 10,
   maxSingleLines = 300,
@@ -201,33 +205,32 @@ export function runDiffCheck({
   initialLevel = null,
   isComplexBundle = false,
   ownerRequestedTribunal = false,
-  checksGreen = true,
+  checksGreen,
   maxQuickLines = 30,
   maxSingleFiles = 10,
   maxSingleLines = 300,
 } = {}) {
   const patterns = snapshot?.sensitive_paths ?? sensitivePaths;
   if (!Array.isArray(patterns)) throw new Error("sensitive_paths deve ser uma lista.");
-  const diff = snapshot
-    ? {
-        files: snapshot.files ?? [],
-        totalLines: snapshot.total_lines ?? snapshot.totalLines ?? null,
-      }
-    : inspectGitDiff(repo, { baseRef, headRef, includeWorkingTree });
+  const diff = snapshot ?? inspectGitDiff(repo, { baseRef, headRef, includeWorkingTree });
+  const files = diff.files ?? [];
 
   return {
     ...evaluateReviewLevel({
-      files: diff.files,
-      totalLines: diff.totalLines,
+      files,
+      totalLines: diff.total_lines ?? diff.totalLines,
       sensitivePaths: [...patterns, ...configPaths],
       initialLevel: snapshot?.initial_level ?? initialLevel,
       isComplexBundle: snapshot?.is_complex_bundle ?? isComplexBundle,
       ownerRequestedTribunal: snapshot?.owner_requested_tribunal ?? ownerRequestedTribunal,
-      checksGreen: snapshot?.checks_green ?? checksGreen,
+      checksGreen: checksGreen !== false && (snapshot?.checks_green ?? checksGreen),
       maxQuickLines,
       maxSingleFiles,
       maxSingleLines,
     }),
-    files: snapshot ? diff.files : diff.files.map(({ previous_path, ...file }) => file),
+    head_sha: diff.dirty ? null : diff.head_sha ?? null,
+    base_sha: diff.base_sha ?? null,
+    dirty: diff.dirty === true,
+    files: snapshot ? files : files.map(({ previous_path, ...file }) => file),
   };
 }

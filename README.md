@@ -72,8 +72,9 @@ node bin/aihaus-studio.mjs vault doctor
 
 # Runtime zero-IA (100% standalone, sem outros repos)
 node bin/aihaus-studio.mjs spec-check --spec-file prompt.md
-node bin/aihaus-studio.mjs diff-check --repo <repo> --base origin/main --sensitive auth/,migrations/
-node bin/aihaus-studio.mjs diff-check --repo . --base origin/main --config project-config.json
+# Após build e testes verdes, inclua a saída inteira em diffReport no JSON de verify-gate.
+node bin/aihaus-studio.mjs diff-check --repo <repo> --base origin/main --sensitive auth/,migrations/ --checks-green
+node bin/aihaus-studio.mjs diff-check --repo . --base origin/main --config project-config.json --checks-green
 node bin/aihaus-studio.mjs model-validate --hierarchy ~/.aihaus-agency/model-hierarchy.json
 node bin/aihaus-studio.mjs observability-validate --config config.json # Watcher opcional, desligado por padrão
 node bin/aihaus-studio.mjs model-resolve --hierarchy ~/.aihaus-agency/model-hierarchy.json --role dev --input state.json
@@ -85,7 +86,7 @@ node bin/aihaus-studio.mjs watchdog --worktree "<wt>" --config config.json # ant
 node bin/aihaus-studio.mjs watchdog --worktree "<wt>" --profile "<perfil.json>" --config config.json --reserve worker
 node bin/aihaus-studio.mjs heavy-run --profile "<perfil.json>" --config config.json --command "npm test"
 node bin/aihaus-studio.mjs hold --profile "<perfil.json>" --operation status
-node bin/aihaus-studio.mjs verify-gate --input gate.json --repo <wt>
+node bin/aihaus-studio.mjs verify-gate --input <gate.json> --repo <wt> # guarde o JSON fora da worktree
 node bin/aihaus-studio.mjs plan-bundle --input bundle.json
 node bin/aihaus-studio.mjs verify-bundle --repo <repo> --base origin/main --input manifest.json
 node bin/aihaus-studio.mjs test-queue --state-file queue.json --operation status --lane default

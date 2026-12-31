@@ -11,6 +11,7 @@ import {
   realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { LEVEL_RANK } from "./diff-check.mjs";
 import { localOwner, pidAlive, readJson, withFileLock, writeJsonAtomic } from "./state-file.mjs";
 
 const SHA40_RE = /^[0-9a-f]{40}$/i;
@@ -39,83 +40,112 @@ export function verifyGate({
   diffReport = null,
 } = {}) {
   const violations = [];
-  if (!expectedSha || !SHA40_RE.test(expectedSha)) {
-    violations.push({ code: "invalid_expected_sha" });
+  const sha = typeof expectedSha === "string" ? expectedSha.toLowerCase() : "";
+  const matchesSha = (value) => typeof value === "string" && value.toLowerCase() === sha;
+  if (!SHA40_RE.test(sha)) {
+    violations.push({ code: "invalid_expected_sha", message: "Informe o SHA completo do candidato em expectedSha." });
   }
   if (repo) {
     const head = git(path.resolve(repo), ["rev-parse", "HEAD"]).stdout.trim();
-    if (expectedSha && head.toLowerCase() !== expectedSha.toLowerCase()) {
-      violations.push({ code: "head_mismatch", head, expected: expectedSha });
+    if (!matchesSha(head)) {
+      violations.push({ code: "head_mismatch", head, expected: expectedSha, message: "Confira o candidato em HEAD e atualize expectedSha." });
     }
-    const dirty = git(path.resolve(repo), ["status", "--porcelain"]).stdout.trim();
+    const dirty = git(path.resolve(repo), ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]).stdout.trim();
     if (dirty.length > 0) {
-      violations.push({ code: "dirty_worktree" });
+      violations.push({ code: "dirty_worktree", message: "Resolva as alterações locais e confira o SHA com a árvore limpa." });
     }
   }
 
-  const quick = reviewLevel === "quick_path";
-  if (quick) {
-    if (diffReport?.level !== "quick_path" || diffReport.checks_green !== true) {
-      violations.push({ code: "quick_path_not_eligible", diff_level: diffReport?.level });
+  if (!diffReport) {
+    violations.push({ code: "missing_diff_report", message: "Anexe a saída de diff-check em diffReport." });
+  } else {
+    if (diffReport.dirty) {
+      violations.push({ code: "dirty_diff", message: "O diff inclui alterações locais. Faça commit e repita diff-check no candidato." });
+    } else if (!matchesSha(diffReport.head_sha)) {
+      violations.push({ code: "diff_sha_mismatch", message: "Refaça diff-check no candidato. head_sha deve ser igual a expectedSha." });
     }
-    if (typeof devActor !== "string" || !devActor.trim()) violations.push({ code: "missing_dev_actor" });
+    if (diffReport.checks_green !== true) {
+      violations.push({ code: "checks_not_green", message: "Após build e testes verdes, repita diff-check com --checks-green." });
+    }
+    const level = diffReport.level;
+    if (typeof level !== "string" || !Object.hasOwn(LEVEL_RANK, level) ||
+        typeof reviewLevel !== "string" || !Object.hasOwn(LEVEL_RANK, reviewLevel)) {
+      violations.push({ code: "invalid_review_level", message: "Use quick_path, single_reviewer ou tribunal_3_3 em reviewLevel e diffReport.level." });
+    } else if (LEVEL_RANK[reviewLevel] < LEVEL_RANK[level]) {
+      violations.push({ code: "review_level_too_low", diff_level: level, message: `Eleve reviewLevel para pelo menos ${level} e reúna os pareceres exigidos.` });
+    }
   }
 
-  const requiredRoles = quick || reviewLevel === "single_reviewer" ? ["reviewer"] : ["reviewer", "qa", "cybersec"];
-  const seenActors = new Set();
-  if (devActor) seenActors.add(String(devActor).trim().toLowerCase());
-
+  const roles = ["reviewer", "qa", "cybersec"];
+  const requiredRoles = reviewLevel === "tribunal_3_3" ? roles : ["reviewer"];
+  const dev = typeof devActor === "string" ? devActor.trim().toLowerCase() : "";
+  if (!dev) violations.push({ code: "missing_dev_actor", message: "Identifique o executor em devActor." });
+  const seenActors = new Set([dev]);
   const byRole = new Map();
-  for (const v of verdicts) {
-    if (quick && (!["pass", "pass_with_notes", "fail"].includes(v?.verdict) || byRole.has(v.role))) {
-      violations.push({ code: "invalid_verdict", role: v?.role });
+  for (const v of Array.isArray(verdicts) ? verdicts : []) {
+    const role = v?.role;
+    if (!roles.includes(role) || !["pass", "pass_with_notes", "fail"].includes(v.verdict)) {
+      violations.push({ code: "invalid_verdict", role, message: "Informe o papel (reviewer, qa ou cybersec) e o veredito pass, pass_with_notes ou fail." });
       continue;
     }
-    const verdictSha = typeof v.sha === "string" ? v.sha.toLowerCase() : null;
-    if ((quick || v.sha) && verdictSha !== expectedSha?.toLowerCase()) {
-      violations.push({ code: "verdict_sha_mismatch", role: v.role, sha: v.sha });
+    if (byRole.has(role)) {
+      violations.push({ code: "duplicate_verdict", role, message: `Envie apenas um parecer de ${role} para o candidato.` });
       continue;
     }
-    const actor = String(v.actor || "").trim().toLowerCase();
-    if (!actor || seenActors.has(actor) || (quick && typeof v.actor !== "string")) {
-      violations.push({ code: "review_not_independent", role: v.role, actor: v.actor });
+    if (!matchesSha(v.sha)) {
+      violations.push({ code: "verdict_sha_mismatch", role, sha: v.sha, message: `Obtenha parecer de ${role} no SHA completo do candidato.` });
+      continue;
+    }
+    const actor = typeof v.actor === "string" ? v.actor.trim().toLowerCase() : "";
+    if (!actor || seenActors.has(actor)) {
+      violations.push({ code: "review_not_independent", role, actor: v.actor, message: `Identifique um autor de ${role} distinto do Dev e dos demais revisores.` });
       continue;
     }
     seenActors.add(actor);
-    byRole.set(v.role, v);
+    byRole.set(role, v);
   }
 
   for (const role of requiredRoles) {
-    if (!byRole.has(role)) violations.push({ code: "missing_verdict", role });
+    if (!byRole.has(role)) violations.push({ code: "missing_verdict", role, message: `Inclua um parecer válido de ${role}.` });
   }
 
   const blocking = [];
   const notes = [];
   for (const v of byRole.values()) {
+    if (v.findings !== undefined && !Array.isArray(v.findings)) {
+      violations.push({ code: "invalid_findings", role: v.role, message: "Envie os achados em uma lista em findings." });
+      continue;
+    }
+    const before = blocking.length;
     for (const f of v.findings ?? []) {
-      const sev = String(f.severity || "").toUpperCase();
-      if (sev === "P0" || sev === "P1") {
-        blocking.push({ role: v.role, severity: sev, id: f.id ?? null, summary: f.summary ?? "", owner_reserved: Boolean(f.owner_reserved) });
+      const severity = typeof f?.severity === "string" ? f.severity.trim().toUpperCase() : "";
+      if (!["P0", "P1", "P2", "P3"].includes(severity)) {
+        violations.push({ code: "invalid_severity", role: v.role, id: f?.id, message: "Informe a severidade de cada achado como P0, P1, P2 ou P3." });
+        continue;
+      }
+      const finding = { role: v.role, severity, id: f.id ?? null, summary: f.summary ?? "" };
+      if (severity === "P0" || severity === "P1") {
+        blocking.push({ ...finding, owner_reserved: Boolean(f.owner_reserved) });
       } else {
-        notes.push({ role: v.role, severity: sev || "P2", id: f.id ?? null, summary: f.summary ?? "" });
+        notes.push(finding);
       }
     }
-    if (v.verdict === "fail" && !(v.findings ?? []).some((f) => ["P0", "P1"].includes(String(f.severity || "").toUpperCase()))) {
-      blocking.push({ role: v.role, severity: "P1", id: null, summary: "fail_without_finding", owner_reserved: false });
+    if (v.verdict === "fail" && blocking.length === before) {
+      blocking.push({ role: v.role, severity: null, id: null, summary: "fail_without_finding" });
     }
   }
 
   let waiverApplied = false;
   if (blocking.length > 0) {
-    const canWaive = cycle >= 3
-      && waiver
-      && waiver.approved_by === "po"
-      && waiver.sha && expectedSha && waiver.sha.toLowerCase() === expectedSha.toLowerCase()
-      && blocking.every((b) => b.severity !== "P0" && !b.owner_reserved);
+    const canWaive = Number.isInteger(cycle) && cycle >= 3
+      && waiver?.approved_by === "po"
+      && matchesSha(waiver.sha)
+      && blocking.every((b) => b.severity === "P1" && !b.owner_reserved);
     if (canWaive) {
-      waiverApplied = true;
+      waiverApplied = violations.length === 0;
     } else {
-      violations.push({ code: "blocking_findings", count: blocking.length, blocking });
+      violations.push({ code: "blocking_findings", count: blocking.length, blocking,
+        message: "Resolva os bloqueios e justifique cada fail com P0 ou P1. Só P1 fora das reservas do titular admite waiver do PO no mesmo SHA a partir do ciclo 3." });
     }
   }
 
