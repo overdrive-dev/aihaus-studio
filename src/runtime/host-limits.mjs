@@ -40,7 +40,11 @@ export function hostLimits(profile = {}) {
   if (!profile || typeof profile !== "object" || Array.isArray(profile)) throw new Error("--profile inválido.");
   const limits = fields(profile.host_limits === undefined ? {} : profile.host_limits, schema.properties);
   const command = limits.orca_command;
-  if (command && (command !== command.trim() || /["\x00-\x1f]|\s-[^\s]/.test(command) ||
+  if (command && /\.(?:bat|cmd)$/i.test(command.trim())) {
+    throw new Error("host_limits.orca_command não aceita .cmd ou .bat. Informe o executável diretamente.");
+  }
+  if (command && (command !== command.trim() || /["\x00-\x1f]/.test(command) ||
+      /\s--?\w+(?:\s|=|$)/.test(command.split(/[\\/]/).at(-1)) && !/\.exe$/i.test(command) ||
       (!/[\\/]/.test(command) && /\s/.test(command)))) {
     throw new Error("host_limits.orca_command exige um único executável sem argumentos.");
   }
@@ -149,13 +153,13 @@ export async function measureHost(options) {
   }
 }
 
-export function admitHost(state, now, { limits, current, resources, kind = "heavy", working, recheck, repo }) {
+export function admitHost(state, now, { limits, current, resources, kind = "heavy", working, recheck, repo, createCapacity }) {
   const running = state.jobs.filter((j) => j.lane === "heavy" && j.status === "running");
   const workers = state.workers ?? [];
   const counts = { heavy: running.length, worker: workers.length };
   const held = state.holds?.some((h) => h.status === "active" && h.reason === "capacity_high");
   const usage = hostUsage(state.samples ?? [], current, limits, held);
-  const holds = recheckHolds(state, now, { limits, usage, counts, resources, working });
+  const holds = recheckHolds(state, now, { limits, usage, counts, resources, working, createCapacity });
   const { cpu, ram } = usage;
   const capacity = cpu === null || ram === null ? "unmeasured" : "open";
   const info = { cpu_percent: cpu, ram_percent: ram, cpu_window_seconds: usage.elapsed / 1000, capacity };

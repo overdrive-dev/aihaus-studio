@@ -245,15 +245,73 @@ function evaluateCapacity(cap, nowMs, prevHistory) {
   return { alerts, nextHistory };
 }
 
-function observedAlerts(observed, previous, now) {
+const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const timestamp = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
+
+// Valide uma cópia para a avaliação. Os blocos manuais continuam com o autor original.
+function checkedState(data, invalid) {
+  const copy = { ...data };
+  for (const [block, keys] of Object.entries({
+    flow_watch: ["targets"], hygiene_watch: ["tasks", "worktrees", "chats"], capacity_watch: ["pools", "pipelines"],
+  })) {
+    if (data[block] === undefined) continue;
+    if (!record(data[block])) { invalid(); delete copy[block]; continue; }
+    copy[block] = { ...data[block] };
+    for (const key of keys) {
+      const list = data[block][key];
+      if (list === undefined) continue;
+      if (!Array.isArray(list)) { invalid(); delete copy[block][key]; continue; }
+      copy[block][key] = list.filter((item) => {
+        const valid = record(item) && (item.blocked_since == null || timestamp(item.blocked_since)) &&
+          (item.free_since == null || timestamp(item.free_since)) &&
+          (item.dependencies == null || Array.isArray(item.dependencies)) &&
+          (item.auto_queue_assignees == null || Array.isArray(item.auto_queue_assignees)) &&
+          (item.queue_items == null || (Array.isArray(item.queue_items) && item.queue_items.every(record)));
+        if (!valid) invalid();
+        return valid;
+      });
+    }
+  }
+  for (const key of ["alert_history", "capacity_alert_history"]) {
+    if (data[key] === undefined) continue;
+    if (!record(data[key])) { invalid(); delete copy[key]; continue; }
+    copy[key] = Object.fromEntries(Object.entries(data[key]).filter(([, entry]) => {
+      const valid = timestamp(entry?.emitted_at) && typeof entry?.fingerprint === "string";
+      if (!valid) invalid();
+      return valid;
+    }));
+  }
+  for (const key of ["observed_history", "last_alerts"]) {
+    if (data[key] === undefined) continue;
+    if (!Array.isArray(data[key]) || !data[key].every(record)) {
+      invalid();
+      copy[key] = Array.isArray(data[key]) ? data[key].filter(record) : [];
+    }
+  }
+  if (data.observed !== undefined && !record(data.observed?.sources)) { invalid(); delete copy.observed; }
+  return copy;
+}
+
+function observedAlerts(observed, previous, now, invalid) {
   const { host, orca, limits, sources } = observed;
   const alerts = [];
   function alert(rule_id, target_id, extra = {}, identity = []) {
     alerts.push({ domain: "observed", rule_id, target_id, autonomy_action: "notify_po_sm",
       fingerprint: sha256([rule_id, target_id, ...identity]), ...extra });
   }
-  for (const [name, source] of Object.entries(sources)) {
-    const last = previous?.sources?.[name];
+  for (const name of new Set([...Object.keys(sources), "worktrees", "workers", "bots", "items", "reads", "disk"])) {
+    let last = previous?.sources?.[name];
+    if (last !== undefined && (!record(last) || (last.last_ok_at !== null && !timestamp(last.last_ok_at)) ||
+        !Number.isSafeInteger(last.consecutive_failures) || last.consecutive_failures < 0)) {
+      invalid();
+      last = undefined;
+    }
+    const source = sources[name];
+    if (!source) {
+      if (last) sources[name] = { ...last, consulted: false };
+      continue;
+    }
+    if (source.consulted === false) continue;
     const ok = source.status === "ok";
     source.code ??= null;
     source.last_ok_at = ok ? observed.collected_at : last?.last_ok_at ?? null;
@@ -315,15 +373,17 @@ export function runWatchdog({
       data = snapshot ?? (absState ? readJson(absState, {}) : {});
       if (!data || typeof data !== "object" || Array.isArray(data)) throw new SyntaxError("Estado inválido.");
     } catch (err) {
-      if (!(err instanceof SyntaxError) || snapshot || !absState) throw err;
+      if (!observed || !(err instanceof SyntaxError) || snapshot || !absState) throw err;
       if (persist) renameSync(absState, absState + ".corrupt-" + nowMs);
       data = {};
       corrupt = true;
     }
+    const invalid = () => { corrupt = true; };
+    const state = observed ? checkedState(data, invalid) : data;
     const rawAlerts = [
-      ...evaluateFlow(data.flow_watch, nowMs),
-      ...evaluateHygiene(data.hygiene_watch),
-      ...(observed ? observedAlerts(observed, data.observed, nowMs) : []),
+      ...evaluateFlow(state.flow_watch, nowMs),
+      ...evaluateHygiene(state.hygiene_watch),
+      ...(observed ? observedAlerts(observed, state.observed, nowMs, invalid) : []),
     ];
     if (corrupt) rawAlerts.push({ domain: "watchdog", rule_id: "state_corrupt", target_id: "watchdog",
       autonomy_action: "notify_po_sm", fingerprint: sha256(["state_corrupt"]) });
@@ -331,30 +391,36 @@ export function runWatchdog({
     const alerts = [];
     const suppressed = [];
     const nextHistory = {};
-    for (const [key, prev] of Object.entries(data.alert_history ?? {})) {
-      if (nowMs - parseMs(prev.emitted_at) < cooldownMinutes * 60000) nextHistory[key] = prev;
+    for (const [key, prev] of Object.entries(observed ? state.alert_history ?? {} : {})) {
+      if (/^(agent_failed|decision_candidate)\//.test(key) || nowMs - parseMs(prev.emitted_at) < cooldownMinutes * 60000) {
+        nextHistory[key] = prev;
+      }
     }
     for (const a of rawAlerts) {
       const key = a.rule_id + "/" + a.target_id;
-      if (nextHistory[key]?.fingerprint === a.fingerprint) {
+      const prev = observed ? nextHistory[key] : state.alert_history?.[key];
+      if (prev?.fingerprint === a.fingerprint && (observed || nowMs - parseMs(prev.emitted_at) < cooldownMinutes * 60000)) {
         suppressed.push({ ...a, suppressed_by_cooldown: true });
+        nextHistory[key] = prev;
       } else {
         alerts.push(a);
         nextHistory[key] = { fingerprint: a.fingerprint, emitted_at: new Date(nowMs).toISOString() };
       }
     }
-    const capRes = evaluateCapacity(data.capacity_watch, nowMs, data.capacity_alert_history ?? {});
+    const capRes = evaluateCapacity(state.capacity_watch, nowMs, state.capacity_alert_history ?? {});
     alerts.push(...capRes.alerts);
     const checked_at = new Date(nowMs).toISOString();
     if (persist) {
       if (observed) {
         data.observed = observed;
-        data.observed_history = [...(data.observed_history ?? []).slice(-95), compact(observed)];
+        data.observed_history = [...(state.observed_history ?? []).slice(-95), compact(observed)];
+        data.last_alerts = alerts.length ? alerts : state.last_alerts ?? [];
       }
       writeJsonAtomic(absState, { ...data, alert_history: nextHistory, capacity_alert_history: capRes.nextHistory,
-        last_checked_at: checked_at, last_alerts: alerts.length ? alerts : data.last_alerts ?? [] });
+        last_checked_at: checked_at });
     }
-    const degraded = observed && Object.entries(observed.sources).some(([name, s]) => name !== "docker" && s.status !== "ok");
+    const degraded = observed && Object.entries(observed.sources).some(([name, s]) =>
+      name !== "docker" && s.consulted !== false && s.status !== "ok");
     return {
       ok: alerts.length === 0 && !degraded,
       status: alerts.length ? "alerts_emitted" : degraded ? "degraded" : "clean",

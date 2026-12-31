@@ -83,7 +83,7 @@ async function resolveVaultPassphrase(flags, envVar = "AIHAUS_VAULT_PASSPHRASE")
 }
 
 function readGraph(graphPath) {
-  return JSON.parse(readFileSync(path.resolve(graphPath), "utf8"));
+  return JSON.parse(readFileSync(path.resolve(graphPath), "utf8").replace(/^\uFEFF/, ""));
 }
 
 function readProjectConfig(file, option = "--config") {
@@ -573,7 +573,7 @@ export async function main(argv) {
           .map((file) => process.platform === "win32" ? path.resolve(file).toLowerCase() : path.resolve(file));
         if (new Set(files).size !== files.length) throw new Error("Use arquivos separados para perfil, estados e coleta.");
         if (flags.now && !Number.isFinite(Date.parse(flags.now))) throw new Error("--now inválido.");
-        observed = collectTelemetry({ profile, stateFile, input, dryRun: Boolean(flags["dry-run"]),
+        observed = collectTelemetry({ profile, stateFile, watchdogFile: flags["state-file"], input, dryRun: Boolean(flags["dry-run"]),
           now: flags.now ? () => Date.parse(flags.now) : Date.now });
       } else if (["worktree", "repo", "config", "profile", "reserve"].some((key) => flags[key] !== undefined)) {
         if (flags.precheck || flags.input || flags["state-file"] || (flags.profile !== undefined && flags["dry-run"])) {

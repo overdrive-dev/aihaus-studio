@@ -11,7 +11,8 @@ import { checkWorktreeCapacity } from "./watchdog.mjs";
 
 const minute = 60_000;
 const gb = 1024 ** 3;
-const id = (value) => typeof value === "string" && value.length > 0 && value.length <= 256 && !/[\x00-\x1f]/.test(value);
+const label = (value) => typeof value === "string" && value.length > 0 && value.length <= 256 && !/[\x00-\x1f]/.test(value);
+const id = (value) => label(value) && /^[\w:.-]+$/.test(value);
 const time = (value) => Number.isSafeInteger(value) && value >= 0;
 const session = (value) => value.replace(/^orca_session_id:/, "");
 const failed = (code) => { throw Object.assign(new Error(), { code }); };
@@ -28,12 +29,17 @@ function incomplete(result) {
 }
 
 // Todas as chamadas são locais, em série e sem shell. Erros de processos podem conter a saída bruta.
-function reader({ run, input, deadline }) {
-  return (command, args, timeout = 5000) => {
+function reader({ run, input, now, platform }) {
+  const deadline = now() + minute;
+  const wallDeadline = Date.now() + minute;
+  return (command, args, { timeout = 5000 } = {}) => {
     if (input) failed("not_configured");
-    const remaining = deadline - Date.now();
+    // A última amostra da janela de retomada pode ocorrer após o orçamento das consultas.
+    const remaining = command === "vm_stat" && !args.length ? timeout :
+      Math.min(deadline - now(), wallDeadline - Date.now());
     if (remaining <= 0) failed("ETIMEDOUT");
     return run(command, args, {
+      ...(platform === "win32" ? { cwd: path.dirname(process.execPath) } : {}),
       encoding: "utf8", windowsHide: true, timeout: Math.min(timeout, remaining),
       stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 * 1024 * 1024,
     });
@@ -71,15 +77,16 @@ export function countHeavy(output, platform) {
 function processes(read, platform) {
   if (platform === "win32") {
     return read("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-      "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress"], 10000);
+      "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress"], { timeout: 10000 });
   }
   return read("ps", ["-eo", "pid=,ppid=,args="]);
 }
 
 function decision(text) {
-  const tail = text.slice(-600).trimEnd();
-  const sentence = tail.split(/[.!?\n]/).at(-2);
-  return tail.endsWith("?") && /\b(?:aprova|autoriza|prefere|qual opção|posso aplicar)\b/iu.test(sentence);
+  const tail = text.slice(-600).replace(/[\s*_~]+$/u, "").replace(/\s*\(sim\s*\/\s*não\)$/iu, "").replace(/[\s*_~]+$/u, "");
+  if (!tail.endsWith("?")) return false;
+  const sentence = tail.slice(0, -1).split(/[!?\n]|\.(?=\s|$)/u).at(-1);
+  return /\b(?:aprova|autoriza|prefere|qual opção|posso aplicar)\b/iu.test(sentence);
 }
 
 function inventory(trees, projects, now, limits, sources) {
@@ -89,7 +96,7 @@ function inventory(trees, projects, now, limits, sources) {
   const counts = new Map();
   for (const tree of trees) {
     if (tree?.workspaceKind !== "git") continue;
-    if (tree.isMainWorktree && id(tree.path)) {
+    if (tree.isMainWorktree && typeof tree.path === "string" && tree.path) {
       repos.set(tree.repoId, projects.find((p) => p.repo_path && path.relative(p.repo_path, tree.path) === ""));
     } else if (tree.isMainWorktree === false) counts.set(tree.repoId, (counts.get(tree.repoId) ?? 0) + 1);
   }
@@ -101,7 +108,8 @@ function inventory(trees, projects, now, limits, sources) {
       const failure = main?.state === "done" && main.outcome === "failure";
       if (failure && !time(main.stateStartedAt)) sources.worktrees = partial();
       agents.push({
-        id: session(a.orcaSessionId), bot: tree.botHome && id(tree.bot) ? tree.bot : null,
+        id: session(a.orcaSessionId), bot: tree.botHome && label(tree.bot) ? tree.bot : null,
+        state_started_at: time(a.stateStartedAt) ? a.stateStartedAt : null,
         state: ["working", "done"].includes(a.state) ? a.state : "other", updated_at: a.updatedAt,
         failed_at: failure && time(main.stateStartedAt) ? main.stateStartedAt : null,
         monitoring: a.workingMode === "monitoring",
@@ -111,7 +119,7 @@ function inventory(trees, projects, now, limits, sources) {
     if (tree.workspaceKind !== "git" || tree.isMainWorktree !== false || tree.isPinned !== false ||
         tree.isArchived !== false || tree.agents.some((a) => !a?.state || a.state === "working") ||
         !time(tree.lastActivityAt) || now - tree.lastActivityAt < limits.idle_worktree_minutes * minute) continue;
-    if (!tree.worktreeId || !id(tree.repoId)) { sources.worktrees = partial(); continue; }
+    if (typeof tree.worktreeId !== "string" || !tree.worktreeId || !id(tree.repoId)) { sources.worktrees = partial(); continue; }
     // O ID nativo de worktree inclui o caminho absoluto.
     idle.push({ id: createHash("sha256").update(tree.worktreeId).digest("hex"), repo_id: tree.repoId,
       last_activity_at: tree.lastActivityAt, at_limit: counts.get(tree.repoId) >= (repos.get(tree.repoId)?.max_worktrees ?? 4) });
@@ -119,12 +127,12 @@ function inventory(trees, projects, now, limits, sources) {
   return { agents, idle_worktrees: idle };
 }
 
-function collectOrca({ input, read, command, sources, now, projects, limits }) {
+function collectOrca({ input, read, command, sources, now, projects, limits, pending }) {
   const result = { workers_active: null, exited_workers: null, agents: null, idle_worktrees: null,
     waiting_items: null, decision_candidates: null, skipped_reads: null };
   function query(key, args, raw) {
     if (!command && !input) failed("not_configured");
-    const response = input ? raw : JSON.parse(read(command, [...args, "--json", "--environment", "local"]));
+    const response = input ? raw : JSON.parse(read(command, [...args, "--json", "--environment", "local"]).replace(/^\uFEFF/, ""));
     if (!response?.result || response.ok === false) failed();
     if (incomplete(response.result)) sources[key] = partial();
     else sources[key] ??= { status: "ok" };
@@ -183,7 +191,7 @@ function collectOrca({ input, read, command, sources, now, projects, limits }) {
   const waiting = [];
   for (const bot of bots) {
     const name = bot?.name;
-    if (!id(name) || name.startsWith("-")) { sources.items = partial(); continue; }
+    if (!label(name) || name.startsWith("-")) { sources.items = partial(); continue; }
     try {
       const listing = query("items", ["bot", "item", "list", "--bot", name, "--status", "waiting,needs-you", "--limit", "100"],
         input?.items?.[name]);
@@ -192,7 +200,7 @@ function collectOrca({ input, read, command, sources, now, projects, limits }) {
       for (const item of listing.items) {
         if (!id(item?.uid) || !["waiting", "needs_you"].includes(item.status)) { complete = false; continue; }
         if (id(item.chat?.id)) cards.add(session(item.chat.id));
-        else if (item.status === "needs_you") complete = false;
+        else if (item.chat?.id != null) complete = false;
         if (item.status !== "waiting") continue;
         if (!time(item.lastActivityAt) || (item.snoozedUntil != null && !time(item.snoozedUntil))) { complete = false; continue; }
         if (item.snoozedUntil > now) continue;
@@ -207,8 +215,13 @@ function collectOrca({ input, read, command, sources, now, projects, limits }) {
   if (checked.size || waiting.length || !bots.length) result.waiting_items = waiting;
   if (!result.agents || (bots.length && !checked.size)) return result;
 
+  // Termine a fila anterior antes de voltar aos chats já lidos, mesmo em caso de empate.
+  const priority = new Map(pending.map((key, index) => [key, index]));
+  const rank = (a) => priority.get(a.id) ?? priority.size;
   const candidates = result.agents.filter((a) => a.state === "done" && checked.has(a.bot) && !cards.has(a.id) &&
-    now - a.updated_at >= 30 * minute && now - a.updated_at <= 1440 * minute);
+    now - a.updated_at >= 30 * minute && now - a.updated_at <= 1440 * minute)
+    .sort((a, b) => rank(a) - rank(b) || b.updated_at - a.updated_at);
+  result.pending_reads = candidates.slice(15).map((a) => a.id);
   result.skipped_reads = Math.max(0, candidates.length - 15);
   result.decision_candidates = candidates.length ? null : [];
   for (const a of candidates.slice(0, 15)) {
@@ -226,22 +239,39 @@ function collectOrca({ input, read, command, sources, now, projects, limits }) {
   return result;
 }
 
-function collectHost({ input, stateFile, dryRun, limits, sources, orca, first, current, now, statfs, isAlive }) {
+function collectHost({ input, stateFile, dryRun, limits, sources, orca, first, current, now, statfs, isAlive, delay, sample }) {
   const host = { heavy_running: null, heavy_queued: null, queue_wait_minutes: null, holds: null, capacity: "unmeasured",
     cpu_percent: null, cpu_window_seconds: null, ram_percent: current.ram };
-  const working = (orca.agents ?? []).filter((a) => a.state === "working").flatMap((a) => [a.id, "orca_session_id:" + a.id]);
+  const working = new Map((orca.agents ?? []).filter((a) => a.state === "working" && a.state_started_at !== null)
+    .map((a) => [a.id, a.state_started_at]));
   const stopped = new Set((orca.agents ?? []).filter((a) => a.state === "done").map((a) => a.id));
   try {
+    const readings = [first, current];
+    const remaining = limits.cpu_window_seconds * 1000 - (current.at - first.at);
+    const cpu = cpuDelta(first, current);
+    if (!input && current.at >= first.at && remaining > 0 && (cpu !== null || current.ram !== null) &&
+        (cpu === null || cpu <= limits.resume_percent) && (current.ram === null || current.ram <= limits.resume_percent) &&
+        readJson(stateFile, {}).holds?.some((h) => h.status === "active" && h.reason === "capacity_high")) {
+      delay(remaining);
+      current = sample();
+      readings.push(current);
+      host.ram_percent = current.ram;
+    }
     const resources = input ? new Map(Object.entries(input.resources ?? {})) : checkResources({ stateFile, statfs });
     const update = (state, ms) => {
       const heavy = state.jobs.filter((j) => j.lane === "heavy");
       const queued = heavy.filter((j) => j.status === "queued");
       const samples = (state.samples ?? []).filter((s) => s.at <= ms && current.at - s.at <= 180000);
-      for (const sample of [first, current]) {
-        if (!samples.length || sample.at - samples.at(-1).at >= 10000) samples.push(sample);
+      for (const reading of readings) {
+        if (!samples.length || reading.at - samples.at(-1).at >= 10000) samples.push(reading);
       }
+      for (const hold of state.holds ?? []) {
+        hold.waiting = hold.waiting.filter((w) => !(working.get(session(w.session)) > Date.parse(w.since)));
+      }
+      // Uma admissão concorrente pode ter gravado outra amostra durante a espera.
+      state.samples = [...new Set([...samples, ...readings])].sort((a, b) => a.at - b.at);
+      const usage = admitHost(state, ms, { limits, current, resources, recheck: true, createCapacity: false });
       state.samples = samples.slice(-20);
-      const usage = admitHost(state, ms, { limits, current, resources, working, recheck: true });
       const holds = usage.holds.filter((h) => h.status !== "released").map((h) => ({
         id: h.id, reason: h.reason, status: h.status, created_at: h.created_at,
         waiting: h.waiting.filter((w) => stopped.has(session(w.session))).map((w) => ({ id: session(w.session), since: w.since })),
@@ -265,13 +295,24 @@ function collectHost({ input, stateFile, dryRun, limits, sources, orca, first, c
 }
 
 export function collectTelemetry({
-  profile = {}, stateFile, dryRun = false, input, platform = process.platform, env = process.env,
+  profile = {}, stateFile, watchdogFile, dryRun = false, input, platform = process.platform, env = process.env,
+  delay = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
   run = execFileSync, system = os, statfs, now = Date.now, isAlive,
 }) {
   const limits = hostLimits(profile);
-  const projects = (profile.organizations ?? []).flatMap((org) => org.projects ?? []);
   const sources = {};
-  const read = reader({ run, input, deadline: Date.now() + 60000 });
+  const projects = [];
+  const invalid = () => { sources.disk = { status: "error", code: "invalid_project" }; };
+  if (profile.organizations !== undefined && !Array.isArray(profile.organizations)) invalid();
+  for (const org of Array.isArray(profile.organizations) ? profile.organizations : []) {
+    if (!Array.isArray(org?.projects)) { invalid(); continue; }
+    for (const project of org.projects) {
+      if (!id(project?.id) || typeof project.repo_path !== "string" || !project.repo_path.trim() ||
+          [project.min_free_gb, project.max_worktrees].some((v) => v !== undefined && !(Number.isSafeInteger(v) && v > 0))) invalid();
+      else projects.push(project);
+    }
+  }
+  const read = reader({ run, input, now, platform });
   const sample = (index) => {
     if (!input) return sampleHost({ platform, system, run: read, now });
     const { at, cpu, ram } = input.samples?.[index] ?? {};
@@ -314,19 +355,27 @@ export function collectTelemetry({
     volumes.set(volume, { project_id: project.id, free_bytes: disk.free_bytes, min_free_gb: disk.min_free_gb, reason: disk.reason ?? null });
   }
   const disks = [...volumes.values()];
-  if (disks.length) sources.disk = { status: disks.every((d) => d.free_bytes !== null) ? "ok" :
+  if (disks.length) sources.disk ??= { status: disks.every((d) => d.free_bytes !== null) ? "ok" :
     disks.some((d) => d.free_bytes !== null) ? "partial" : "unavailable" };
 
   const command = limits.orca_command ?? (env.ORCA_CLI_COMMAND || (platform === "linux" ? null : "orca"));
-  const orca = collectOrca({ input, read, command, sources, now: now(), projects, limits });
+  let pending = [];
+  if (watchdogFile) {
+    try {
+      const saved = readJson(watchdogFile, {}).observed?.orca?.pending_reads;
+      if (Array.isArray(saved)) pending = saved.filter(id);
+    } catch { /* O Vigia trata corrupção sob a trava ao persistir. */ }
+  }
+  const orca = collectOrca({ input, read, command, sources, now: now(), projects, limits, pending });
+  orca.pending_reads ??= pending;
   const current = sample(1);
-  const host = collectHost({ input, stateFile, dryRun, limits, sources, orca, first, current, now, statfs, isAlive });
+  const host = collectHost({ input, stateFile, dryRun, limits, sources, orca, first, current, now, statfs, isAlive, delay, sample });
   const ram_total_gb = metric("ram", () => {
     const total = input ? input.ram_total_gb : system.totalmem() / gb;
-    return current.ram !== null && Number.isFinite(total) && total > 0 ? total : null;
+    return host.ram_percent !== null && Number.isFinite(total) && total > 0 ? total : null;
   });
   sources.cpu = { status: host.cpu_percent === null ? "unavailable" : "ok" };
-  const ram_free_gb = ram_total_gb === null ? null : ram_total_gb * (100 - current.ram) / 100;
+  const ram_free_gb = ram_total_gb === null ? null : ram_total_gb * (100 - host.ram_percent) / 100;
   const { orca_command, state_file, ...publicLimits } = limits;
   return {
     collected_at: new Date(now()).toISOString(),

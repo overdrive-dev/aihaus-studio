@@ -32,7 +32,7 @@
 - [ ] Somente rotinas do **Piloto Ativo** ligadas (PM Global diário 18h, Vigia 10–30m, Otimizador diário + Prune 0-IA)
 - [ ] Rotinas da **Fase 2** mantidas desligadas até o piloto completar 1 semana estável
 - [ ] No Orca, `watchdog-state.json` inicializado e alimentado com os dados do piloto
-- [ ] Uma [coleta do Vigia](../docs/ROUTINES-AND-GOVERNANCE.md#coleta-do-vigia) por host com `--collect --precheck`, timeout de 120 s e perfil privado. Confira `observed.sources`, `last_alerts` e o silêncio na repetição. Mantenha os Vigias por projeto sem `--collect`.
+- [ ] Uma [coleta do Vigia](../docs/ROUTINES-AND-GOVERNANCE.md#coleta-do-vigia) por host com `--collect --precheck`, timeout de 180 s e perfil privado. Confira `observed.sources`, `last_alerts` e o silêncio na repetição. Mantenha os Vigias por projeto sem `--collect`.
 - [ ] Bots com as regras comuns de `core/roles/templates/SOUL.md`. Confirme `spec-check --spec-file`, a guarda `watchdog --worktree` e o recibo de `p02` por rodada.
 - [ ] Defina um perfil compartilhado por host, com `host_limits` e estado privado fora do Git. Confira `hold --profile "<perfil.json>" --operation status`, a reserva de worker pesado e o uso de `heavy-run`.
 - [ ] Teste ponta a ponta com uma tarefa trivial via PM Global → PO e uma consulta de acompanhamento sem acionar workers
