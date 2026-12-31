@@ -66,12 +66,7 @@ export function hostUsage(samples, current, limits, held = false) {
   const ram = current.ram;
   const high = cpu > limits.max_cpu_percent && elapsed >= window ? "cpu" :
     ram >= limits.max_ram_percent ? "ram" : null;
-  const series = [...history.filter((s) => age(s) <= elapsed), current];
-  const recovered = Number.isFinite(ram) && elapsed >= window && series.every((s, i) => {
-    if (!i) return true;
-    const delta = cpuDelta(series[i - 1], s);
-    return delta !== null && delta < limits.max_cpu_percent;
-  });
+  const recovered = Number.isFinite(ram) && elapsed >= window && cpu !== null && cpu < limits.max_cpu_percent;
   return { at: current.at, cpu, ram, elapsed, high, recovered };
 }
 
@@ -117,6 +112,22 @@ export async function measureHost(options) {
   }
 }
 
+function testHasPreference(state, now, limits) {
+  const wait = limits.worker_wait_minutes * 60_000;
+  const duration = 30 * 60_000;
+  // Uma janela que começa dentro da anterior ou encosta nela não prolonga a retenção.
+  const previous = state.worker_preference;
+  for (const job of state.jobs) {
+    if (job.lane !== "heavy" || job.status !== "queued") continue;
+    const start = Date.parse(job.created_at) + wait;
+    if (!(start <= now && now < start + duration)) continue;
+    if (previous && job.seq !== previous.seq && start <= previous.until) continue;
+    state.worker_preference = { seq: job.seq, until: start + duration };
+    return true;
+  }
+  return false;
+}
+
 export function admitHost(state, now, { limits, current, resources, kind = "heavy", small = false, working, recheck, repo, createCapacity }) {
   const running = state.jobs.filter((j) => j.lane === "heavy" && j.status === "running");
   const workers = state.workers ?? [];
@@ -143,8 +154,7 @@ export function admitHost(state, now, { limits, current, resources, kind = "heav
   if (!Number.isFinite(ram)) return deny("ram_unavailable", { metric: "ram" });
   if (kind === "worker") {
     if (running.length) return deny("test_running");
-    if (state.jobs.some((j) => j.lane === "heavy" && j.status === "queued" &&
-        now - Date.parse(j.created_at) >= limits.worker_wait_minutes * 60_000)) return deny("test_waiting");
+    if (testHasPreference(state, now, limits)) return deny("test_waiting");
   }
   const max = kind === "heavy" ? limits.max_heavy_tests : limits.max_workers;
   if (max !== null && counts[kind] >= max) return deny("count_limit");

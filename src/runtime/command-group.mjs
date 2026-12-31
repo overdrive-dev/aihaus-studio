@@ -14,6 +14,7 @@ process.on("SIGINT", () => {});
 process.on("SIGTERM", () => {});
 process.on("message", (signal) => {
   if (signal === "abort") {
+    if (code !== undefined) return;
     abort = true;
     finish(true);
   } else if (signal === "SIGINT" || signal === "SIGTERM") {
@@ -27,7 +28,7 @@ function finish(kill) {
     if (kill) signalGroup("SIGKILL");
     process.exit(code);
   };
-  if (process.connected) process.send({ code, peak_bytes: peak || null, leftovers: kill && !abort }, end);
+  if (process.connected) process.send({ code, peak_bytes: peak || null, leftovers: kill && !abort, aborted: abort }, end);
   else end();
 }
 

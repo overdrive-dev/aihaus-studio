@@ -310,6 +310,19 @@ export function verifyBundle({ repo, baseRef, candidateRef = "HEAD", manifest } 
 
 const validPid = (pid) => Number.isSafeInteger(pid) && pid > 0 && pid <= 0x7fffffff;
 
+function cancelJob(state, job, reason, transfer = false) {
+  if (!transfer && job.returning && job.position && job.status === "queued") {
+    const displaced = state.jobs.find((j) => j.seq === job.position && j.status === "queued" && !j.returning);
+    if (displaced) {
+      delete displaced.position;
+      delete displaced.position_at;
+    }
+  }
+  job.status = "cancelled";
+  if (reason) job.cancelled_reason = reason;
+  delete job.reserve;
+}
+
 export function withQueueState({ stateFile, now = Date.now, isAlive = pidAlive, operation }, fn) {
   const abs = path.resolve(stateFile);
   mkdirSync(path.dirname(abs), { recursive: true });
@@ -334,11 +347,19 @@ export function withQueueState({ stateFile, now = Date.now, isAlive = pidAlive, 
       const local = owner?.host === localOwner.host && owner.platform === localOwner.platform;
       const expired = nowMs - heartbeat > 600_000;
       const alive = local && validPid(owner.pid) && isAlive(owner.pid);
-      const child = local && validPid(owner.child_pid) && ((!expired && owner.platform === "win32") || isAlive(owner.child_pid));
-      if (!alive && !child && (expired || (local && validPid(owner.pid)))) {
-        job.status = "cancelled";
-        job.cancelled_reason = "owner_dead";
-        delete job.reserve;
+      const child = local && validPid(owner.child_pid) && isAlive(owner.child_pid);
+      // Um PID ainda existente pode ter sido reutilizado. Só um novo heartbeat renova o prazo.
+      if (expired && (alive || child)) {
+        const seen = Date.parse(job.stale_seen_at);
+        if (!Number.isFinite(seen) || seen > nowMs) {
+          job.stale_seen_at = new Date(nowMs).toISOString();
+          dirty = true;
+          continue;
+        }
+        if (nowMs - seen < 600_000) continue;
+      }
+      if (expired || (!alive && !child && local && validPid(owner.pid))) {
+        cancelJob(state, job, "owner_dead");
         dirty = true;
       }
     }
@@ -385,10 +406,13 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
       const sha = String(input.sha || "").toLowerCase();
       const cwd = path.resolve(input.cwd || ".");
       const cancelled = [];
+      let replaced;
       for (const j of state.jobs) {
         if (j.lane === lane && j.status === "queued" && j.sha !== sha && ((input.run_id && j.run_id === input.run_id) || j.cwd === cwd)) {
-          j.status = "cancelled";
-          j.cancelled_reason = "superseded_sha";
+          if (!replaced && j.returning && input.priority === "card-return" && j.project === (input.project || cwd)) {
+            replaced = j;
+          }
+          cancelJob(state, j, "superseded_sha", j === replaced);
           cancelled.push(j.seq);
         }
       }
@@ -398,15 +422,20 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
         job.project = input.project || cwd;
         if (input.priority === "card-return") {
           job.returning = true;
-          const first = state.jobs.filter((j) => j.lane === lane && j.status === "queued" &&
-            j.priority === "card-dev" && !j.returning && (j.project ?? j.cwd) === job.project)
-            .sort(queueOrder)[0];
-          // Só a posição muda. A idade real continua valendo para a guarda de workers.
-          if (first) {
-            job.position = first.position ?? first.seq;
-            job.position_at = first.position_at ?? first.created_at;
-            first.position = job.seq;
-            first.position_at = job.created_at;
+          // O SHA novo herda a troca sem deslocar o mesmo pedido pela segunda vez.
+          if (replaced) {
+            job.position = replaced.position;
+            job.position_at = replaced.position_at;
+          } else {
+            const first = state.jobs.filter((j) => j.lane === lane && j.status === "queued" &&
+              j.priority === "card-dev" && !j.returning && !j.position && (j.project ?? j.cwd) === job.project)
+              .sort(queueOrder)[0];
+            if (first) {
+              job.position = first.seq;
+              job.position_at = first.created_at;
+              first.position = job.seq;
+              first.position_at = job.created_at;
+            }
           }
         }
       }
@@ -418,6 +447,7 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
     if (operation === "heartbeat") {
       if (!job?.owner) throw new Error("Job sem dono.");
       job.heartbeat_at = nowIso;
+      delete job.stale_seen_at;
       if (input.child_pid) job.owner.child_pid = input.child_pid;
       return save({ job });
     }
@@ -460,8 +490,11 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
     }
     if (operation === "complete" || operation === "cancel") {
       if (!job) throw new Error(`Job não encontrado: seq=${input.seq}`);
-      job.status = operation === "cancel" ? "cancelled" : input.status || "completed";
-      delete job.reserve;
+      if (operation === "cancel") cancelJob(state, job);
+      else {
+        job.status = input.status || "completed";
+        delete job.reserve;
+      }
       return save({ job });
     }
     throw new Error(`Operação inválida na fila de testes: ${operation}`);

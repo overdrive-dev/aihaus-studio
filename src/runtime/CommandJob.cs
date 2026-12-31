@@ -68,7 +68,7 @@ public static class CommandJob {
                 if (!QueryInformationJobObject(job, 1, data, 48, out size)) throw new Win32Exception();
                 if (BitConverter.ToUInt32(data, 40) == 0) break;
                 if (grace == null && WaitForSingleObject(child.process, 0) == 0) grace = Stopwatch.StartNew();
-                bool cancel = stop.Status == System.Threading.Tasks.TaskStatus.RanToCompletion && stop.Result > 0;
+                bool cancel = grace == null && stop.Status == System.Threading.Tasks.TaskStatus.RanToCompletion && stop.Result > 0;
                 if (!killed && (cancel || (grace != null && grace.ElapsedMilliseconds >= 5000))) {
                     leftovers = !cancel;
                     if (!TerminateJobObject(job, 75)) throw new Win32Exception();
@@ -80,8 +80,9 @@ public static class CommandJob {
             // Último SIZE_T de JOBOBJECT_EXTENDED_LIMIT_INFORMATION: PeakJobMemoryUsed.
             if (!QueryInformationJobObject(job, 9, data, data.Length, out size)) throw new Win32Exception();
             long peak = IntPtr.Size == 8 ? BitConverter.ToInt64(data, size - 8) : BitConverter.ToUInt32(data, size - 4);
-            byte[] result = Encoding.ASCII.GetBytes(peak + " " + (leftovers ? 1 : 0));
+            byte[] result = Encoding.ASCII.GetBytes(peak + " " + (leftovers ? 1 : 0) + " " + (killed && !leftovers && code == 75 ? 1 : 0));
             pipe.Write(result, 0, result.Length);
+            pipe.WaitForPipeDrain();
             return code;
         } finally {
             CloseHandle(child.thread);

@@ -35,7 +35,9 @@ async function startTree(command, cwd, env) {
     socket?.write("!");
   };
   const server = createServer((connection) => {
+    if (socket) return connection.destroy();
     socket = connection;
+    server.close();
     socket.on("error", () => {}); // A morte do auxiliar é tratada na saída.
     socket.on("data", (data) => { report += data; });
     if (pending) stop();
@@ -51,15 +53,26 @@ async function startTree(command, cwd, env) {
     "exit [CommandJob]::Run($cmd, $pipe)",
   ].join("; ");
   const powershell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const child = spawn(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], {
-    ...options, windowsHide: true,
-    env: { ...env, AIHAUS_JOB_COMMAND: command, AIHAUS_JOB_SOURCE: source, AIHAUS_JOB_PIPE: name },
-  });
-  child.on("error", () => server.close());
-  return { child, stop, result: async () => {
-    await new Promise((resolve) => server.close(resolve));
-    if (!/^\d+ [01]$/.test(report)) return;
-    return { code: child.exitCode, peak_bytes: Number(report.split(" ")[0]), leftovers: report.endsWith("1") };
+  const close = () => {
+    if (server.listening) server.close();
+    socket?.destroy();
+  };
+  let child;
+  try {
+    child = spawn(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], {
+      ...options, windowsHide: true,
+      env: { ...env, AIHAUS_JOB_COMMAND: command, AIHAUS_JOB_SOURCE: source, AIHAUS_JOB_PIPE: name },
+    });
+  } catch (err) {
+    close();
+    throw err;
+  }
+  child.once("error", close);
+  child.once("exit", close);
+  return { child, stop, result: () => {
+    if (!/^\d+ [01] [01]$/.test(report)) return;
+    const [peak_bytes, leftovers, aborted] = report.split(" ").map(Number);
+    return { code: child.exitCode, peak_bytes, leftovers, aborted };
   } };
 }
 
@@ -88,7 +101,7 @@ export async function heavyRun(options) {
   const controller = new AbortController();
   const pause = (ms) => delay(ms, undefined, { signal: controller.signal });
   let seq, tree, timer, monitor, interrupted, heartbeatError;
-  let aborted = false;
+  let abortRequested = false;
   const queue = (operation, input) => testQueue({
     ...options, operation, input: { lane: "heavy", seq, ...input },
   });
@@ -150,7 +163,7 @@ export async function heavyRun(options) {
       monitor = setInterval(() => {
         if (sample(options).ram > limits.abort_ram_percent) {
           tree.stop("abort");
-          aborted = true;
+          abortRequested = true;
           clearInterval(monitor);
         }
       }, 250);
@@ -162,6 +175,7 @@ export async function heavyRun(options) {
     clearInterval(monitor);
     const result = await tree.result();
     const { code, peak_bytes = null, leftovers } = result ?? {};
+    const aborted = abortRequested && result?.aborted;
     const warning = small && peak_bytes > memoryMb * 1024 ** 2 ? "memory_exceeded" : undefined;
     const reason = aborted ? "small_ram_abort" : !result ? "helper_failed" : leftovers ? "descendants_terminated" : undefined;
     stderr.write(JSON.stringify({ status: aborted ? "aborted" : code === 0 ? "completed" : "failed",
