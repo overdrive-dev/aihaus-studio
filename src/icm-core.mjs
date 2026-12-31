@@ -617,15 +617,17 @@ export const HOST_GUARD = [
   "HOLD por disco, worktree ou pausa manual exige `hold --profile \"<perfil>\" --operation set` com motivo, recurso e sessão. Para hold existente, acrescente a sessão com `--operation wait --id <id> --session <sessão> --kind <worker|small|heavy>` conforme o tipo de trabalho. Em espera esgotada ou SHA superado, confira o JSON da saída 75 e avise o PO.",
   "RELEASE_HOLD exige `hold --profile \"<perfil>\" --operation recheck` para recursos medidos. Com estado `recovered` ou `expired` e guarda verde, o PO responde aos pedidos e fecha com `--operation release --id <id>`. Só o hold manual admite encerramento antecipado. Cada worker repete a guarda e confere o SHA.",
 ];
-export const ROUND_CLEANUP = "Logo após cada merge e cada rodada encerrada de revisores, encerre terminais concluídos do alvo. Antes do `p02`, verifique se há commits não publicados, inclusive em repositórios dentro de pastas ignoradas. Se houver, preserve a pasta. O Tech Lead executa `p02` só em auxiliares descartáveis `idle` sem aguardar baixa. Preserve branch e recibo L4. Nunca remova com alterações locais, commits sem branch local ou referência remota, worker ativo, ajuste pendente ou estado incerto.";
+export const ROUND_CLEANUP = "Logo após cada merge e cada rodada encerrada de revisores, encerre terminais concluídos do alvo. Antes do `p02`, confirme que cada commit da worktree está em branch local ou referência remota. Exija a publicação de todos os commits apenas em repositórios Git dentro de pastas ignoradas. Sem confirmação, preserve a pasta. O Tech Lead executa `p02` só em auxiliares descartáveis `idle` sem aguardar baixa. Preserve branch e recibo L4. Nunca remova com alterações locais, worker ativo, ajuste pendente ou estado incerto.";
 
-export function pipelinePolicySections() {
+export function pipelinePolicySections({ factory = false } = {}) {
   const [dispatch, tests, ...holds] = HOST_GUARD;
   return [
     "## Fluxo de execução em pipeline",
     "- Escrever código e fazer revisão estática sem rodar carga são trabalhos leves. Execute-os em paralelo dentro do teto de worktrees e com o mínimo de disco livre. Se dois cards alteram os mesmos arquivos, o PO define a ordem antes de qualquer trabalho em paralelo.",
     "- Passe build, suíte, teste pequeno e container pela mesma fila `heavy-run`, um por vez no host.",
-    "- Enquanto um card espera na fila, adiante o código e a revisão estática dos próximos cards liberados até ficarem prontos para teste. Respeite a ordem de merge e nunca pule testes nem revisão independente.",
+    ...(factory ? ["- O `heavy-run` prevalece no host. A fila por lane do Factory só ordena cards e nunca libera execução."] : []),
+    "- Preserve o que já está rodando. Só a guarda pode abortar o teste pequeno por excesso de RAM. Ao fim do comando, a guarda espera até 5 s e encerra apenas os processos restantes da própria árvore.",
+    "- Não altere a worktree com teste na fila ou em execução. O Dev não puxa outro card por conta própria. Enquanto um card espera, o PO, o Scrum Master ou o Tech Lead despacha o próximo card liberado em outra worktree, com reserva própria, para adiantar código e revisão estática até ficar pronto para teste. Respeite a ordem de merge e nunca pule testes nem revisão independente.",
     "- Dê prioridade máxima aos ajustes de cards que voltam de teste ou revisão, em paralelo com quem já edita código. Para repetir o teste, use `--priority card-return`. Repita o ciclo até zerar as filas.",
     "- " + ROUND_CLEANUP,
     "",
@@ -634,12 +636,11 @@ export function pipelinePolicySections() {
     "- " + DISK_GUARD.join(" "),
     "- " + dispatch,
     "- " + tests + " A espera padrão na fila é de 120 min. Aplicam-se os seguintes padrões de `host_limits`.",
-    "- Trabalho leve começa abaixo de 90% de RAM. Com teste em execução, nenhum worker novo começa. Se só houver testes esperando, o despacho leve é permitido até o pedido mais antigo completar 30 min de espera.",
-    "- Teste pequeno exige até 1 GB (1024 MiB) declarado com `--memory-mb` e nenhum container. Começa abaixo de 88% de RAM. Se a RAM do host passar de 92%, aborte somente a árvore desse teste.",
+    "- Trabalho leve começa abaixo de 90% de RAM. Com teste em execução, nenhum worker novo começa. Se só houver testes na fila, o mais antigo tem preferência por 30 min. A partir de 30 min de espera e antes de completar 60 min, ele bloqueia novos workers leves. Se ainda esperar aos 60 min, a guarda volta a admitir trabalho leve sob o mesmo limite de RAM. Cada teste usa essa janela uma única vez.",
+    "- Teste pequeno exige até 1 GB (1024 MiB) declarado com `--memory-mb` e nenhum container. Começa abaixo de 88% de RAM. Se a RAM do host passar de 92%, a guarda aborta somente a árvore desse teste.",
     "- Teste pesado usa container, declara mais de 1 GB ou não declara memória. Só começa abaixo de 80% de RAM. Para qualquer container, informe `--container`.",
-    "- CPU até 80% para todos. Após bloqueio, exija 60 s de medições abaixo do limite de início de cada recurso para o tipo de trabalho.",
+    "- Para todos, a CPU é medida pela média de 60 s. Acima de 80%, a guarda bloqueia novos disparos. O bloqueio de CPU termina quando essa média fica abaixo de 80%. Para liberar a RAM, todas as medições devem ficar abaixo do limite de início do tipo de trabalho por 60 s.",
     "- A meta de RAM é 70% para worktrees e código, 20% para testes e 10% de reserva. Essas metas não bloqueiam trabalho.",
-    "- Preserve o que já está rodando, salvo o aborto do teste pequeno. Ao fim do comando, dê até 5 s para os processos restantes saírem e encerre apenas os da própria árvore.",
     "- " + holds.join(" "),
     "",
   ];
@@ -687,7 +688,7 @@ export function compileGraph(graph) {
   if (!hasPipelinePolicy && Object.values(files).some((text) => text.includes("(../governance/perfis-e-auto-melhoria.md#"))) {
     files["core/governance/CONTEXT.md"] += "- [Fluxo de execução em pipeline](perfis-e-auto-melhoria.md) reúne as regras de despacho, testes e limpeza.\n";
     files[PIPELINE_POLICY] = [
-      "# Perfis e auto-melhoria", "", ...pipelinePolicySections(),
+      "# Perfis e auto-melhoria", "", ...pipelinePolicySections({ factory: true }),
       "## Anti-Chute e auto-correção", "", SHARED_HOST, "",
     ].join("\n");
   }

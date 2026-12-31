@@ -705,7 +705,7 @@
                 "why": "Rodar testes do que mudou e entregar estado limpo."
               }
             ],
-            "process_step": "Cria pasta isolada após as 2 Peneiras, programa o escopo aprovado e executa os testes afetados pela fila `heavy-run` do [pipeline](../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline). Enquanto espera, adianta código e revisão estática dos próximos cards liberados.",
+            "process_step": "Crie pasta isolada após as 2 Peneiras, programe o escopo aprovado e execute os testes afetados pela fila `heavy-run` do [pipeline](../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline). Não altere a worktree com teste na fila ou em execução. Não puxe outro card por conta própria. A coordenação despacha o próximo em outra worktree, com reserva própria.",
             "output_artifact": {
               "artifact": "Entrega do Dev",
               "location": "Worktree / L4",

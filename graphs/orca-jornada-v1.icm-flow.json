@@ -509,7 +509,7 @@
             "why": "Rodar testes do diff via fila local e entregar SHA limpo."
           }
         ],
-        "process_step": "Cria worktree isolada com branch aihaus/<run_id> de origin/main, implementa o escopo aprovado e testa pela fila `heavy-run` do [pipeline](../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline). Enquanto espera, adianta código e revisão estática dos próximos cards liberados. Congela candidate_sha limpo.",
+        "process_step": "Crie worktree isolada com branch aihaus/<run_id> de origin/main, implemente o escopo aprovado e teste pela fila `heavy-run` do [pipeline](../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline). Não altere a worktree com teste na fila ou em execução. Não puxe outro card por conta própria. A coordenação despacha o próximo em outra worktree, com reserva própria. Congele candidate_sha limpo.",
         "output_artifact": {
           "artifact": "Entrega do Dev",
           "location": "Worktree / Estado L4",

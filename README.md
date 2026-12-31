@@ -83,7 +83,7 @@ node bin/aihaus-studio.mjs watchdog --profile <perfil.json> --state-file state.j
 node bin/aihaus-studio.mjs watchdog --collect --profile "<perfil.json>" --state-file "<privado>/watchdog-state.json" --precheck
 node bin/aihaus-studio.mjs optimizer-report --profile "<perfil.json>" --state-file "<privado>/watchdog-state.json" --summary
 node bin/aihaus-studio.mjs watchdog --worktree "<pasta-pai>" --repo "<repo>" --config config.json # antes de criar
-node bin/aihaus-studio.mjs watchdog --worktree "<wt>" --config config.json # antes de instalar, compilar ou testar em carga
+node bin/aihaus-studio.mjs watchdog --worktree "<wt>" --config config.json # antes de instalar, compilar ou testar
 node bin/aihaus-studio.mjs watchdog --worktree "<wt>" --profile "<perfil.json>" --config config.json --reserve worker
 node bin/aihaus-studio.mjs heavy-run --profile "<perfil.json>" --config config.json --command "npm test"
 node bin/aihaus-studio.mjs hold --profile "<perfil.json>" --operation status

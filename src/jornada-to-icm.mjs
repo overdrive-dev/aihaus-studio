@@ -564,7 +564,8 @@ export function translateJornadaToIcm(input) {
       const artifacts = outputs.map((o) => `- ${o.artifact} — ${o.location} (${o.format})`);
       files[stepsFile] += ["", "## " + title, "", ...reasons, "", ...steps.map(resolveCoreText), "", ...artifacts.map(resolveCoreText), ""].join("\n");
       if (key === "po" || key === "sre_infra") {
-        processLines.push(`- [Etapas](${stepsHref})${key === "po" ? `, [pipeline](${PIPELINE}),` : " e"} [autonomia com aviso após 15 minutos](../governance/perfis-e-auto-melhoria.md#política-de-autonomia).`);
+        processLines.push(`- [Etapas](${stepsHref})${key === "po" ? "," : " e"} [autonomia com aviso após 15 minutos](../governance/perfis-e-auto-melhoria.md#política-de-autonomia).`);
+        if (key === "po") processLines.push(`[Ordene cards nos mesmos arquivos](${PIPELINE}).`);
       } else {
         processLines.push(`- Siga as [etapas](${stepsHref}) e a [política de autonomia](../governance/perfis-e-auto-melhoria.md#política-de-autonomia).`);
       }
@@ -578,7 +579,8 @@ export function translateJornadaToIcm(input) {
       if (key === "sre_infra") processLines.push("- " + SHORT_AUTHORIZATION, "- " + LIMIT);
       if (key === "po" || key === "sre_infra") {
         processLines.push("- Aval em conversa iniciada pelo titular vale no escopo escrito. Confira, registre a referência e informe o PM Global sem reperguntar.", "- Falha crítica em produção? Avise o PM Global ou, sem ele, o titular.");
-        processLines.push(...COORDINATOR_ACTIONS.map((line) => "- " + line));
+        if (key === "po") processLines.push("", ...COORDINATOR_ACTIONS);
+        else processLines.push(...COORDINATOR_ACTIONS.map((line) => "- " + line));
       }
       if (key === "pm_global") processLines.push("- " + "Decida o que puder fora de §4. Nunca aprove §4 pelo titular. Se necessário, abra um único `Needs you` com 3 opções e repasse a resposta ao PO ou SRE com referência ao card respondido.", "- " + "Só a tarefa dependente espera. A fila continua e a falta de resposta não autoriza a ação. Responder em conversa iniciada pelo titular continua permitido.");
       if (key === "scrum_master") processLines.push("- Encaminhe decisões ao PM Global.");
@@ -618,7 +620,7 @@ export function translateJornadaToIcm(input) {
     "",
     "Respeite os limites do papel. Para cada despacho autorizado, valide o prompt final com `aihaus-studio spec-check --spec-file \"<arquivo>\"`. Exija saída 0, C1 a C4 e `Lições novas para memória do papel` no `worker_done`.",
     "",
-    `Siga o [pipeline](../${PIPELINE}) para adiantar código e revisão estática, priorizar retornos e enfileirar os testes.`,
+    `Siga o [pipeline](../${PIPELINE}) para priorizar retornos e enfileirar testes. Só a coordenação despacha o próximo card em outra worktree, com reserva própria.`,
     ...DISK_GUARD,
     ...HOST_GUARD,
     "",
