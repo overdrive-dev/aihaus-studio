@@ -606,7 +606,9 @@ test("fontes ausentes, timeout, JSON inválido e Linux sem executável configura
     assert.equal(seen.sources.orca.status, status);
     assert.deepEqual(calls.filter((c) => !["docker", "powershell.exe", "ps"].includes(c.command)).map((c) => c.args),
       code === "linux" ? [] : [["status", "--json", "--environment", "local"]]);
-    assert.deepEqual(calls.filter((c) => c.command === "docker"), [{ command: "docker", args: ["ps", "--format", "{{json .}}"], timeout: 5000 }]);
+    assert.deepEqual(calls.filter((c) => c.command === "docker"), [
+      { command: "docker", args: ["ps", "--all", "--no-trunc", "--format", "{{.ID}}|{{.State}}"], timeout: 5000 },
+    ]);
     assert.equal(seen.orca.agents, null);
     assert.equal(seen.orca.workers_active, null);
     assert.equal(seen.host.heavy_observed, null);
@@ -643,7 +645,7 @@ test("três falhas após sucesso, exceção do Docker, histórico compacto e pre
   const manual = { flow_watch: { targets: [] }, capacity_watch: { pipelines: [] }, hygiene_watch: { worktrees: [{ path: "a" }] } };
   writeJsonAtomic(stateFile, { ...manual, observed_history: Array(96).fill({}) });
   const input = clean();
-  input.docker = '{"ID":"a"}\n{"ID":"b"}';
+  Object.assign(input, dockerInput([{}, {}]));
   const run = () => runWatchdog({ stateFile, observed: observe(input) });
   assert.equal(run().observed.host.containers_running, 2);
   delete input.docker;
@@ -1019,6 +1021,142 @@ test("Otimizador distingue fontes opcionais e falhas reais, inclusive com o mesm
   }
 });
 
+function dockerInput(rows) {
+  const ps = [];
+  const inspect = [];
+  rows.forEach(({ state = "running", age = 0, marked = 0, policy = "no", memory = 1, cpus = 1, quota = 0 }, i) => {
+    const id = (i + 1).toString(16).padStart(12, "0").padEnd(64, "a");
+    ps.push([id, state].join("|"));
+    inspect.push([id, state, iso(age), marked, policy, memory, cpus, quota].join("|"));
+  });
+  return { ...clean(), docker: ps.join("\n"), docker_inspect: inspect.join("\n") };
+}
+
+const stopped = { state: "exited", age: 1440 + 1 / 60000 };
+const risky = { marked: 1, policy: "unless-stopped", cpus: 0 };
+
+test("Docker conta exited e dead só após 24 h, emite um alerta a partir de cinco, mesmo sem label", () => {
+  const rows = [...Array(4).fill(stopped), { ...stopped, age: 1440 }, { state: "created", age: 2000 }];
+  assert.deepEqual(rules(check(dockerInput(rows))), []);
+  rows.push({ ...stopped, state: "dead" });
+  for (const count of [5, 6]) {
+    const result = check(dockerInput(rows));
+    assert.deepEqual(rules(result), ["containers_stopped"]);
+    assert.equal(result.alerts[0].count, count);
+    assert.equal(result.alerts[0].autonomy_action, "p02");
+    assert.equal(result.observed.host.containers.marked, 0);
+    rows.push(stopped);
+  }
+});
+
+test("Docker só acusa reinício e falta de teto nos marcados e aceita quota positiva", (t) => {
+  const { stateFile } = files(t);
+  const observed = observe(dockerInput([
+    { ...risky, marked: 0, memory: 0 }, { ...risky, state: "exited", policy: "always" }, risky,
+    { marked: 1, policy: "on-failure", memory: 0 }, { marked: 1, cpus: 0, quota: 10 },
+    { marked: 1, cpus: 0, quota: -1, memory: 0 }, { marked: 1, state: "created", memory: 0 },
+  ]));
+  const result = runWatchdog({ observed, stateFile });
+  const before = readFileSync(stateFile);
+  const report = optimizerReport({ profile: {}, watchdogFile: stateFile, now: () => ago(-20) });
+  assert.equal(report.status, "attention");
+  assert.deepEqual(report.containers, { running: 5, inspected: 7, marked: 6, skipped: 0, stopped_over_24h: 0 });
+  assert.deepEqual(report.bottlenecks, result.alerts.map(({ rule_id, target_id, code, autonomy_action }) =>
+    ({ rule_id, target_id, code, autonomy_action })));
+  assert.deepEqual(result.alerts.map((a) => [a.rule_id, a.target_id, a.code]), [
+    ["container_restart", "000000000002", "always"], ["container_restart", "000000000003", "unless-stopped"],
+    ["container_unlimited", "000000000003", "cpu"], ["container_unlimited", "000000000004", "memory"],
+    ["container_unlimited", "000000000006", "memory_cpu"],
+  ]);
+  assert.deepEqual(readFileSync(stateFile), before);
+  observed.host.containers.restart.push({ id: "SENTINELA", code: "always" }, { id: "000000000003", code: "SENTINELA" });
+  observed.host.containers.marked = "SENTINELA";
+  assert.doesNotMatch(JSON.stringify(savedReport(stateFile, { observed })), /SENTINELA/);
+});
+
+test("Docker usa 24 h por condição, mantém o aviso em lacuna e rearma após resolução confirmada", (t) => {
+  const { stateFile } = files(t);
+  const input = dockerInput([risky, ...Array(5).fill(stopped)]);
+  const run = (min, data = input) => runWatchdog({ stateFile, observed: collectTelemetry({ input: data, now: () => ago(-min) }) });
+  const expected = ["containers_stopped", "container_restart", "container_unlimited"];
+  assert.deepEqual(rules(run(0)), expected);
+  assert.equal(run(30, { ...input, docker_inspect: "" }).status, "degraded");
+  assert.equal(runWatchdog({ stateFile, now: iso(-45) }).alert_count, 0);
+  for (const minute of [60, 1439]) assert.equal(run(minute).suppressed_count, 3);
+  const report = optimizerReport({ profile: {}, watchdogFile: stateFile, now: () => ago(-1439) });
+  assert.equal(report.bottlenecks[0].count, 5);
+  assert.deepEqual(rules(run(1440)), expected);
+  assert.equal(run(1441, clean()).alert_count, 0);
+  assert.deepEqual(rules(run(1442)), expected);
+});
+
+test("Docker e idle_worktrees renovam avisos em horários independentes e o Otimizador preserva ambos", (t) => {
+  const { stateFile, input, trees, run } = idleRounds(t);
+  const { docker, docker_inspect } = dockerInput([risky, ...Array(5).fill(stopped)]);
+  Object.assign(input, { docker, docker_inspect });
+  const containers = ["containers_stopped", "container_restart", "container_unlimited"];
+  const both = [...containers, "idle_worktrees"];
+  assert.deepEqual(rules(run(0)), both);
+  for (const tree of trees) tree.lastActivityAt++;
+  assert.deepEqual(rules(run(60)), ["idle_worktrees"]);
+  assert.deepEqual(rules(run(1439)), []);
+  const before = readFileSync(stateFile);
+  const report = optimizerReport({ profile: {}, watchdogFile: stateFile, now: () => ago(-1439) });
+  assert.deepEqual(report.bottlenecks.map((a) => a.rule_id), both);
+  assert.deepEqual(readFileSync(stateFile), before);
+  assert.deepEqual(rules(run(1440)), containers);
+  assert.deepEqual(rules(run(1499)), []);
+  assert.deepEqual(rules(run(1500)), ["idle_worktrees"]);
+});
+
+test("Docker preserva a contagem e os achados se faltar uma linha ou uma data confiável", () => {
+  const input = dockerInput([risky, {}, stopped]);
+  const rows = input.docker_inspect.split("\n");
+  for (const last of ["", rows[2].replace(iso(stopped.age), "0001-01-01T00:00:00Z"), rows[2].replace(iso(stopped.age), "1")]) {
+    const result = check({ ...input, docker_inspect: [rows[0], rows[1], last].join("\n") });
+    assert.deepEqual(rules(result), ["container_restart", "container_unlimited"]);
+    assert.equal(result.observed.sources.docker.status, "partial");
+    assert.equal(result.observed.host.containers_running, 2);
+    assert.equal(result.observed.host.containers.skipped, 1);
+    assert.equal(result.observed.host.containers.stopped_over_24h, 0);
+  }
+});
+
+test("Docker limita a inspeção em lote, protege a pasta e omite conteúdo mesmo em erro parcial", (t) => {
+  const { opts } = liveCollection(t, { held: false, platform: "win32" });
+  const input = dockerInput(Array(129).fill({}));
+  for (const error of [null, "ETIMEDOUT", "missing", "invalid"]) {
+    const calls = [];
+    const observed = collectTelemetry({ ...opts, run(command, args, options) {
+      if (command !== "docker") return opts.run(command, args, options);
+      calls.push({ args, options });
+      if (args[0] === "ps") return input.docker;
+      const rows = input.docker_inspect.split("\n").slice(0, 128);
+      if (!error) return rows.join("\n");
+      rows.pop();
+      if (error === "invalid") return rows.join("\n") + "\nSENTINELA";
+      throw Object.assign(new Error("SENTINELA"), { code: error, stdout: rows.join("\n"), stderr: "SENTINELA" });
+    } });
+    assert.equal(calls.length, 2);
+    const { args, options } = calls[1];
+    assert.deepEqual(args.slice(0, 4), ["inspect", "--type", "container", "--format"]);
+    assert.equal(args[4], '{{.Id}}|{{.State.Status}}|{{.State.FinishedAt}}|{{if index .Config.Labels "run_id"}}1{{else}}0{{end}}|' +
+      "{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}|{{.HostConfig.CpuQuota}}");
+    assert.equal(args.length, 5 + 128);
+    assert.equal(options.cwd, path.dirname(process.execPath));
+    assert.equal(options.timeout, 5000);
+    assert.equal(observed.host.containers_running, 129);
+    assert.equal(observed.host.containers.inspected, error ? 127 : 128);
+    assert.equal(observed.host.containers.skipped, error ? 2 : 1);
+    assert.deepEqual(observed.sources.docker, { status: "partial", code: !error ? "container_limit" :
+      error === "ETIMEDOUT" ? error : "inspect_failed" });
+    const report = savedReport(files(t).stateFile, { observed }, { now: opts.now });
+    assert.equal(report.status, "degraded");
+    assert.equal(report.containers.skipped, error ? 2 : 1);
+    assert.doesNotMatch(JSON.stringify([report, observed]), /SENTINELA|a{52}/);
+  }
+});
+
 test("Docker só é opcional com binário ausente ou daemon parado", (t) => {
   const { stateFile } = files(t);
   for (const [output, expected] of [
@@ -1057,6 +1195,10 @@ test("três leituras inválidas do Docker após sucesso avisam, indisponibilidad
   const result = run();
   assert.deepEqual(rules(result), ["collector_degraded"]);
   assert.equal(result.alerts[0].target_id, "docker");
+  for (const minute of [60, 1439, 1440]) {
+    const res = runWatchdog({ stateFile, observed: observe(input), now: iso(-minute) });
+    assert.deepEqual(rules(res), minute === 1440 ? ["collector_degraded"] : []);
+  }
 });
 
 test("capacidade alta aparece no resumo mesmo com status saudável", (t) => {
@@ -1291,6 +1433,28 @@ test("cada par arquivo e commit é conferido uma vez e só o relatório limita o
   assert.equal(stale.partial, false);
   assert.equal(stale.summary.stale_sources, 140);
 });
+
+for (const long of [false, true]) {
+  test("Otimizador com prazo do Git esgotado " + (long ? "e linha longa degrada" : "pede atenção"), (t) => {
+    const { dir, stateFile } = files(t);
+    const roles = path.join(dir, ".aihaus/memory/roles");
+    mkdirSync(roles, { recursive: true });
+    const git = (...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", timeout: 10000 }).trim();
+    git("init", "-q");
+    git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "test");
+    const head = git("rev-parse", "HEAD");
+    writeFileSync(path.join(dir, "a"), "");
+    writeFileSync(path.join(roles, "role.md"), ["source: a@" + head, "source: a@" + head.slice(0, 12),
+      long ? "x".repeat(4097) : ""].join("\n"));
+    let elapsed = 0;
+    t.mock.method(performance, "now", () => elapsed += 5000);
+    const profile = { organizations: [{ projects: [{ id: "p", repo_path: dir }] }] };
+    const result = savedReport(stateFile, {}, { profile });
+    assert.equal(result.memory[0].summary.unverified_sources, 1);
+    assert.deepEqual(result.sources.memory, long ? { status: "partial" } : { status: "partial", code: "git_budget" });
+    assert.equal(result.status, long ? "degraded" : "attention");
+  });
+}
 
 test("Git compartilha 5 s por projeto e falha não inventa commit obsoleto nem apaga achados", (t) => {
   const { dir, stateFile } = files(t);

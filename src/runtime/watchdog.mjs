@@ -347,6 +347,23 @@ function observedAlerts(observed, previous, now, invalid, idleHistory) {
       alert("collector_degraded", name, { code: source.code });
     }
   }
+  const containers = host.containers;
+  if (containers && ["ok", "partial"].includes(sources.docker?.status)) {
+    const count = containers.stopped_over_24h;
+    const action = { autonomy_action: "p02", owner: "Tech Lead" };
+    if (Number.isSafeInteger(count) && count >= 5) {
+      alert("containers_stopped", "docker", { ...action, count, code: "over_24h" });
+    }
+    for (const [key, codes] of [["restart", ["always", "unless-stopped"]], ["unlimited", ["memory", "cpu", "memory_cpu"]]]) {
+      for (const item of Array.isArray(containers[key]) ? containers[key] : []) {
+        if (typeof item?.id !== "string" || !/^[a-f0-9]{12}$/.test(item.id) || !codes.includes(item.code)) {
+          invalid();
+          continue;
+        }
+        alert("container_" + key, item.id, { ...action, code: item.code }, [item.code]);
+      }
+    }
+  }
   if (sources.disk?.consulted !== false) {
     for (const target of sources.disk?.rejected ?? []) alert("invalid_project", target);
   }
@@ -391,6 +408,8 @@ function observedAlerts(observed, previous, now, invalid, idleHistory) {
 }
 
 const once = (rule) => rule === "agent_failed" || rule === "decision_candidate";
+const dailyDocker = (key) => key === "collector_degraded/docker" || key === "containers_stopped/docker" ||
+  key.startsWith("container_restart/") || key.startsWith("container_unlimited/");
 const owners = new Set(["Tech Lead", "Scrum Master", "PO + Scrum Master", "Scrum Master + PO", "Titular (Needs you)", "Tech Lead + PO"]);
 
 // O precheck não sabe se houve entrega. Preserve a hora original até a leitura do agente.
@@ -455,7 +474,11 @@ export function runWatchdog({
     const nextHistory = {};
     for (const [key, prev] of Object.entries(state.alert_history ?? {})) {
       const rule = key.split("/", 1)[0];
-      if (once(rule) || ((observed || rule === "state_corrupt" || rule === "waiting_item") &&
+      // Só uma leitura completa pode confirmar que a condição do Docker desapareceu.
+      if (dailyDocker(key)) {
+        if (nowMs - Date.parse(prev?.emitted_at) < 86400000 && (observed?.sources.docker?.status !== "ok" ||
+            rawAlerts.some((a) => a.rule_id + "/" + a.target_id === key))) nextHistory[key] = prev;
+      } else if (once(rule) || ((observed || rule === "state_corrupt" || rule === "waiting_item") &&
           nowMs - Date.parse(prev?.emitted_at) < cooldownMinutes * 60000)) {
         nextHistory[key] = prev;
       }
