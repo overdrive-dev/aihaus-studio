@@ -10,7 +10,8 @@
 3. **Portão humano** — siga a [política de autonomia](../../docs/ROUTINES-AND-GOVERNANCE.md#autonomia-e-evolução-do-core). Em decisões reservadas, inclusive produção e Core (C1), pare a tarefa e apresente 3 opções claras ao Titular.
 4. **Rotinas (Piloto Ativo):** configure `cron` ou Task Scheduler:
    - Vigia (10–30 min): script zero-IA primeiro; só acorda a CLI se houver anomalia.
-   - PM Global diário (18h) e Otimizador diário (incluindo prune 0-IA).
+   - PM Global diário às 18h e Vigia do host a cada 15 min.
+   - Otimizador com Varredura Horária e Melhoria Recursiva Diária às 21h. Às 21h faça só a diária, incluindo a poda zero-IA da memória.
    - *(Fase 2)* `node bin/aihaus-studio.mjs vault check-expiry --days 14`.
 5. **Backup de modelos:** quando a CLI usar um único provedor por sessão, envolva o disparo em um script wrapper que lê `~/.aihaus-agency/model-hierarchy.json`: ao detectar erro de cota (`quota_exhausted`), troca para o próximo provedor autorizado respeitando o piso `critical/xhigh` e retorna à posição `1` quando normalizar.
 

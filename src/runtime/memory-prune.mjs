@@ -40,9 +40,13 @@ function buildShingles(text, size = 12) {
   return out;
 }
 
-function checkGitStale(repoDir, filePath, commit) {
+function checkGitStale(repoDir, filePath, commit, run) {
   if (!existsSync(path.join(repoDir, filePath))) return "missing";
-  const res = spawnSync("git", ["-C", repoDir, "diff", "--name-only", `${commit}..HEAD`, "--", filePath], { encoding: "utf8" });
+  const res = run("git", ["-C", repoDir, "diff", "--name-only", `${commit}..HEAD`, "--", filePath], {
+    ...(process.platform === "win32" ? { cwd: path.dirname(process.execPath) } : {}),
+    encoding: "utf8", windowsHide: true, timeout: 5000,
+  });
+  if (res.error) throw new Error("git_unavailable");
   if (res.status !== 0) return "unknown_commit";
   return res.stdout.trim().length > 0 ? "modified" : null;
 }
@@ -53,6 +57,8 @@ export function scanMemory({
   coreDir = null,
   maxRoleLines = 150,
   maxProjectLines = 250,
+  readText = readFileSync,
+  run = spawnSync,
   now = new Date().toISOString(),
 } = {}) {
   const repo = path.resolve(repoDir);
@@ -81,9 +87,12 @@ export function scanMemory({
 
   const findings = [];
   const idsSeen = new Map();
+  let files_scanned = 0;
 
   const inspectFile = (absPath, layer, maxLines) => {
-    const content = readFileSync(absPath, "utf8");
+    const content = readText(absPath, "utf8");
+    if (content === null) return;
+    files_scanned++;
     const relPath = path.relative(repo, absPath).startsWith("..") ? absPath : path.relative(repo, absPath).replace(/\\/g, "/");
     const lines = content.replace(/\r?\n$/, "").split(/\r?\n/);
 
@@ -105,7 +114,7 @@ export function scanMemory({
       const srcMatch = SOURCE_RE.exec(line);
       if (srcMatch && existsSync(path.join(repo, ".git"))) {
         const [, sourcePath, commit] = srcMatch;
-        const staleReason = checkGitStale(repo, sourcePath, commit);
+        const staleReason = checkGitStale(repo, sourcePath, commit, run);
         if (staleReason) {
           findings.push({
             code: "stale_source",
@@ -214,7 +223,7 @@ export function scanMemory({
     ok: status === "healthy",
     status,
     checked_at: nowDate.toISOString(),
-    files_scanned: roleFiles.length + projectFiles.length + orgFiles.length,
+    files_scanned,
     summary: {
       total_findings: findings.length,
       conflicts: conflicts.length,

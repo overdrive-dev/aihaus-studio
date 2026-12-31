@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { hostLimits } from "../src/runtime/host-limits.mjs";
+import { scanMemory } from "../src/runtime/memory-prune.mjs";
 import { optimizerReport } from "../src/runtime/optimizer-report.mjs";
 import { readJson, writeJsonAtomic } from "../src/runtime/state-file.mjs";
 import { collectTelemetry, countHeavy } from "../src/runtime/telemetry.mjs";
@@ -467,6 +468,13 @@ test("estado corrompido é arquivado só ao persistir e acorda o Vigia", (t) => 
     assert.equal(existsSync(stateFile + ".corrupt-" + ms), !dryRun);
   }
   assert.equal(readJson(stateFile).last_alerts[0].rule_id, "state_corrupt");
+  const input = clean();
+  bot(input, "test", [agent("old", 31)]);
+  runWatchdog({ stateFile, observed: observe(input), now: iso(-15) });
+  const [retained, current] = readJson(stateFile).last_alerts;
+  assert.equal(retained.rule_id, "state_corrupt");
+  assert.equal(retained.emitted_at, iso(0));
+  assert.equal(current.rule_id, "worker_silent");
 });
 
 test("CLI precheck, cooldown por turno, privacidade e opções inválidas", (t) => {
@@ -512,9 +520,14 @@ test("falhas e decisões alertam uma vez por ocorrência, mesmo após 60 minutos
   input.reads.one = { result: { entries: [{ role: "assistant", text: "Aprova?" }] } };
   const run = (elapsed) => runWatchdog({ stateFile, observed: collectTelemetry({ input, now: () => ago(-elapsed) }) });
   assert.deepEqual(rules(run(0)), ["agent_failed", "worker_silent", "decision_candidate"]);
-  input.worktrees.result.worktrees[0].agents.push(agent("three", 30));
-  assert.deepEqual(rules(run(15)), ["worker_silent"]);
-  assert.deepEqual(readJson(stateFile).last_alerts.map((a) => a.rule_id), ["agent_failed", "decision_candidate", "worker_silent"]);
+  for (const elapsed of [15, 30, 45]) {
+    input.worktrees.result.worktrees[0].agents.push(agent("new" + elapsed, 30));
+    assert.deepEqual(rules(run(elapsed)), ["worker_silent"]);
+    const { last_alerts, last_checked_at } = readJson(stateFile);
+    assert.deepEqual(last_alerts.map((a) => a.rule_id), ["agent_failed", "decision_candidate", "worker_silent"]);
+    assert.deepEqual(last_alerts.filter((a) => !a.emitted_at || a.emitted_at === last_checked_at)
+      .map((a) => a.target_id), ["new" + elapsed]);
+  }
   assert.deepEqual(rules(run(61)), ["worker_silent"]);
   assert.deepEqual(readJson(stateFile).last_alerts.map((a) => a.rule_id), ["worker_silent"]);
   mainAgent.stateStartedAt++;
@@ -528,13 +541,19 @@ test("sem coleta, alerta manual resolvido pode reaparecer dentro do cooldown", (
   writeJsonAtomic(stateFile, snapshot);
   const run = () => runWatchdog({ stateFile, now: iso(0) });
   assert.deepEqual(rules(run()), ["ghost_doing"]);
+  assert.deepEqual(readJson(stateFile).last_alerts.map((a) => a.rule_id), ["ghost_doing"]);
   assert.equal(run().suppressed_count, 1);
   const saved = readJson(stateFile);
-  assert.equal("last_alerts" in saved, false);
+  assert.deepEqual(saved.last_alerts, []);
+  assert.equal("observed" in saved, false);
   writeJsonAtomic(stateFile, { ...saved, hygiene_watch: {} });
   assert.equal(run().alert_count, 0);
   writeJsonAtomic(stateFile, { ...readJson(stateFile), ...snapshot });
   assert.deepEqual(rules(run()), ["ghost_doing"]);
+  const worktrees = [{ run_id: "run", run_status: "done", exists: true, path: "SENTINELA" }];
+  writeJsonAtomic(stateFile, { hygiene_watch: { worktrees } });
+  assert.deepEqual(rules(run()), ["orphan_worktree"]);
+  assert.doesNotMatch(JSON.stringify(readJson(stateFile).last_alerts), /SENTINELA/);
 });
 
 test("BOM, campos de tipo errado e projeto inválido preservam os sinais válidos", (t) => {
@@ -631,11 +650,11 @@ test("perfil sem repositório é opcional, aceita ID local e alerta cada recusa 
   const profile = { organizations: [{ projects }] };
   assert.equal(check(input, profile).observed.sources.disk, undefined);
   const id = "Área um/sub";
-  projects.push({ id, repo_path: "." }, { id: "bad", repo_path: 4 }, { id: "", repo_path: "." });
+  projects.push({ id, repo_path: "." }, { id: "bad", repo_path: 4 }, { id: "", repo_path: "." }, { id: "bad", repo_path: null });
   input.disks = { [id]: 1 };
   const result = check(input, profile);
-  assert.deepEqual(rules(result), ["invalid_project", "invalid_project", "disk_low"]);
-  assert.deepEqual(result.alerts.map((a) => a.target_id), ["org-0-project-2", "org-0-project-3", id]);
+  assert.deepEqual(rules(result), ["invalid_project", "invalid_project", "invalid_project", "disk_low"]);
+  assert.deepEqual(result.alerts.map((a) => a.target_id), ["org-0-project-2", "org-0-project-3", "org-0-project-4", id]);
 });
 
 test("read_limit marca sucesso antes de três falhas e CPU alta sem hold entra no histórico", (t) => {
@@ -655,6 +674,192 @@ test("read_limit marca sucesso antes de três falhas e CPU alta sem hold entra n
   run();
   run();
   assert.deepEqual(rules(run()), ["collector_degraded"]);
+});
+
+function savedReport(watchdogFile, state, options = {}) {
+  writeJsonAtomic(watchdogFile, { last_checked_at: iso(0), observed: observe(clean()), ...state });
+  return optimizerReport({ profile: {}, watchdogFile, now: () => ms, collect: () => observe(clean()), ...options });
+}
+
+test("Otimizador distingue fontes opcionais e falhas reais, inclusive com o mesmo código", (t) => {
+  const { stateFile } = files(t);
+  for (const [key, status, code, expected] of [
+    ["docker", "unavailable", "ENOENT", "healthy"], ["docker", "unavailable", "read_failed", "healthy"],
+    ["docker", "unavailable", "invalid_json", "degraded"], ["docker", "unavailable", "ETIMEDOUT", "degraded"],
+    ["reads", "partial", "read_limit", "healthy"], ["reads", "partial", "read_failed", "degraded"],
+    ["workers", "partial", "read_limit", "degraded"], ["orca", "unavailable", "ENOENT", "degraded"],
+    ["items", "timeout", "ETIMEDOUT", "degraded"],
+  ]) {
+    const observed = observe(clean());
+    observed.sources[key] = { status, code };
+    const report = savedReport(stateFile, { observed });
+    assert.deepEqual(report.sources[key], { status, code });
+    assert.equal(report.status, expected, key + "/" + code);
+  }
+});
+
+test("silêncio do worker é medido na coleta, inclusive com ferramenta ativa", (t) => {
+  const { stateFile } = files(t);
+  const input = clean();
+  bot(input, "test", [agent("active", 12), agent("busy", 39, { toolName: "tool" }),
+    agent("late", 25), agent("late-busy", 50, { toolName: "tool" })]);
+  for (const age of [0, 15, 20]) {
+    const report = savedReport(stateFile, { observed: observe(input) }, { now: () => ago(-age) });
+    assert.deepEqual(report.silent_waits.map((a) => a.target_id), ["late", "late-busy"]);
+  }
+});
+
+test("coleta de leitura não mascara Vigia sem coleta nem datas futuras", (t) => {
+  const { stateFile } = files(t);
+  for (const [collected_at, last_checked_at, expected] of [
+    [iso(45), iso(0), "healthy"], [iso(46), iso(0), "attention"], [undefined, iso(0), "attention"],
+    [iso(-1), iso(0), "degraded"], [iso(0), iso(-1), "degraded"],
+  ]) {
+    const observed = { ...check(clean()).observed, collected_at };
+    const report = savedReport(stateFile, { observed, last_checked_at });
+    assert.equal(report.status, expected);
+    assert.equal(report.bottlenecks.some((a) => a.rule_id === "watcher_stalled"), expected === "attention");
+  }
+});
+
+test("falha conserva data para a diária e só exige atenção até 24 h", (t) => {
+  const { stateFile } = files(t);
+  for (const age of [1440, 1441]) {
+    const input = clean();
+    const mainAgent = { state: "done", outcome: "failure", stateStartedAt: ago(age) };
+    bot(input, "test", [agent("old", age, { state: "done", mainAgent })]);
+    input.reads.old = { result: { entries: [] } };
+    const report = savedReport(stateFile, { observed: observe(input) });
+    assert.deepEqual(report.bottlenecks, [{ rule_id: "agent_failed", target_id: "old", failed_at: ago(age) }]);
+    assert.equal(report.status, age === 1440 ? "attention" : "healthy");
+  }
+});
+
+test("calibração ignora lacuna isolada, limita a janela e calcula p95 pelo posto superior", (t) => {
+  const { stateFile } = files(t);
+  const history = Array.from({ length: 96 }, (_, i) => ({ cpu_percent: i, ram_percent: i }));
+  const report = () => savedReport(stateFile, { observed_history: history });
+  history.unshift({ cpu_percent: 100, heavy_running: 1 });
+  assert.equal(report().calibration.cpu_p95, 91);
+  assert.equal(report().calibration.suggestion, "keep");
+  history[1] = {};
+  assert.equal(report().calibration.samples, 95);
+  assert.equal(report().status, "healthy");
+  history.fill({});
+  assert.equal(report().sources.history.status, "partial");
+  assert.equal(report().status, "degraded");
+});
+
+test("cada motivo de hold preserva held sobre high, só capacity_high calibra a base", (t) => {
+  const { stateFile } = files(t);
+  for (const reason of ["manual", "disk_low", "worktree_limit", "capacity_high"]) {
+    const input = clean();
+    input.samples[1].ram = 85;
+    input.host_state = { jobs: [], holds: [{ id: "h", reason, status: "active", created_at: iso(1),
+      expires_at: iso(-5), waiting: [] }] };
+    const observed = observe(input);
+    assert.equal(observed.host.capacity, "held");
+    const report = savedReport(stateFile, { observed, observed_history: Array(47).fill({ cpu_percent: 40 }) });
+    assert.equal(report.capacity.state, "held");
+    assert.equal(report.status, "attention");
+    runWatchdog({ stateFile, observed });
+    const calibrated = savedReport(stateFile, { observed_history: readJson(stateFile).observed_history });
+    const high = reason === "capacity_high";
+    assert.equal(calibrated.calibration.suggestion, high ? "review_baseline" : "keep", reason);
+    assert.equal(calibrated.calibration.held_percent, high ? 100 : 0);
+    assert.equal(calibrated.status, high ? "attention" : "healthy");
+  }
+});
+
+test("gatilhos isolados de reserva e revisão controlam sugestão e status", (t) => {
+  const { stateFile } = files(t);
+  for (const [cpu_percent, ram_percent, heavy_running, heavy_queued, held, expected] of [
+    [96, 40, 1, 0, false, "reserve_more"], [40, 96, 1, 0, false, "reserve_more"],
+    [96, 96, 0, 0, false, "keep"], [95, 95, 1, 0, false, "keep"],
+    [40, 40, 1, 0, true, "keep"], [40, 40, 0, 0, true, "review_baseline"],
+    [59, 59, 0, 1, false, "reserve_less"], [60, 59, 0, 1, false, "keep"],
+    [59, 60, 0, 1, false, "keep"], [59, 59, 0, 0, false, "keep"],
+  ]) {
+    const row = { cpu_percent, ram_percent, heavy_running, heavy_queued, capacity: held ? "held" : "open", capacity_high: held };
+    const report = savedReport(stateFile, { observed_history: Array(48).fill(row) });
+    assert.equal(report.calibration.suggestion, expected, JSON.stringify(row));
+    assert.equal(report.status, expected === "keep" ? "healthy" : "attention");
+  }
+});
+
+test("saída de worker e holds entram sozinhos em espera silenciosa, com filtro de alvo", (t) => {
+  const { stateFile } = files(t);
+  for (const rule of ["worker_exited", "hold_expired", "hold_recovered"]) {
+    const observed = observe(clean());
+    if (rule === "worker_exited") observed.orca.exited_workers = ["bad/path"];
+    else observed.host.holds = [{ id: "h", status: rule.slice(5), waiting: [{ id: "w" }] }];
+    const report = savedReport(stateFile, { observed });
+    assert.equal(report.status, "attention");
+    assert.deepEqual(report.silent_waits, [{ rule_id: rule, target_id: rule === "worker_exited" ? null : "h/w" }]);
+  }
+});
+
+test("memória vazia e ID alternativo inclusive no alerta de disco", (t) => {
+  const { dir, stateFile } = files(t);
+  const id = "Teste (A)";
+  const profile = { organizations: [{ projects: [{}, { id, repo_path: dir }] }] };
+  const report = savedReport(stateFile, {}, { profile });
+  assert.equal(report.memory[0].status, "empty");
+  assert.equal(report.memory[0].files_scanned, 0);
+  assert.equal(report.status, "healthy");
+  const observed = observe({ ...clean(), disks: { [id]: 1 } }, profile);
+  const low = savedReport(stateFile, { observed }, { profile });
+  assert.equal(low.memory[0].project_id, "org-0-project-1");
+  assert.equal(low.bottlenecks[0].target_id, "org-0-project-1");
+  observed.host.disks[0].project_id = id;
+  assert.equal(savedReport(stateFile, { observed }, { profile }).bottlenecks[0].target_id, "org-0-project-1");
+});
+
+test("Git na verificação de memória tem prazo e diretório seguro no Windows", (t) => {
+  const { dir } = files(t);
+  const roles = path.join(dir, ".aihaus/memory/roles");
+  mkdirSync(roles, { recursive: true });
+  mkdirSync(path.join(dir, ".git"));
+  writeFileSync(path.join(dir, "a"), "");
+  writeFileSync(path.join(roles, "a.md"), "source: a@abc1234");
+  let calls = 0;
+  scanMemory({ repoDir: dir, run(command, args, options) {
+    calls++;
+    assert.equal(command, "git");
+    assert.deepEqual(args.slice(0, 2), ["-C", dir]);
+    assert.ok(options.timeout > 0);
+    if (process.platform === "win32") assert.equal(options.cwd, path.dirname(process.execPath));
+    return { status: 0, stdout: "" };
+  } });
+  assert.equal(calls, 1);
+});
+
+test("teto de 256 KiB por memória ou spec mantém os demais arquivos", (t) => {
+  const { dir, stateFile } = files(t);
+  const roles = path.join(dir, ".aihaus/memory/roles");
+  const specDir = path.join(dir, "specs");
+  mkdirSync(roles, { recursive: true });
+  mkdirSync(specDir);
+  const profile = { organizations: [{ projects: [{ id: "test", repo_path: dir }] }] };
+  const report = () => savedReport(stateFile, {}, { profile, specDir });
+  const exact = "á".repeat(128 * 1024);
+  writeFileSync(path.join(roles, "a.md"), exact);
+  assert.equal(report().status, "healthy");
+  writeFileSync(path.join(roles, "a.md"), "expira: 2000-01-01");
+  assert.equal(report().status, "attention");
+  writeFileSync(path.join(roles, "a.md"), "ok");
+  writeFileSync(path.join(specDir, "a.md"), exact);
+  assert.equal(report().status, "attention");
+  for (const [key, folder] of [["specs", specDir], ["memory", roles]]) {
+    writeFileSync(path.join(folder, "SENTINELA.md"), exact + "x");
+    const result = report();
+    assert.equal(result.sources[key].status, "partial");
+    assert.equal(result.status, "degraded");
+    assert.equal(result.memory[0].files_scanned, 1);
+    assert.equal(result.specs.checked, 1);
+    assert.doesNotMatch(JSON.stringify(result), /SENTINELA|watch test/);
+    rmSync(path.join(folder, "SENTINELA.md"));
+  }
 });
 
 test("Otimizador reaproveita até 20 min, não duplica falha e acusa Vigia parado após 45 min", (t) => {
@@ -702,7 +907,7 @@ test("Otimizador calcula p95 e sugere sem aplicar, com pelo menos 48 amostras", 
   assert.equal(report().suggestion, "keep");
   history.push({ ...row, cpu_percent: 95, heavy_running: 1, queue_wait_minutes: 30 });
   assert.deepEqual(report(), { samples: 48, cpu_p95: 40, ram_p95: 50, queue_wait_p95_min: 3, held_percent: 0, suggestion: "reserve_less" });
-  history[0].capacity = "held";
+  Object.assign(history[0], { capacity: "held", capacity_high: true });
   assert.equal(report().suggestion, "review_baseline");
   assert.equal(report().held_percent, 100 / 48);
   history.at(-1).ram_percent = 96;
@@ -712,6 +917,7 @@ test("Otimizador calcula p95 e sugere sem aplicar, com pelo menos 48 amostras", 
   for (const r of history) r.ram_percent = null;
   history.push({ ...history[1] });
   history[0].capacity = "open";
+  history[0].capacity_high = false;
   assert.equal(report().ram_p95, null);
   assert.equal(report().suggestion, "keep");
   assert.deepEqual(profile, { host_limits: { max_ram_percent: 90 } });
@@ -761,6 +967,7 @@ test("CLI optimizer-report só grava saída nova separada, inclusive com alias d
   const memory = path.join(dir, ".aihaus/memory");
   mkdirSync(memory, { recursive: true });
   const link = path.join(dir, "alias");
+  mkdirSync(path.join(dir, "core"));
   symlinkSync(memory, link, process.platform === "win32" ? "junction" : "dir");
   writeJsonAtomic(profile, { host_limits: { state_file: "private.json" } });
   const now = new Date().toISOString();
@@ -782,9 +989,14 @@ test("CLI optimizer-report só grava saída nova separada, inclusive com alias d
   assert.deepEqual(hashes(), before);
   assert.equal(existsSync(host), false);
   assert.equal(cli(0, "--out", out, "--summary"), readJson(out).summary_line);
-  cli(2, "--out", out);
+  for (const target of [out, path.join(dir, "core", "new.json"), "//example.invalid/share/new.json"]) {
+    assert.equal(JSON.parse(cli(2, "--out", target)).error, "invalid_output");
+  }
   assert.match(cli(3, "--summary", "--spec-dir", path.join(dir, "missing")), /^degraded [^\r\n]+$/);
-  cli(2, "--unknown");
+  assert.equal(JSON.parse(cli(2, "--unknown")).error, "invalid_options");
+  assert.equal(JSON.parse(cli(2, "--state-file", profile)).error, "invalid_inputs");
+  writeJsonAtomic(stateFile, { last_checked_at: now, observed, hygiene_watch: { tasks: [{ id: "t", status: "doing" }] } });
+  assert.match(cli(3, "--summary"), /^attention /);
 });
 
 test("relatório em leitura coleta sem alterar fila nem consumir cooldown e mantém falha parcial visível", (t) => {

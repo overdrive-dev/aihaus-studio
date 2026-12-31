@@ -296,6 +296,9 @@ function collectHost({ input, stateFile, dryRun, limits, sources, orca, first, c
   return host;
 }
 
+export const projectId = (value) => typeof value === "string" && /^[\p{L}\d_.-][\p{L}\p{M}\d_./ -]*$/u.test(value) &&
+  !value.split("/").some((s) => s === "." || s === "..") ? value : null;
+
 export function profileProjects(profile) {
   const projects = [];
   const rejected = [];
@@ -307,7 +310,7 @@ export function profileProjects(profile) {
       if (!label(project?.id) || !project.id.trim() || typeof project.repo_path !== "string" || !project.repo_path.trim() ||
           [project.min_free_gb, project.max_worktrees].some((v) => v !== undefined && !(Number.isSafeInteger(v) && v > 0))) {
         rejected.push(`org-${i}-project-${j}`);
-      } else projects.push(project);
+      } else projects.push({ ...project, report_id: projectId(project.id) ?? `org-${i}-project-${j}` });
     }
   }
   return { projects, rejected };
@@ -362,7 +365,7 @@ export function collectTelemetry({
     if (previous && previous.min_free_gb >= (project.min_free_gb ?? 10)) continue;
     const disk = checkWorktreeCapacity({ worktreePath: project.repo_path, config: project,
       statfs: input ? () => ({ bavail: BigInt(input.disks?.[project.id]), bsize: 1n }) : statfs });
-    volumes.set(volume, { project_id: project.id, free_bytes: disk.free_bytes, min_free_gb: disk.min_free_gb, reason: disk.reason ?? null });
+    volumes.set(volume, { project_id: project.report_id, free_bytes: disk.free_bytes, min_free_gb: disk.min_free_gb, reason: disk.reason ?? null });
   }
   const disks = [...volumes.values()];
   if (disks.length) sources.disk ??= { status: disks.every((d) => d.free_bytes !== null) ? "ok" :

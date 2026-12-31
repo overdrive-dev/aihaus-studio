@@ -339,9 +339,10 @@ function observedAlerts(observed, previous, now, invalid) {
       for (const w of h.waiting) alert("hold_" + h.status, h.id + "/" + w.id, { hold_id: h.id, session: w.id }, [h.created_at]);
     }
   }
+  const collected = Date.parse(observed.collected_at);
   for (const a of orca.agents ?? []) {
-    if (a.failed_at !== null) alert("agent_failed", a.id, { bot: a.bot }, [a.failed_at]);
-    if (a.state === "working" && !a.monitoring && now - a.updated_at >= limits.worker_silent_minutes * (a.busy ? 2 : 1) * 60000) {
+    if (a.failed_at !== null) alert("agent_failed", a.id, { bot: a.bot, failed_at: a.failed_at }, [a.failed_at]);
+    if (a.state === "working" && !a.monitoring && collected - a.updated_at >= limits.worker_silent_minutes * (a.busy ? 2 : 1) * 60000) {
       alert("worker_silent", a.id, { bot: a.bot, updated_at: a.updated_at });
     }
   }
@@ -360,22 +361,25 @@ function observedAlerts(observed, previous, now, invalid) {
 }
 
 const once = (rule) => rule === "agent_failed" || rule === "decision_candidate";
+// Outra corrupção deve poder alertar mesmo após a primeira recuperação.
+const retained = (rule) => once(rule) || rule === "state_corrupt";
 
 function recentAlerts(state, alerts, nowMs) {
   const recent = [];
   for (const a of state.last_alerts ?? []) {
-    if (!once(a.rule_id)) continue;
+    if (!retained(a.rule_id)) continue;
     const emitted_at = a.emitted_at ?? state.alert_history?.[a.rule_id + "/" + a.target_id]?.emitted_at;
     if (nowMs - Date.parse(emitted_at) < 3600000) recent.push({ ...a, emitted_at });
   }
-  const current = alerts.length ? alerts : (state.last_alerts ?? []).filter((a) => !once(a.rule_id));
-  return [...recent, ...current.map((a) => once(a.rule_id) ? { ...a, emitted_at: new Date(nowMs).toISOString() } : a)];
+  const current = alerts.length ? alerts : (state.last_alerts ?? []).filter((a) => !retained(a.rule_id));
+  return [...recent, ...current.map((a) => retained(a.rule_id) ? { ...a, emitted_at: new Date(nowMs).toISOString() } : a)];
 }
 
 function compact({ collected_at, host, orca }) {
   const { cpu_percent, cpu_window_seconds, ram_percent, capacity, heavy_running, heavy_queued,
     queue_wait_minutes, heavy_observed, containers_running } = host;
-  return { collected_at, cpu_percent, cpu_window_seconds, ram_percent, capacity, heavy_running, heavy_queued,
+  const capacity_high = host.holds?.some((h) => h.status === "active" && h.reason === "capacity_high") ?? false;
+  return { collected_at, cpu_percent, cpu_window_seconds, ram_percent, capacity, capacity_high, heavy_running, heavy_queued,
     queue_wait_minutes, heavy_observed, containers_running, workers_active: orca.workers_active };
 }
 
@@ -434,9 +438,9 @@ export function runWatchdog({
       if (observed) {
         data.observed = observed;
         data.observed_history = [...(state.observed_history ?? []).slice(-95), compact(observed)];
-        data.last_alerts = recentAlerts(state, alerts, nowMs);
       }
-      writeJsonAtomic(absState, { ...data, alert_history: nextHistory, capacity_alert_history: capRes.nextHistory,
+      const last_alerts = (observed ? recentAlerts(state, alerts, nowMs) : alerts).map(({ path, ...alert }) => alert);
+      writeJsonAtomic(absState, { ...data, last_alerts, alert_history: nextHistory, capacity_alert_history: capRes.nextHistory,
         last_checked_at: checked_at });
     }
     const degraded = observed && Object.entries(observed.sources).some(([name, s]) =>
