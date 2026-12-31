@@ -79,6 +79,7 @@ node bin/aihaus-studio.mjs observability-validate --config config.json # Watcher
 node bin/aihaus-studio.mjs model-resolve --hierarchy ~/.aihaus-agency/model-hierarchy.json --role dev --input state.json
 node bin/aihaus-studio.mjs memory-prune --repo <repo> [--org-dir <org>] [--core-dir <core>]
 node bin/aihaus-studio.mjs watchdog --state-file state.json --dry-run [--precheck] # --precheck: exit 0 = acordar LLM, 1 = silêncio
+node bin/aihaus-studio.mjs watchdog --collect --profile "<perfil.json>" --state-file "<privado>/watchdog-state.json" --precheck
 node bin/aihaus-studio.mjs watchdog --worktree "<pasta-pai>" --repo "<repo>" --config config.json # antes de criar
 node bin/aihaus-studio.mjs watchdog --worktree "<wt>" --config config.json # antes de instalar, compilar ou testar em carga
 node bin/aihaus-studio.mjs watchdog --worktree "<wt>" --profile "<perfil.json>" --config config.json --reserve worker
@@ -92,9 +93,11 @@ node bin/aihaus-studio.mjs p02 --repo <repo> --worktree <wt> --run-id <id> --inp
 node bin/aihaus-studio.mjs kanban <init|create|move|list|next> --repo <repo>
 node bin/aihaus-studio.mjs doctor --dir ~/.aihaus-agency/compiled-icm
 
-# Testes locais e no CI (5 suítes: studio, flowchart, vault, runtime, host)
+# Testes locais e no CI (6 suítes: studio, flowchart, vault, runtime, host, telemetry)
 node --run test
 ```
+
+Agende a [coleta do Vigia](docs/ROUTINES-AND-GOVERNANCE.md#coleta-do-vigia) uma vez por host. Ela mede o host e consulta o Orca local sem IA. Use `--dry-run` para inspecionar as fontes sem alterar os estados. O agente acordado lê `last_alerts`. Os Vigias de projeto continuam sem `--collect`.
 
 > Os testes opcionais de paridade com o antigo `aihaus-factory` em `tests/studio.test.mjs` são ignorados automaticamente em clones standalone.
 
