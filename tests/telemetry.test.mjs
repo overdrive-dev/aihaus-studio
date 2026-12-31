@@ -292,6 +292,107 @@ test("ociosas por idade, conjunto e teto do repositório, excluindo principais, 
   assert.deepEqual(rules(check(input, profile)), ["idle_worktrees"]);
 });
 
+function idleRounds(t) {
+  const { stateFile } = files(t);
+  const input = clean();
+  const trees = input.worktrees.result.worktrees;
+  const tree = (worktreeId, repoId = worktreeId) => ({ workspaceKind: "git", repoId, worktreeId,
+    isMainWorktree: false, isPinned: false, isArchived: false, lastActivityAt: ago(360), agents: [] });
+  trees.push(tree("a"), tree("b"), tree("c"));
+  const run = (elapsed, dryRun = false, profile) => runWatchdog({ stateFile, dryRun,
+    observed: collectTelemetry({ input, profile, now: () => ago(-elapsed) }) });
+  const notified = (elapsed, dryRun) => run(elapsed, dryRun).alerts.find((a) => a.rule_id === "idle_worktrees")
+    ?.worktrees.map((w) => w.repo_id) ?? [];
+  return { stateFile, input, trees, tree, run, notified };
+}
+
+test("idle_worktrees conta todas as ociosas e renova cada aviso em 24 h desde a emissão real", (t) => {
+  const { stateFile, trees, tree, notified } = idleRounds(t);
+  assert.deepEqual(notified(0), ["a", "b", "c"]);
+  assert.deepEqual(notified(61), []);
+  trees.push(tree("d"));
+  const saved = readJson(stateFile);
+  assert.deepEqual(notified(65, true), ["d"]);
+  assert.deepEqual(readJson(stateFile), saved);
+  assert.deepEqual(notified(70), ["d"]);
+  trees[0].lastActivityAt++;
+  assert.deepEqual(notified(75), ["a"]);
+  assert.deepEqual(notified(1439), []);
+  assert.deepEqual(notified(1440), ["b", "c"]);
+  assert.deepEqual(notified(1511), ["d"]);
+  assert.deepEqual(notified(1515), ["a"]);
+});
+
+test("idle_worktrees avisa pasta nova dentro da hora e a primeira passagem ao teto por par", (t) => {
+  const { stateFile, trees, tree, notified } = idleRounds(t);
+  assert.deepEqual(notified(0), ["a", "b", "c"]);
+  trees.push(tree("d"));
+  assert.deepEqual(notified(5), ["d"]);
+  assert.deepEqual(readJson(stateFile).last_alerts.map((a) => a.emitted_at), [iso(0), iso(-5)]);
+  const extras = [1, 2, 3].map((n) => ({ ...tree("extra" + n, "a"), isPinned: true }));
+  trees.push(...extras);
+  assert.deepEqual(notified(10), ["a"]);
+  trees.pop();
+  assert.deepEqual(notified(20), []);
+  trees.push(extras[2]);
+  assert.deepEqual(notified(80), []);
+  assert.deepEqual(notified(1440), ["b", "c"]);
+  assert.deepEqual(notified(1450), ["a", "d"]);
+});
+
+test("idle_worktrees preserva histórico em falha ou leitura parcial e remove saídas e atividade confirmadas", (t) => {
+  const { stateFile, input, trees, notified } = idleRounds(t);
+  assert.deepEqual(notified(0), ["a", "b", "c"]);
+  const history = readJson(stateFile).idle_worktree_history;
+  const listing = input.worktrees;
+  delete input.worktrees;
+  assert.deepEqual(notified(10), []);
+  assert.deepEqual(readJson(stateFile).idle_worktree_history, history);
+  input.worktrees = listing;
+  listing.result.truncated = true;
+  const removed = trees.pop();
+  assert.deepEqual(notified(20), []);
+  assert.deepEqual(readJson(stateFile).idle_worktree_history, history);
+  listing.result.truncated = false;
+  trees.push(removed);
+  trees[1].isPinned = true;
+  assert.deepEqual(notified(30), []);
+  trees[1].isPinned = false;
+  assert.deepEqual(notified(61), []);
+  trees.pop();
+  trees[0].lastActivityAt = ms;
+  assert.deepEqual(notified(65), []);
+  assert.equal(Object.keys(readJson(stateFile).idle_worktree_history).length, 1);
+  trees.push(removed);
+  assert.deepEqual(notified(120), ["a", "c"]);
+});
+
+test("idle_worktrees aceita estado legado e não silencia aviso por histórico inválido", (t) => {
+  const { stateFile, run } = idleRounds(t);
+  run(0);
+  const { idle_worktree_history, ...legacy } = readJson(stateFile);
+  writeJsonAtomic(stateFile, legacy);
+  assert.deepEqual(rules(run(5)), ["idle_worktrees"]);
+  const [id, entry] = Object.entries(idle_worktree_history)[0];
+  for (const invalid of [null, [], { [id]: null }, { [id]: { ...entry, emitted_at: "invalid" } },
+    { [id]: { ...entry, emitted_at: iso(-60) } }, { invalid: entry },
+    { [id]: { ...entry, at_limit: 1 } }, { [id]: { ...entry, last_activity_at: "invalid" } }]) {
+    writeJsonAtomic(stateFile, { ...legacy, idle_worktree_history: invalid });
+    const result = run(10);
+    assert.deepEqual(rules(result), ["idle_worktrees", "state_corrupt"]);
+    assert.equal(result.alerts[0].worktrees.length, 3);
+  }
+});
+
+test("idle_worktrees não altera o intervalo de disk_low", (t) => {
+  const { input, run } = idleRounds(t);
+  const profile = { organizations: [{ projects: [{ id: "p", repo_path: "." }] }] };
+  input.disks = { p: 1 };
+  assert.deepEqual(rules(run(0, false, profile)), ["disk_low", "idle_worktrees"]);
+  assert.deepEqual(rules(run(59, false, profile)), []);
+  assert.deepEqual(rules(run(60, false, profile)), ["disk_low"]);
+});
+
 test("waiting, adiamento, Needs you, janela de decisão, última frase e limite de leituras", () => {
   const input = clean();
   const waiting = { status: "waiting", lastActivityAt: ago(240), title: "SENTINELA" };

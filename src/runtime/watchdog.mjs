@@ -298,7 +298,23 @@ export function sourceDegraded(name, source) {
     !(name === "reads" && source.status === "partial" && source.code === "read_limit");
 }
 
-function observedAlerts(observed, previous, now, invalid) {
+function idleWorktreeHistory(history = {}, observed, now, invalid) {
+  if (!record(history)) { invalid(); return {}; }
+  const source = observed.sources.worktrees;
+  const complete = source?.status === "ok" && source.consulted !== false && Array.isArray(observed.orca.idle_worktrees);
+  const current = observed.orca.worktree_activity ??
+    Object.fromEntries((observed.orca.idle_worktrees ?? []).map((w) => [w.id, w.last_activity_at]));
+  return Object.fromEntries(Object.entries(history).filter(([id, entry]) => {
+    if (!/^[a-f0-9]{64}$/.test(id) || !timestamp(entry?.emitted_at) || Date.parse(entry.emitted_at) > now ||
+        !Number.isSafeInteger(entry.last_activity_at) || entry.last_activity_at < 0 || typeof entry.at_limit !== "boolean") {
+      invalid();
+      return false;
+    }
+    return !complete || current[id] === entry.last_activity_at;
+  }));
+}
+
+function observedAlerts(observed, previous, now, invalid, idleHistory) {
   const { host, orca, limits, sources } = observed;
   const alerts = [];
   function alert(rule_id, target_id, extra = {}, identity = []) {
@@ -355,7 +371,13 @@ function observedAlerts(observed, previous, now, invalid) {
   for (const dispatch of orca.exited_workers ?? []) alert("worker_exited", dispatch);
   const idle = orca.idle_worktrees ?? [];
   if (idle.length >= 3 || idle.some((w) => w.at_limit)) {
-    alert("idle_worktrees", "host", { owner: "Tech Lead", autonomy_action: "p02", worktrees: idle });
+    const worktrees = idle.filter((w) => {
+      const last = idleHistory[w.id];
+      return !last || last.last_activity_at !== w.last_activity_at || (w.at_limit && !last.at_limit) ||
+        now - Date.parse(last.emitted_at) >= 24 * 3600000;
+    });
+    if (worktrees.length) alert("idle_worktrees", "host", { owner: "Tech Lead", autonomy_action: "p02", worktrees },
+      worktrees.map((w) => [w.id, w.last_activity_at, w.at_limit]));
   }
   for (const item of orca.waiting_items ?? []) {
     if (now - item.since >= limits.waiting_item_hours * 3600000) alert("waiting_item", item.id, { bot: item.bot, since: item.since });
@@ -417,10 +439,11 @@ export function runWatchdog({
     }
     const invalid = () => { corrupt = true; };
     const state = observed ? checkedState(data, invalid) : data;
+    const idleHistory = observed && idleWorktreeHistory(state.idle_worktree_history, observed, nowMs, invalid);
     const rawAlerts = [
       ...evaluateFlow(state.flow_watch, nowMs),
       ...evaluateHygiene(state.hygiene_watch),
-      ...(observed ? observedAlerts(observed, state.observed, nowMs, invalid) : []),
+      ...(observed ? observedAlerts(observed, state.observed, nowMs, invalid, idleHistory) : []),
     ];
     if (corrupt) rawAlerts.push({ domain: "watchdog", rule_id: "state_corrupt", target_id: "watchdog",
       autonomy_action: "notify_po_sm", fingerprint: sha256(["state_corrupt"]) });
@@ -438,7 +461,9 @@ export function runWatchdog({
     for (const a of rawAlerts) {
       const key = a.rule_id + "/" + a.target_id;
       const prev = observed ? nextHistory[key] : state.alert_history?.[key];
-      if (prev?.fingerprint === a.fingerprint && (observed || nowMs - parseMs(prev.emitted_at) < cooldownMinutes * 60000)) {
+      // As ociosas já foram filtradas por pasta. O cooldown do host ocultaria novas ocorrências.
+      if (a.rule_id !== "idle_worktrees" && prev?.fingerprint === a.fingerprint &&
+          (observed || nowMs - parseMs(prev.emitted_at) < cooldownMinutes * 60000)) {
         suppressed.push({ ...a, suppressed_by_cooldown: true });
         nextHistory[key] = prev;
       } else {
@@ -451,6 +476,10 @@ export function runWatchdog({
     const checked_at = new Date(nowMs).toISOString();
     if (persist) {
       if (observed) {
+        for (const w of alerts.find((a) => a.rule_id === "idle_worktrees")?.worktrees ?? []) {
+          idleHistory[w.id] = { last_activity_at: w.last_activity_at, at_limit: w.at_limit, emitted_at: checked_at };
+        }
+        data.idle_worktree_history = idleHistory;
         data.observed = observed;
         data.observed_history = [...(state.observed_history ?? []).slice(-95), compact(observed)];
       }

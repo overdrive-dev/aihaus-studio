@@ -95,6 +95,7 @@ function decision(text) {
 function inventory(trees, projects, now, limits, sources) {
   const agents = [];
   const idle = [];
+  const activity = {};
   const repos = new Map();
   const counts = new Map();
   for (const tree of trees) {
@@ -120,15 +121,18 @@ function inventory(trees, projects, now, limits, sources) {
         busy: Boolean(a.toolName || (Array.isArray(a.children) && a.children.some((c) => c?.state === "working"))),
       });
     }
-    if (tree.workspaceKind !== "git" || tree.isMainWorktree !== false || tree.isPinned !== false ||
-        tree.isArchived !== false || tree.agents.some((a) => !a?.state || a.state === "working") ||
-        !time(tree.lastActivityAt) || now - tree.lastActivityAt < limits.idle_worktree_minutes * minute) continue;
-    if (typeof tree.worktreeId !== "string" || !tree.worktreeId || !id(tree.repoId)) { sources.worktrees = partial(); continue; }
+    if (tree.workspaceKind !== "git" || tree.isMainWorktree !== false || !time(tree.lastActivityAt) ||
+        tree.agents.some((a) => !a?.state || a.state === "working")) continue;
     // O ID nativo de worktree inclui o caminho absoluto.
-    idle.push({ id: createHash("sha256").update(tree.worktreeId).digest("hex"), repo_id: tree.repoId,
+    const key = typeof tree.worktreeId === "string" && tree.worktreeId && createHash("sha256").update(tree.worktreeId).digest("hex");
+    // Fixar ou arquivar a pasta não altera o par que já recebeu aviso.
+    if (key) activity[key] = tree.lastActivityAt;
+    if (tree.isPinned !== false || tree.isArchived !== false || now - tree.lastActivityAt < limits.idle_worktree_minutes * minute) continue;
+    if (!key || !id(tree.repoId)) { sources.worktrees = partial(); continue; }
+    idle.push({ id: key, repo_id: tree.repoId,
       last_activity_at: tree.lastActivityAt, at_limit: counts.get(tree.repoId) >= (repos.get(tree.repoId)?.max_worktrees ?? 4) });
   }
-  return { agents, idle_worktrees: idle };
+  return { agents, idle_worktrees: idle, worktree_activity: activity };
 }
 
 function collectOrca({ input, read, command, sources, now, projects, limits, pending, reminders }) {
