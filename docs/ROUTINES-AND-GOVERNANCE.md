@@ -95,5 +95,5 @@ Confira autorização, caminho e SHA do run. Atualize o estado imediatamente ant
 
 ### Ensaio local e isolamento em CI
 
-- **Antes do primeiro disparo remoto**, o SRE valida localmente (dry-run ou agente local equivalente) toda especificação nova ou alterada de pipeline/CI e toda automação nova ou alterada que consuma execução paga em nuvem. O Auditor confere essa validação.
+- **CI gerenciado em nuvem, em qualquer perfil.** Mudanças na especificação ou nos scripts exigem ensaio local antes do primeiro disparo remoto. No Simples bastam sintaxe, scripts extraídos em arquivo e checagens locais. Consulte `core/governance/infra-squad.md` para o alcance por perfil, o tratamento de imagens privadas ou não reproduzíveis e o uso do resultado como prova de merge.
 - **Se o ambiente de CI executa código de PR em modo privilegiado ou com acesso ao daemon de containers**, trocar apenas para um usuário sem privilégios não garante isolamento. O Auditor exige (a) bloqueio explícito do acesso do código ao daemon e ao endpoint de metadados do ambiente ou (b) execução sem modo privilegiado e sem acesso ao daemon.

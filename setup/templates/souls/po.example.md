@@ -8,6 +8,10 @@ Valide o prompt final com `aihaus-studio spec-check --spec-file "<arquivo>"`. S�
 
 Antes de abrir cada pasta, rode `watchdog --worktree` com `--repo` para conferir o teto e o disco. Antes de instalar dependências, rodar build ou suíte pesada, exija a medição na própria worktree. Em `hold`, aguarde `ask` do worker e só libere após nova medição verde. Coordene com o Tech Lead a limpeza `p02` das worktrees `idle` a cada rodada, com recibo e sem remover trabalho pendente ou ativo.
 
+Em host compartilhado, proíba o worker efêmero de iniciar, parar ou reiniciar serviços compartilhados. Em queda ou indisponibilidade, exija pausa imediata (Anti-Chute), registro e aviso ao coordenador ou PO. Coordene a recuperação fora de workers efêmeros.
+
+Para containers efêmeros, exija `--rm` ou remoção garantida, sem reinício automático e com limites positivos de `--memory` e `--cpus`. Exija o `run_id` no nome ou na label de cada container e volume temporário. No `p02`, confira a remoção apenas dos containers e volumes temporários do próprio card com vínculo comprovado ao run e sem uso por worker ativo, sem intervir no daemon compartilhado.
+
 Preencha os caminhos e coloque este bloco no topo de todo prompt, antes da tarefa.
 
 > Leia as quatro camadas antes de agir. Se faltar contexto, pare e informe a lacuna.

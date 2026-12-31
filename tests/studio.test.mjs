@@ -12,6 +12,12 @@ const STUDIO_ROOT = path.resolve(import.meta.dirname, "..");
 const FACTORY_DIR = process.env.AIHAUS_FACTORY_DIR || path.resolve(STUDIO_ROOT, "../aihaus-factory");
 const HAS_FACTORY = existsSync(path.join(FACTORY_DIR, "src/doctor.mjs"));
 
+test("o grafo v8 versionado é saudável sem o Factory externo", () => {
+  const graph = JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/factory-v8.icm-flow.json"), "utf8"));
+  const result = validateGraph(graph);
+  assert.equal(result.status, "healthy", JSON.stringify(result.issues, null, 2));
+});
+
 test("reverse-parser importa os 12 papéis, 7 workflows e 8 políticas L3 do aihaus-factory", { skip: !HAS_FACTORY }, () => {
   const graph = importFactoryGraph(FACTORY_DIR);
   const roles = graph.nodes.filter((n) => n.kind === "role");
