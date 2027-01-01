@@ -28,7 +28,7 @@ Consulte [a configuração de `autonomy_policy`](../setup/SETUP-WITH-LLM.md#pol�
 - Workers efêmeros, inclusive Dev, revisores e Auditor, perguntam ao PO ou SRE que os coordena, nunca ao titular.
 - O Otimizador e os demais bots encaminham dúvidas ao PM Global. Sem ele, recorrem ao PO ou SRE.
 - Em falha crítica de produção, o SRE trata a falha e avisa o PM Global, que avisa o titular imediatamente. Só sem PM Global configurado, PO ou SRE avisa o titular diretamente de imediato. O aviso independe de triagem operacional e não autoriza intervenções. §4 continua exigindo aval.
-- Em falha crítica de produção, o Vigia avisa PM Global e SRE. O PM Global avisa o titular imediatamente. Só ele confirma com `aihaus-studio watchdog --ack <fingerprint> --emitted-at <emitted_at> --by pm_global --state-file <estado>`. Sem confirmação, na primeira rodada a partir de 14 minutos da emissão, o SRE ou, na ausência dele, o PO avisa o titular diretamente. É só aviso, sem perguntas, pedido de decisão ou autorização para agir. A resposta escrita do titular ao aviso direto vale como registro dele só no escopo escrito. Quem recebe confere na origem, registra a referência e informa o PM Global. Dúvidas e §4 continuam pelo PM Global.
+- Em falha crítica de produção, o Vigia avisa PM Global e SRE. O PM Global avisa o titular imediatamente. Só ele confirma com `aihaus-studio watchdog --ack <fingerprint> --emitted-at '<emitted_at>' --by pm_global --state-file <estado>`. Sem confirmação, na primeira rodada a partir de 14 minutos da emissão, o SRE ou, na ausência dele, o PO avisa o titular diretamente. É só aviso, sem perguntas, pedido de decisão ou autorização para agir. A resposta escrita do titular ao aviso direto vale como registro dele só no escopo escrito. Quem recebe confere na origem, registra a referência e informa o PM Global. Dúvidas e §4 continuam pelo PM Global.
 - Só a tarefa dependente espera. A fila continua e a falta de resposta não autoriza a ação. Responder em conversa iniciada pelo titular continua permitido.
 
 ### Medição do Core
@@ -104,14 +104,18 @@ O precheck grava `last_alerts` também por projeto. Leia o arquivo da rodada sem
 Em `capacity_watch.pipelines`, `environment` aceita `prod` e `production` sem distinguir maiúsculas de minúsculas. Encaminhe `pipeline_stage_failed` ao PM Global e ao SRE, inclusive quando o perfil estiver ilegível. Só um perfil válido sem PM Global muda o destino para o PO. Envie ao PM Global o comando preenchido com `fingerprint`, `emitted_at` e o arquivo de estado da rodada. Só ele confirma com o comando abaixo.
 
 ```sh
-aihaus-studio watchdog --ack "<fingerprint>" --emitted-at "<emitted_at>" --by pm_global --state-file "<privado>/watchdog-state.json"
+aihaus-studio watchdog --ack "<fingerprint>" --emitted-at '<emitted_at>' --by pm_global --state-file "<privado>/watchdog-state.json"
 ```
 
-O comando grava `acknowledgement` com a emissão, o papel declarado e a hora sob a trava do Vigia. Repetir o comando preserva a hora. Uma emissão substituída é recusada. A hora pode ter outra representação ISO do mesmo instante. O recibo de envio do Vigia não confirma o recebimento pelo PM Global.
+Copie o texto original de `emitted_at` entre aspas simples. Use a impressão hexadecimal de 64 caracteres e uma data ISO 8601 com fuso, como `'2027-01-01T04:30:37.123Z'`. No PowerShell 7, se `ConvertFrom-Json` converter a hora em data, use `$alerta.emitted_at.ToString('o')` para preservar o instante, as frações de segundo e o fuso. O Vigia recusa horas sem fuso.
+
+O comando grava `acknowledgement` com a emissão, o papel declarado e a hora sob a trava do Vigia. Qualquer emissão conhecida da mesma falha vale, inclusive após uma repetição. O histórico de emissões cobre as últimas 24 h. Confirmar de novo renova a validade por 2 h. O recibo de envio do Vigia não confirma o recebimento pelo PM Global.
 
 Na primeira rodada a partir de 14 minutos da primeira emissão sem confirmação, o Vigia repete o alerta com `direct_notice`. A margem de um minuto cobre a variação da rotina de 15 minutos. Siga a [regra de aviso direto](#fluxo-de-dúvidas). Cada ambiente e etapa do pipeline tem prazo próprio. Trocar de execução sem confirmação mantém o prazo. Após a confirmação, uma execução nova inicia outro prazo.
 
-Por 2 h desde a confirmação, só o aviso direto da mesma execução, ambiente e etapa fica suspenso. PM Global e SRE continuam recebendo alertas na primeira rodada a partir de 20 minutos de cada emissão. Depois de 2 h a confirmação volta a ser exigida. Sem PM Global configurado, permanece a repetição de 20 minutos ao PO.
+Uma tentativa em andamento ou uma ausência da lista não emite alerta nem encerra o prazo. Ele termina com sucesso na mesma etapa e ambiente, confirmação ou 24 h desde a última falha observada.
+
+Por 2 h desde a confirmação, só o aviso direto da mesma execução, ambiente e etapa fica suspenso, mesmo que a falha suma e volte. Sem `execution_id`, uma falha nova igual pode ficar sob a confirmação anterior por até 2 h. PM Global e SRE continuam recebendo alertas na primeira rodada a partir de 20 minutos de cada emissão. Depois de 2 h a confirmação volta a ser exigida. Sem PM Global configurado, permanece a repetição de 20 minutos ao PO.
 
 Arquivo ausente, JSON ilegível, raiz que não seja objeto ou `host_limits` inválido gera `invalid_profile` para o PM Global e, quando conhecidos, PO e Scrum Master do projeto. Se `host_limits.state_file` coincidir com o perfil ou o estado do Vigia, a configuração também é inválida. A coleta usa os padrões, preserva os projetos legíveis e apenas lê a fila. O aviso identifica apenas campos conhecidos. O histórico e `last_alerts` toleram recuo de até um minuto. Descarte apenas os registros malformados ou mais de um minuto no futuro.
 
@@ -144,7 +148,7 @@ Em `organizations[].projects[]`, repita `min_free_gb` e `max_worktrees` da ficha
 
 ### Cobertura do Docker
 
-Acima de 128 containers, inspecione primeiro os ativos e depois os demais, do mais antigo ao mais novo em cada grupo. A ordem é disco, falha de produção e demais alertas. Cada container gera um único aviso. Se houver mais de um motivo, `container_risk` reúne todos em `reasons`. O teto de inspeção e as falhas de leitura do Docker têm contagens consecutivas e intervalos independentes.
+Acima de 128 containers, inspecione primeiro os ativos e depois os demais, do mais antigo ao mais novo em cada grupo. A ordem é disco, falha de produção e demais alertas. Cada container gera um único aviso. Se houver mais de um motivo, `container_risk` reúne todos em `reasons`. Alternar motivos não renova o aviso. Aumento do número de riscos simultâneos (reinício, CPU e memória) gera novo aviso uma vez por nível. O teto de inspeção e as falhas de leitura do Docker têm contagens e intervalos independentes. Uma leitura parcial por outra causa preserva a contagem até uma leitura completa.
 
 O Vigia só executa `docker ps` e `docker inspect` em lote, com até 5 s por chamada. Nunca inicia o Docker. Apenas a label literal `run_id` com valor não vazio identifica um efêmero para os alertas de reinício e limites. A consulta devolve só a presença da marcação. Marcação apenas no nome ou em outra chave não é detectada.
 

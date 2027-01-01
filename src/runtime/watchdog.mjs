@@ -183,50 +183,68 @@ function evaluateHygiene(hygiene) {
 const production = (env) => typeof env === "string" && /^(prod|production)$/i.test(env);
 const pipelineKey = (id) => "pipeline_stage_failed/" + id;
 const clockSkewMs = 60_000;
+const fingerprintOf = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const dayMs = 86400000;
+
+// O PowerShell pode serializar sete casas decimais ou retirar o fuso na exibição.
+function isoInstant(value) {
+  if (typeof value !== "string" ||
+      !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value) ||
+      !Number.isFinite(Date.parse(value))) return false;
+  const date = value.slice(0, 10);
+  return new Date(date).toISOString().startsWith(date);
+}
 
 export function acknowledgeProduction(file, fingerprint, emitted_at, by) {
-  if (typeof file !== "string" || !file.trim() || !/^[a-f0-9]{64}$/.test(fingerprint) ||
-      !timestamp(emitted_at) || by !== "pm_global") {
+  if (typeof file !== "string" || !file.trim() || !fingerprintOf(fingerprint) || by !== "pm_global") {
     throw new Error("Uso: watchdog --ack <fingerprint> --emitted-at <ISO> --by pm_global --state-file <estado.json>");
+  }
+  if (!isoInstant(emitted_at)) {
+    throw new Error("--emitted-at exige ISO 8601 com fuso. Use o texto original, por exemplo '2027-01-01T04:30:37.123Z' ou '2027-01-01T01:30:37.123-03:00'.");
   }
   const stateFile = path.resolve(file);
   return withFileLock(stateFile + ".lock", () => {
     const state = readJson(stateFile);
     const instant = Date.parse(emitted_at);
-    const alert = state.last_alerts?.find((a) => validAlert(a) && a.rule_id === "pipeline_stage_failed" && production(a.environment) &&
+    const alert = Array.isArray(state.last_alerts) && state.last_alerts.find((a) => validAlert(a) && a.rule_id === "pipeline_stage_failed" && production(a.environment) &&
       a.owner === "PM Global" && a.fingerprint === fingerprint && Date.parse(a.emitted_at) === instant);
     const history = state.capacity_alert_history;
-    const entry = alert && (history?.[pipelineKey(fingerprint)] ?? history?.[pipelineKey(alert.target_id)]);
-    if (!entry || entry.fingerprint !== fingerprint || Date.parse(entry.emitted_at) !== instant || instant > Date.now() + clockSkewMs) {
-      throw new Error("Emissão de produção não encontrada ou substituída.");
+    const entry = history?.[pipelineKey(fingerprint)] ?? (alert && history?.[pipelineKey(alert.target_id)]);
+    const known = alert?.emitted_at || (Array.isArray(entry?.emissions) &&
+      entry.emissions.find((date) => isoInstant(date) && Date.parse(date) === instant));
+    if (!known || entry?.fingerprint !== fingerprint || !isoInstant(entry.emitted_at) ||
+        Date.parse(entry.emitted_at) > Date.now() + clockSkewMs || instant > Date.now() + clockSkewMs) {
+      throw new Error("Emissão de produção não encontrada.");
     }
-    if (confirmed(entry, Date.now())) return { ok: true, acknowledgement: entry.acknowledgement };
-    entry.acknowledgement = { fingerprint, emitted_at: entry.emitted_at, by, at: new Date().toISOString() };
+    entry.acknowledgement = { fingerprint, emitted_at: known, by, at: new Date().toISOString() };
     delete entry.pending_since;
-    alert.acknowledgement = entry.acknowledgement;
+    if (alert) alert.acknowledgement = entry.acknowledgement;
     writeJsonAtomic(stateFile, state);
     return { ok: true, acknowledgement: entry.acknowledgement };
   });
 }
 
-function confirmed(entry, now) {
+function validReceipt(entry, now) {
   const ack = entry?.acknowledgement;
-  return ack?.by === "pm_global" && ack.fingerprint === entry.fingerprint && timestamp(ack.at) &&
-    timestamp(ack.emitted_at) && Date.parse(ack.at) >= Date.parse(ack.emitted_at) - clockSkewMs &&
-    Date.parse(ack.at) <= now + clockSkewMs && now - Date.parse(ack.at) < 2 * 3600000;
+  return ack?.by === "pm_global" && ack.fingerprint === entry.fingerprint && isoInstant(ack.at) &&
+    isoInstant(ack.emitted_at) && Date.parse(ack.at) >= Date.parse(ack.emitted_at) - clockSkewMs &&
+    Date.parse(ack.at) <= now + clockSkewMs;
+}
+
+function confirmed(entry, now) {
+  return validReceipt(entry, now) && now - Date.parse(entry.acknowledgement.at) < 2 * 3600000;
 }
 
 function pendingSince(entry) {
   const emitted = Date.parse(entry.emitted_at);
-  return timestamp(entry.pending_since) ? Math.min(Date.parse(entry.pending_since), emitted) : emitted;
+  return isoInstant(entry.pending_since) ? Math.min(Date.parse(entry.pending_since), emitted) : emitted;
 }
 
 function evaluateCapacity(cap, nowMs, prevHistory, productionRoute, lastAlerts) {
-  if (!cap) return { alerts: [], nextHistory: {} };
   const alerts = [];
   const nextHistory = {};
 
-  for (const pool of cap.pools ?? []) {
+  for (const pool of cap?.pools ?? []) {
     const autoAssignees = new Set(pool.auto_queue_assignees ?? ["auto"]);
     const eligibleCount = Array.isArray(pool.queue_items)
       ? pool.queue_items.filter((i) => !i.held && !i.waiting_owner && autoAssignees.has(i.assignee ?? "auto")).length
@@ -262,39 +280,67 @@ function evaluateCapacity(cap, nowMs, prevHistory, productionRoute, lastAlerts) 
     }
   }
 
-  // Uma execução nova pode substituir a anterior antes da rodada de aviso direto.
+  // Tentativas em andamento e lacunas não comprovam resolução.
+  const pipelines = cap?.pipelines ?? [];
+  const scopeOf = (p) => sha256([p.pipeline_id, production(p.environment) ? "prod" : p.environment, p.stage]);
+  const succeeded = new Set(pipelines.filter((p) => p.status === "Succeeded").map(scopeOf));
   const pending = new Map();
-  for (const entry of Object.values(prevHistory)) {
-    if (!entry.scope || entry.acknowledgement) continue;
-    pending.set(entry.scope, Math.min(pending.get(entry.scope) ?? Infinity, pendingSince(entry)));
+  const current = new Set();
+  const history = {};
+  for (const [oldKey, saved] of Object.entries(prevHistory)) {
+    if (!oldKey.startsWith(pipelineKey(""))) continue;
+    let key = oldKey;
+    const entry = { ...saved };
+    // O histórico por pipeline não guardava a etapa. Confira a impressão
+    // anterior até quando a primeira leitura da migração já é uma tentativa.
+    if (!entry.scope) {
+      const prior = Array.isArray(lastAlerts) && lastAlerts.findLast((a) => validAlert(a) &&
+        a.rule_id === "pipeline_stage_failed" && pipelineKey(a.target_id) === key && a.fingerprint === entry.fingerprint);
+      if (prior) entry.legacy = { environment: prior.environment, execution_id: prior.execution_id ?? "" };
+      for (const pipe of pipelines) {
+        if (pipelineKey(pipe.pipeline_id) !== key) continue;
+        const env = production(pipe.environment) ? "prod" : pipe.environment;
+        const before = entry.legacy?.environment;
+        if (before && (production(before) ? "prod" : before) !== env) continue;
+        const identity = [pipe.pipeline_id, pipe.stage, entry.legacy?.execution_id ?? pipe.execution_id ?? ""];
+        if (sha256(identity) !== entry.fingerprint) continue;
+        entry.scope = scopeOf(pipe);
+        if (env !== "prod") entry.fingerprint = sha256([...identity, env]);
+        key = pipelineKey(entry.fingerprint);
+        delete entry.legacy;
+        break;
+      }
+    }
+    if (!validReceipt(entry, nowMs)) delete entry.acknowledgement;
+    if (!productionRoute.recipients) delete entry.emissions;
+    const seen = isoInstant(entry.last_failed_at) ? Date.parse(entry.last_failed_at) : Date.parse(entry.emitted_at);
+    if (!confirmed(entry, nowMs) && (succeeded.has(entry.scope) || seen > nowMs + clockSkewMs || nowMs - seen >= dayMs)) continue;
+    history[key] = entry;
+    if (entry.scope && !entry.acknowledgement) {
+      pending.set(entry.scope, Math.min(pending.get(entry.scope) ?? Infinity, pendingSince(entry)));
+    }
   }
-  for (const pipe of cap.pipelines ?? []) {
+  const checked = new Date(nowMs).toISOString();
+  for (const pipe of pipelines) {
     if (pipe.status === "Failed") {
       const prod = production(pipe.environment);
       const env = prod ? "prod" : pipe.environment;
-      const scope = sha256([pipe.pipeline_id, env, pipe.stage]);
+      const scope = scopeOf(pipe);
+      current.add(scope);
       const identity = [pipe.pipeline_id, pipe.stage, pipe.execution_id ?? ""];
       // Preserve as impressões de produção já enviadas ao PM Global.
       const fp = sha256(prod ? identity : [...identity, env]);
       const key = pipelineKey(fp);
       if (nextHistory[key]) continue;
-      // No estado antigo a etapa só está na impressão e o ambiente, no aviso.
-      const legacy = prevHistory[pipelineKey(pipe.pipeline_id)];
-      const prior = legacy && Array.isArray(lastAlerts) && lastAlerts.findLast((a) => validAlert(a) &&
-        a.rule_id === "pipeline_stage_failed" && a.target_id === pipe.pipeline_id && a.fingerprint === legacy.fingerprint);
-      const sameEnv = !prior || (production(prior.environment) ? "prod" : prior.environment) === env;
-      const prev = prevHistory[key] ?? (sameEnv && legacy?.fingerprint === sha256(identity) ? legacy : null);
-      if (prior && prod && sameEnv && !legacy.acknowledgement &&
-          legacy.fingerprint === sha256([pipe.pipeline_id, pipe.stage, prior.execution_id ?? ""])) {
-        pending.set(scope, pendingSince(legacy));
-      }
+      const prev = history[key];
       const acknowledged = confirmed(prev, nowMs);
       const last = prev ? Date.parse(prev.emitted_at) : null;
       const since = prev ? pendingSince(prev) : pending.get(scope);
-      const overdue = prod && productionRoute.recipients && !acknowledged && nowMs - since >= 14 * 60_000;
+      const overdue = prod && productionRoute.recipients && !acknowledged && nowMs - since >= 14 * 60_000 &&
+        (!prev?.direct_notice || nowMs - last >= 14 * 60_000);
       const inCooldown = last !== null && nowMs - last < 20 * 60_000 && !overdue;
       if (inCooldown) {
-        nextHistory[key] = { ...prev, fingerprint: fp, scope };
+        nextHistory[key] = { ...prev, fingerprint: fp, scope, last_failed_at: checked };
       } else {
         alerts.push({
           domain: "capacity",
@@ -307,12 +353,24 @@ function evaluateCapacity(cap, nowMs, prevHistory, productionRoute, lastAlerts) 
           ...(overdue && { direct_notice: "SRE ou, na ausência dele, PO avisa o titular diretamente. É só aviso, sem pedir decisão nem autorizar ação." }),
           fingerprint: fp,
         });
-        nextHistory[key] = { fingerprint: fp, scope, count: 1, emitted_at: new Date(nowMs).toISOString(),
+        nextHistory[key] = { fingerprint: fp, scope, count: 1, emitted_at: checked, last_failed_at: checked,
+          ...(overdue && { direct_notice: true }),
           ...(acknowledged && { acknowledgement: prev.acknowledgement }),
-          ...(prod && !acknowledged && !overdue && productionRoute.recipients && Number.isFinite(since) &&
+          ...(prod && !acknowledged && productionRoute.recipients && Number.isFinite(since) &&
             { pending_since: new Date(since).toISOString() }) };
       }
+      if (prod && productionRoute.recipients) {
+        // Até 24 h de emissões conhecidas, inclusive as anteriores à migração.
+        const dates = Array.isArray(prev?.emissions) ? prev.emissions : [];
+        const entry = nextHistory[key];
+        entry.emissions = [...new Set([...dates, prev?.emitted_at, entry.emitted_at].filter((date) =>
+          isoInstant(date) && Date.parse(date) <= nowMs + clockSkewMs && nowMs - Date.parse(date) < dayMs))].slice(-104);
+      } else delete nextHistory[key].emissions;
     }
+  }
+  for (const [key, entry] of Object.entries(history)) {
+    if (nextHistory[key]) continue;
+    if (confirmed(entry, nowMs) || (!entry.acknowledgement && !current.has(entry.scope))) nextHistory[key] = entry;
   }
   return { alerts, nextHistory };
 }
@@ -321,7 +379,8 @@ const record = (value) => value !== null && typeof value === "object" && !Array.
 const timestamp = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
 const validAlert = (a) => record(a) && typeof a.rule_id === "string" && a.rule_id.length > 0 &&
   ((typeof a.target_id === "string" && a.target_id.length > 0) || Number.isSafeInteger(a.target_id)) &&
-  (a.emitted_at == null || timestamp(a.emitted_at)) && (a.bot == null || typeof a.bot === "string");
+  (a.emitted_at === undefined || isoInstant(a.emitted_at)) && (a.fingerprint === undefined || fingerprintOf(a.fingerprint)) &&
+  (a.bot == null || typeof a.bot === "string");
 
 // Os caminhos do validador podem conter chaves arbitrárias fornecidas pelo perfil.
 function profileField(field) {
@@ -362,7 +421,7 @@ function checkedState(data, invalid, now, observed) {
     if (data[key] === undefined) continue;
     if (!record(data[key])) { invalid(); delete copy[key]; continue; }
     copy[key] = Object.fromEntries(Object.entries(data[key]).filter(([, entry]) => {
-      const valid = timestamp(entry?.emitted_at) && Date.parse(entry.emitted_at) <= now + clockSkewMs && typeof entry?.fingerprint === "string";
+      const valid = isoInstant(entry?.emitted_at) && Date.parse(entry.emitted_at) <= now + clockSkewMs && fingerprintOf(entry?.fingerprint);
       if (!valid) invalid();
       return valid;
     }));
@@ -392,7 +451,7 @@ function idleWorktreeHistory(history = {}, observed, now, invalid) {
   const current = observed.orca.worktree_activity ??
     Object.fromEntries((observed.orca.idle_worktrees ?? []).map((w) => [w.id, w.last_activity_at]));
   return Object.fromEntries(Object.entries(history).filter(([id, entry]) => {
-    if (!/^[a-f0-9]{64}$/.test(id) || !timestamp(entry?.emitted_at) || Date.parse(entry.emitted_at) > now + clockSkewMs ||
+    if (!/^[a-f0-9]{64}$/.test(id) || !isoInstant(entry?.emitted_at) || Date.parse(entry.emitted_at) > now + clockSkewMs ||
         !Number.isSafeInteger(entry.last_activity_at) || entry.last_activity_at < 0 || typeof entry.at_limit !== "boolean") {
       invalid();
       return false;
@@ -426,16 +485,31 @@ function observedAlerts(observed, previous, now, invalid, idleHistory, recurring
     }
     if (source.consulted === false) continue;
     const ok = !sourceDegraded(name, source);
+    const limit = name === "docker" && (source.code === "container_limit" ||
+      host.containers?.inspected + host.containers?.skipped > 128);
+    const failed = !ok && source.code !== "container_limit";
     // Reavaliar a própria amostra salva não conta como outra leitura.
     if (observed !== previous) {
       source.code ??= null;
       source.last_ok_at = ok && source.status !== "unavailable" ? observed.collected_at : last?.last_ok_at ?? null;
-      const changed = name === "docker" && (source.code === "container_limit") !== (last?.code === "container_limit");
-      source.consecutive_failures = ok ? 0 : changed ? 1 : (last?.consecutive_failures ?? 0) + 1;
+      source.consecutive_failures = ok ? 0 : (last?.consecutive_failures ?? 0) + 1;
+      if (name === "docker") {
+        // Uma leitura parcial por outra causa não comprova recuperação.
+        const count = (key, active, wasActive) => {
+          const previousCount = Number.isSafeInteger(last?.[key]) && last[key] >= 0 ? last[key] :
+            wasActive ? last?.consecutive_failures ?? 0 : 0;
+          return source.status === "ok" ? 0 : previousCount + Number(active);
+        };
+        source.limit_failures = count("limit_failures", limit, last?.code === "container_limit");
+        source.inspection_failures = count("inspection_failures", failed, last?.code !== "container_limit");
+        source.consecutive_failures = failed ? source.inspection_failures : limit ? source.limit_failures : 0;
+      }
     }
-    if (!ok && source.last_ok_at && source.consecutive_failures >= 3) {
-      const limit = name === "docker" && source.code === "container_limit";
-      alert("collector_degraded", name, { code: source.code }, limit ? ["container_limit"] : []);
+    if (limit && source.last_ok_at && (source.limit_failures ?? source.consecutive_failures) >= 3) {
+      alert("collector_degraded", name, { code: "container_limit" }, ["container_limit"]);
+    }
+    if (failed && source.last_ok_at && source.consecutive_failures >= 3) {
+      alert("collector_degraded", name, { code: source.code });
     }
   }
   const containers = host.containers;
@@ -457,8 +531,9 @@ function observedAlerts(observed, previous, now, invalid, idleHistory, recurring
       }
     }
     for (const [id, conditions] of grouped) {
-      if (conditions.length > 1) alert("container_risk", id, { ...action, reasons: conditions }, conditions);
-      else alert("container_" + conditions[0].key, id, { ...action, code: conditions[0].code }, [conditions[0].code]);
+      const target = { ...action, fingerprint: sha256(["container_risk", id]) };
+      if (conditions.length > 1) alert("container_risk", id, { ...target, reasons: conditions });
+      else alert("container_" + conditions[0].key, id, { ...target, code: conditions[0].code });
     }
   }
   if (sources.disk?.consulted !== false) {
@@ -509,8 +584,9 @@ function observedAlerts(observed, previous, now, invalid, idleHistory, recurring
   for (const item of orca.waiting_items ?? []) {
     const key = itemKey(item.bot, item.id);
     const prior = cached.get(key);
-    if (prior && item.automation_refs?.length &&
-        (!prior.automation_refs || prior.automation_refs.every((ref) => item.automation_refs.includes(ref)))) {
+    if (prior && Array.isArray(item.automation_refs) && item.automation_refs.length &&
+        (prior.automation_refs === undefined || (Array.isArray(prior.automation_refs) && prior.automation_refs.length &&
+          prior.automation_refs.every((ref) => fingerprintOf(ref) && item.automation_refs.includes(ref))))) {
       const until = Math.max(prior.wakes_at ?? 0, prior.recurring ? recurring[key] + 86400000 : 0);
       if (until > now) item.wakes_at = Math.max(item.wakes_at ?? 0, Math.min(until, expires));
     }
@@ -529,7 +605,11 @@ function observedAlerts(observed, previous, now, invalid, idleHistory, recurring
 }
 
 const once = (rule) => rule === "agent_failed" || rule === "decision_candidate";
+const containerRule = (rule) => ["container_restart", "container_unlimited", "container_risk"].includes(rule);
+// Conte separadamente reinício, CPU e memória. Uma melhora não rearma o aviso.
+const severity = (a) => (a.reasons ?? [a]).reduce((n, reason) => n + (reason.code === "memory_cpu" ? 2 : 1), 0);
 function historyKey(a) {
+  if (containerRule(a.rule_id)) return "container_risk/" + a.target_id;
   const key = a.rule_id + "/" + a.target_id;
   if (key === "collector_degraded/docker" && a.code === "container_limit") return key + "/container_limit";
   if (a.rule_id === "waiting_item") return key + "/" + a.bot;
@@ -549,7 +629,7 @@ function recentAlerts(state, alerts, nowMs, checked_at, productionRoute, schedul
     const emitted_at = a.emitted_at ?? state.alert_history?.[key]?.emitted_at ??
       state.capacity_alert_history?.[key]?.emitted_at ?? state.last_checked_at;
     const age = nowMs - Date.parse(emitted_at);
-    if (age >= -clockSkewMs && age < 3600000) recent.push({ ...a, emitted_at });
+    if (isoInstant(emitted_at) && age >= -clockSkewMs && age < 3600000) recent.push({ ...a, emitted_at });
   }
   for (const { path, stage, reanchor_head, ...a } of alerts) recent.push({ ...a, emitted_at: checked_at });
   for (const a of recent) {
@@ -631,8 +711,13 @@ export function runWatchdog({
       const rule = key.split("/", 1)[0];
       // Só uma leitura completa pode confirmar que a condição do Docker desapareceu.
       if (dailyDocker(key)) {
-        if (nowMs - Date.parse(prev?.emitted_at) < 86400000 && (observed?.sources.docker?.status !== "ok" ||
-            rawAlerts.some((a) => historyKey(a) === key))) nextHistory[key] = prev;
+        const id = key.slice(rule.length + 1);
+        const target = containerRule(rule) ? "container_risk/" + id : key;
+        if (nowMs - Date.parse(prev?.emitted_at) < dayMs && (observed?.sources.docker?.status !== "ok" ||
+            rawAlerts.some((a) => historyKey(a) === target))) {
+          nextHistory[target] = containerRule(rule) ? { ...prev, fingerprint: sha256(["container_risk", id]),
+            severity: prev.severity ?? (rule === "container_risk" ? 2 : 1) } : prev;
+        }
       } else if (once(rule) || ((observed || rule === "state_corrupt" || rule === "waiting_item") &&
           nowMs - Date.parse(prev?.emitted_at) < cooldownMinutes * 60000)) {
         nextHistory[key] = prev;
@@ -641,14 +726,15 @@ export function runWatchdog({
     for (const a of rawAlerts) {
       const key = historyKey(a);
       const prev = observed ? nextHistory[key] : state.alert_history?.[key];
+      const level = containerRule(a.rule_id) ? severity(a) : 0;
       // As ociosas já foram filtradas por pasta. O cooldown do host ocultaria novas ocorrências.
-      if (a.rule_id !== "idle_worktrees" && prev?.fingerprint === a.fingerprint &&
+      if (a.rule_id !== "idle_worktrees" && prev?.fingerprint === a.fingerprint && (!level || level <= prev.severity) &&
           (observed || nowMs - parseMs(prev.emitted_at) < cooldownMinutes * 60000)) {
         suppressed.push({ ...a, suppressed_by_cooldown: true });
         nextHistory[key] = prev;
       } else {
         alerts.push(a);
-        nextHistory[key] = { fingerprint: a.fingerprint, emitted_at: new Date(nowMs).toISOString() };
+        nextHistory[key] = { fingerprint: a.fingerprint, emitted_at: new Date(nowMs).toISOString(), ...(level && { severity: level }) };
       }
     }
     const capRes = evaluateCapacity(state.capacity_watch, nowMs, state.capacity_alert_history ?? {}, productionRoute, state.last_alerts);

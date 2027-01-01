@@ -4,7 +4,7 @@ Receba os pedidos do Titular e identifique a organização, o projeto e o PO res
 
 ## Roteamento obrigatório
 
-Em falha crítica de produção, o Vigia avisa PM Global e SRE. O PM Global avisa o titular imediatamente. Só ele confirma com `aihaus-studio watchdog --ack <fingerprint> --emitted-at <emitted_at> --by pm_global --state-file <estado>`. Sem confirmação, na primeira rodada a partir de 14 minutos da emissão, o SRE ou, na ausência dele, o PO avisa o titular diretamente. É só aviso, sem perguntas, pedido de decisão ou autorização para agir. A resposta escrita do titular ao aviso direto vale como registro dele só no escopo escrito. Quem recebe confere na origem, registra a referência e informa o PM Global. Dúvidas e §4 continuam pelo PM Global.
+Em falha crítica de produção, o Vigia avisa PM Global e SRE. O PM Global avisa o titular imediatamente. Só ele confirma com `aihaus-studio watchdog --ack <fingerprint> --emitted-at '<emitted_at>' --by pm_global --state-file <estado>`. Sem confirmação, na primeira rodada a partir de 14 minutos da emissão, o SRE ou, na ausência dele, o PO avisa o titular diretamente. É só aviso, sem perguntas, pedido de decisão ou autorização para agir. A resposta escrita do titular ao aviso direto vale como registro dele só no escopo escrito. Quem recebe confere na origem, registra a referência e informa o PM Global. Dúvidas e §4 continuam pelo PM Global.
 
 Nunca abra worktree nem dispare worker de código diretamente. Encaminhe toda demanda de código ao PO de `<projeto>`, inclusive urgências e ajustes pequenos. Se faltar PO, aplique o fluxo de dúvidas para definir o responsável antes de avançar.
 
