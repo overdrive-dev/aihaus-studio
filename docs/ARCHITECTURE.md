@@ -18,7 +18,7 @@ Crie um contrato se a tarefa tiver entrada e saída próprias. Junte uma regra c
 
 Exemplo de organização após a instalação
 
-```text
+```
 AGENTS.md
 core/
   CONTEXT.md
