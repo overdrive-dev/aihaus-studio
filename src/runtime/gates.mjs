@@ -313,6 +313,41 @@ const validPid = (pid) => Number.isSafeInteger(pid) && pid > 0 && pid <= 0x7ffff
 
 export const preferenceMs = 30 * 60_000;
 const clockSkewMs = 60_000;
+export const reviewerReserveMs = 240_000;
+
+export function refreshReservations(state, now) {
+  let changed = false;
+  function expiry(entry, reviewer) {
+    const r = entry?.reserve;
+    if (!r || ![r.cpu, r.ram].every((n) => Number.isFinite(n) && n >= 1 && n <= 100)) return;
+    const end = Date.parse(r.expires_at);
+    const start = Date.parse(entry.admitted_at);
+    // A janela configurável de CPU dura no máximo 120 s, mais 30 s de reserva.
+    if (entry.admitted_at === undefined) return end <= now + 90_000 ? end : undefined;
+    if (start <= now + clockSkewMs && end > start && end - start <= (reviewer ? reviewerReserveMs : 150_000)) return end;
+  }
+  for (const job of state.jobs) {
+    if (job.reserve !== undefined && !(expiry(job, false) > now)) {
+      delete job.reserve;
+      changed = true;
+    }
+  }
+  if (state.workers === undefined) return changed;
+  if (!Array.isArray(state.workers)) {
+    state.workers = [];
+    return true;
+  }
+  const active = state.workers.filter((w) => {
+    const end = expiry(w, w?.kind === "reviewer");
+    if (end === undefined || end !== Date.parse(w.expires_at)) return false;
+    // Outra consulta pode limpar a reserva entre a leitura da RAM e a admissão.
+    if (w.kind === "reviewer" && end <= now) state.last_reviewer_end = Math.max(state.last_reviewer_end ?? 0, end);
+    return end > now;
+  });
+  if (active.length === state.workers.length) return changed;
+  state.workers = active;
+  return true;
+}
 
 export function refreshPreference(state, now) {
   let changed = false;
@@ -377,12 +412,8 @@ export function withQueueState({ stateFile, now = Date.now, isAlive = pidAlive, 
   return withFileLock(abs + ".lock", () => {
     const nowMs = typeof now === "function" ? now() : Date.parse(now);
     const state = readJson(abs, { schema_version: 1, seq: 0, lanes: {}, jobs: [] });
-    let dirty = operation !== "status";
+    let dirty = refreshReservations(state, nowMs) || operation !== "status";
     for (const job of state.jobs) {
-      if (job.reserve && Date.parse(job.admitted_at) > nowMs) {
-        delete job.reserve;
-        dirty = true;
-      }
       const owner = job.owner;
       if (!["running", "queued"].includes(job.status) || (!owner && job.lane !== "heavy")) continue;
       let heartbeat = Date.parse(job.heartbeat_at);
@@ -410,12 +441,6 @@ export function withQueueState({ stateFile, now = Date.now, isAlive = pidAlive, 
         cancelJob(state, job, "owner_dead", nowMs);
         dirty = true;
       }
-    }
-    if (state.workers) {
-      const active = state.workers.filter((w) => Date.parse(w.expires_at) > nowMs &&
-        (w.admitted_at ? Date.parse(w.admitted_at) <= nowMs : Date.parse(w.expires_at) <= nowMs + 90_000));
-      dirty ||= active.length !== state.workers.length;
-      state.workers = active;
     }
     const result = fn(state, nowMs);
     if (refreshPreference(state, nowMs)) dirty = true;
@@ -469,6 +494,7 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
       const job = { seq: ++state.seq, lane, run_id: input.run_id ?? null, cwd, sha, priority: input.priority === "card-return" ? "card-dev" : input.priority, status: "queued", created_at: nowIso };
       if (lane === "heavy") {
         job.small = input.small === true;
+        if (job.small && Number.isSafeInteger(input.memory_mb) && input.memory_mb > 0) job.memory_mb = input.memory_mb;
         if (Number.isFinite(input.deadline)) job.deadline = input.deadline;
         job.project = input.project || cwd;
         if (input.priority === "card-return") {

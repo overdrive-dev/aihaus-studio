@@ -1279,8 +1279,9 @@ const DISK_GUARD = [
   "Antes de instalar, compilar ou testar, repita na worktree sem `--repo`. Exija saída 0, `clean` e `free_bytes` numérico. Disco insuficiente ou indeterminado gera `hold`.",
   "Em `hold` ou erro, pause, registre SHA e próximo passo, envie `ask` ao PO e encerre o turno. Preserve branch e sessão (evite `Worker stopped without reporting`). Retire de Fazendo. Só responda para retomar após nova checagem verde.",
 ];
+const REVIEW_LOAD = "Simulação, prova de corrida ou script de medição acima de 1 min ou 200 MB exige `heavy-run`. Senão, um processo por vez.";
 const HOST_GUARD = [
-  "Antes de despachar qualquer worker, inclusive para código ou revisão estática, acrescente `--profile \"<perfil>\" --reserve worker` à guarda. Use o mesmo perfil privado por host.",
+  "Antes de despachar, acrescente `--profile \"<perfil>\"` à guarda com o mesmo perfil privado por host. Use `--reserve reviewer` só para revisão somente leitura e `--reserve worker` nos demais casos. Se o revisor precisar testar, use a fila `heavy-run`. " + REVIEW_LOAD,
   "Para instalar, compilar, testar ou subir containers de teste, rode `aihaus-studio heavy-run --profile \"<perfil>\" --config \"<ficha>\" --command \"<comando>\"`. Aguarde em segundo plano, com o turno aberto.",
   "HOLD por disco, worktree ou pausa manual exige `hold --profile \"<perfil>\" --operation set` com motivo, recurso e sessão. Para hold existente, acrescente a sessão com `--operation wait --id <id> --session <sessão> --kind <worker|small|heavy>` conforme o tipo de trabalho. Em espera esgotada ou SHA superado, confira o JSON da saída 75 e avise o PO.",
   "RELEASE_HOLD exige `hold --profile \"<perfil>\" --operation recheck` para recursos medidos. Com estado `recovered` ou `expired` e guarda verde, o PO responde aos pedidos e fecha com `--operation release --id <id>`. Só o hold manual admite encerramento antecipado. Cada worker repete a guarda e confere o SHA.",
@@ -1305,7 +1306,7 @@ function pipelinePolicySections({ factory = false } = {}) {
     "- " + DISK_GUARD.join(" "),
     "- " + dispatch,
     "- " + tests + " A espera padrão na fila é de 120 min. Aplicam-se os seguintes padrões de `host_limits`.",
-    "- Trabalho leve começa abaixo de 90% de RAM. Com teste em execução, nenhum worker novo começa. Na consulta, a guarda dá preferência ao pedido mais antigo que espera há pelo menos 30 min, ainda não teve janela e dispõe de mais 30 min de prazo ou não tem prazo registrado. A janela impede novos workers leves por 30 min a partir da concessão e termina antes se o pedido sair da fila. A próxima concessão espera pelo menos 30 min após o fim da janela ou do último teste pesado, o que ocorrer por último. Um teste pequeno impede novos despachos enquanto roda, mas seu fim não reinicia esse intervalo.",
+    "- Trabalho leve começa abaixo de 90% de RAM. Com teste em execução, só entra revisor em modo somente leitura, com uma reserva de 240 s por vez no host e nova leitura após o vencimento. Se houver pesado com prazo vigente ou sem prazo na fila, o revisor aguarda imediatamente, sem consumir a janela de preferência. A RAM medida mais as reservas vigentes, o custo do revisor (4 pontos) e o crescimento possível do teste pequeno não pode passar de 90%. Conte toda a memória declarada do pequeno, descontando só o uso medido da árvore na mesma amostra. Sem teste em execução, a guarda dá preferência ao pedido mais antigo que espera há pelo menos 30 min, ainda não teve janela e dispõe de mais 30 min de prazo ou não tem prazo registrado. A janela impede novos despachos, inclusive de revisores, por 30 min a partir da concessão e termina antes se o pedido sair da fila. A próxima concessão espera pelo menos 30 min após o fim da janela ou do último teste pesado, o que ocorrer por último. O fim de um teste pequeno não reinicia esse intervalo.",
     "- Teste pequeno exige até 1 GB (1024 MiB) declarado com `--memory-mb` e nenhum container. Começa abaixo de 88% de RAM. Se a RAM do host passar de 92%, a guarda aborta somente a árvore desse teste.",
     "- Teste pesado usa container, declara mais de 1 GB ou não declara memória. Só começa abaixo de 80% de RAM. Para qualquer container, informe `--container`.",
     "- Para todos, a CPU é medida pela média de 60 s. Acima de 80%, a guarda bloqueia novos disparos. O bloqueio de CPU termina quando essa média fica abaixo de 80%. Para liberar a RAM, todas as medições devem ficar abaixo do limite de início do tipo de trabalho por 60 s.",
@@ -2216,12 +2217,13 @@ function translateJornadaToIcm(input) {
     if (kind === "role" && ["po", "pm_global", "sre_infra", "release_manager"].includes(key)) processLines.push("- " + VERIFY_APPROVAL);
     if (kind === "role" && key === "watcher") processLines.push("- [Aviso após 14 minutos](../governance/perfis-e-auto-melhoria.md#política-de-autonomia). Só o PM Global confirma com `watchdog --ack`. Resposta escrita do titular ao aviso direto vale só no escopo escrito. Confira e informe PM Global.");
     if (kind === "role" && key === "dev") processLines.push("- " + SHARED_HOST);
+    if (kind === "role" && ["reviewer", "qa", "cybersec", "auditor_infra"].includes(key)) processLines.push("- " + REVIEW_LOAD);
     if (kind === "role" && (key === "po" || key === "sre_infra")) processLines.push("- " + HOST_DISPATCH);
     if (kind === "role" && key === "tech_lead") processLines.push(`- Priorize ajustes e enfileire testes no [pipeline](${PIPELINE}).`);
     if (kind === "role" && key === "scrum_master") processLines.push(`- No [pipeline](${PIPELINE}), priorize retornos e mantenha os próximos cards prontos para teste.`);
     if (kind === "workflow" && key === "worktree") {
       processLines.push(...DISK_GUARD.map((line) => "- " + line),
-        '- Despache cada worker com `--profile "<perfil>" --reserve worker`. Execute `heavy-run --profile "<perfil>" --config "<ficha>" --command "<comando>"`. Consulte [HOLD e RELEASE_HOLD](../governance/perfis-e-auto-melhoria.md#guarda-de-disco-e-limpeza-incremental).',
+        '- Use `--profile "<perfil>" --reserve worker`. Troque por `--reserve reviewer` só para revisão somente leitura. Teste via `heavy-run --profile "<perfil>" --config "<ficha>" --command "<comando>"`. [HOLD e RELEASE_HOLD](../governance/perfis-e-auto-melhoria.md#guarda-de-disco-e-limpeza-incremental).',
         "- Worker efêmero nunca inicia, para ou reinicia serviços compartilhados. Na indisponibilidade, pause imediatamente (Anti-Chute), registre e escale ao coordenador/PO sem tentar religar.",
         "- [Containers efêmeros](../governance/perfis-e-auto-melhoria.md#containers-efêmeros) exigem `--rm` ou remoção garantida, `--memory` e `--cpus` positivos. Nunca use `--restart unless-stopped` nem `--restart always`. Marque containers e volumes com `run_id` no nome/label.",
         "- Aplique a [limpeza por merge e rodada](p02.md#process).");

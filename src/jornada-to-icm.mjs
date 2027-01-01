@@ -2,7 +2,7 @@
  * multi-flowchart JSON into ICM-style instructions (L0, L1, L2, L3 draft)
  * + Orca blueprint. Zero Node-specific imports so it runs in the browser HTML.
  */
-import { DISK_GUARD, HOST_GUARD, ROUND_CLEANUP, SHARED_HOST, assertGraphPaths, estimateTokens, headingKey, infraPolicySections, lineCount, pipelinePolicySections, relativePolicyHref } from "./icm-core.mjs";
+import { DISK_GUARD, HOST_GUARD, REVIEW_LOAD, ROUND_CLEANUP, SHARED_HOST, assertGraphPaths, estimateTokens, headingKey, infraPolicySections, lineCount, pipelinePolicySections, relativePolicyHref } from "./icm-core.mjs";
 
 const ROLE_LABELS = {
   pm_global: "PM Global",
@@ -501,12 +501,13 @@ export function translateJornadaToIcm(input) {
     if (kind === "role" && ["po", "pm_global", "sre_infra", "release_manager"].includes(key)) processLines.push("- " + VERIFY_APPROVAL);
     if (kind === "role" && key === "watcher") processLines.push("- [Aviso após 14 minutos](../governance/perfis-e-auto-melhoria.md#política-de-autonomia). Só o PM Global confirma com `watchdog --ack`. Resposta escrita do titular ao aviso direto vale só no escopo escrito. Confira e informe PM Global.");
     if (kind === "role" && key === "dev") processLines.push("- " + SHARED_HOST);
+    if (kind === "role" && ["reviewer", "qa", "cybersec", "auditor_infra"].includes(key)) processLines.push("- " + REVIEW_LOAD);
     if (kind === "role" && (key === "po" || key === "sre_infra")) processLines.push("- " + HOST_DISPATCH);
     if (kind === "role" && key === "tech_lead") processLines.push(`- Priorize ajustes e enfileire testes no [pipeline](${PIPELINE}).`);
     if (kind === "role" && key === "scrum_master") processLines.push(`- No [pipeline](${PIPELINE}), priorize retornos e mantenha os próximos cards prontos para teste.`);
     if (kind === "workflow" && key === "worktree") {
       processLines.push(...DISK_GUARD.map((line) => "- " + line),
-        '- Despache cada worker com `--profile "<perfil>" --reserve worker`. Execute `heavy-run --profile "<perfil>" --config "<ficha>" --command "<comando>"`. Consulte [HOLD e RELEASE_HOLD](../governance/perfis-e-auto-melhoria.md#guarda-de-disco-e-limpeza-incremental).',
+        '- Use `--profile "<perfil>" --reserve worker`. Troque por `--reserve reviewer` só para revisão somente leitura. Teste via `heavy-run --profile "<perfil>" --config "<ficha>" --command "<comando>"`. [HOLD e RELEASE_HOLD](../governance/perfis-e-auto-melhoria.md#guarda-de-disco-e-limpeza-incremental).',
         "- Worker efêmero nunca inicia, para ou reinicia serviços compartilhados. Na indisponibilidade, pause imediatamente (Anti-Chute), registre e escale ao coordenador/PO sem tentar religar.",
         "- [Containers efêmeros](../governance/perfis-e-auto-melhoria.md#containers-efêmeros) exigem `--rm` ou remoção garantida, `--memory` e `--cpus` positivos. Nunca use `--restart unless-stopped` nem `--restart always`. Marque containers e volumes com `run_id` no nome/label.",
         "- Aplique a [limpeza por merge e rodada](p02.md#process).");

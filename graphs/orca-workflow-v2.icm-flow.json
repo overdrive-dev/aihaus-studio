@@ -2509,7 +2509,7 @@
             "role": "reviewer",
             "workflow": "tribunal",
             "policies": [],
-            "process_step": "Avalia versão limpa congelada sem alterar o código.",
+            "process_step": "Revise o SHA limpo e congelado sem alterações.",
             "output_artifact": null
           }
         },
@@ -3165,7 +3165,7 @@
             "role": "reviewer",
             "workflow": "tribunal",
             "policies": [],
-            "process_step": "Classifica todo achado pelo impacto real para o usuário.",
+            "process_step": "Classifique cada achado pelo impacto real no usuário.",
             "output_artifact": null
           }
         },
@@ -3241,7 +3241,7 @@
             "role": "reviewer",
             "workflow": "tribunal",
             "policies": [],
-            "process_step": "Aponta todos os erros graves reais logo na 1ª rodada.",
+            "process_step": "Aponte todos os erros graves.",
             "output_artifact": null
           }
         },
@@ -3260,7 +3260,7 @@
             "role": "reviewer",
             "workflow": "tribunal",
             "policies": [],
-            "process_step": "Confere apenas fechamento dos erros graves anteriores e ausência de quebra nova.",
+            "process_step": "Confira só correções graves anteriores e regressões.",
             "output_artifact": null
           }
         },

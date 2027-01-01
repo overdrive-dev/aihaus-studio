@@ -176,7 +176,7 @@ No harness, use o [template do Watcher](templates/souls/watcher.example.md) para
 
 Inclua as regras comuns de `core/roles/templates/SOUL.md` do pacote compilado nas instruções dos bots, respeitando os limites de cada papel. Confira a [guarda de disco e limpeza incremental](../docs/ROUTINES-AND-GOVERNANCE.md#guarda-de-disco-e-limpeza-incremental). Na ficha de projeto, configure `min_free_gb` e `max_worktrees` se os padrões de 10 GB e 12 auxiliares não atenderem ao host.
 
-Use um único perfil privado por máquina, fora do Git. Revise [a capacidade do host](../docs/ROUTINES-AND-GOVERNANCE.md#capacidade-do-host) e copie o bloco opcional `host_limits` do exemplo para ajustar os padrões. Confira com `aihaus-studio hold --profile "<perfil.json>" --operation status`. Oriente quem despacha workers de código e revisão a usar `--reserve worker` e quem executa testes a passar o comando por `heavy-run`.
+Use um único perfil privado por máquina, fora do Git. Revise [a capacidade do host](../docs/ROUTINES-AND-GOVERNANCE.md#capacidade-do-host) e copie o bloco opcional `host_limits` do exemplo para ajustar os padrões. Confira com `aihaus-studio hold --profile "<perfil.json>" --operation status`. Use `--reserve reviewer` só para revisão somente leitura e `--reserve worker` nos demais casos. Enfileire testes, builds e containers pelo `heavy-run`, inclusive se o revisor precisar testar.
 
 Abra o guia específico em `setup/harnesses/` e siga os passos para criar os bots/perfis dedicados, isolamento por worktree, portão humano e rotinas **somente do Piloto Ativo**:
 
