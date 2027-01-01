@@ -106,17 +106,31 @@ function hostOptions(flags, profile = readProjectConfig(flags.profile, "--profil
   return { stateFile, limits, projects: profileProjects(profile).projects };
 }
 
+function sameWatchFile(a, b) {
+  const resolve = (file) => {
+    const absolute = path.resolve(file);
+    if (existsSync(absolute)) return realpathSync.native(absolute);
+    const dir = path.dirname(absolute);
+    return existsSync(dir) ? path.join(realpathSync.native(dir), path.basename(absolute)) : absolute;
+  };
+  return path.relative(resolve(a), resolve(b)) === "";
+}
+
 // Só o Vigia periódico pode prosseguir sem perfil. As guardas continuam estritas.
-function watchdogProfile(file, watchdogFile) {
+function watchdogProfile(file, watchdogFile, collect = false) {
   if (typeof file !== "string" || !file.trim()) throw new Error("Uso: --profile <perfil.json>");
   let profile;
   try { profile = readGraph(file); } catch { /* sinalize sem expor o arquivo */ }
   if (!profile || typeof profile !== "object" || Array.isArray(profile)) return { profile: {}, profileError: "profile" };
   try {
     const limits = hostLimits(profile);
-    if (profile.host_limits?.state_file !== undefined) {
+    if (collect || profile.host_limits?.state_file !== undefined) {
       const queue = path.resolve(path.dirname(file), limits.state_file);
-      if ([file, watchdogFile].some((target) => path.relative(queue, target) === "")) throw new Error();
+      if (sameWatchFile(queue, watchdogFile)) {
+        delete profile.host_limits;
+        return { profile, profileError: "host_limits", queueConflict: true };
+      }
+      if (sameWatchFile(queue, file)) throw new Error();
     }
   } catch {
     delete profile.host_limits;
@@ -605,16 +619,18 @@ export async function main(argv) {
       const options = ["worktree", "repo", "config", "profile", "reserve", "precheck", "input", "state-file", "cooldown-minutes", "now", "dry-run", "hygiene", "collect", "collect-input"];
       const unknown = Object.keys(flags).find((key) => !options.includes(key));
       if (subcmd || unknown !== undefined) throw new Error(`Opção desconhecida do watchdog: ${subcmd ?? "--" + unknown}`);
-      let observed, profile, profileError;
+      let observed, profile, profileError, queueConflict;
       if (flags["collect-input"] !== undefined && !flags.collect) throw new Error("--collect-input exige --collect.");
       if (flags.collect) {
         if (["worktree", "repo", "config", "reserve", "input", "hygiene"].some((key) => flags[key] !== undefined) ||
             typeof flags["state-file"] !== "string" || !flags["state-file"].trim()) {
           throw new Error("Uso: watchdog --collect --profile <perfil.json> --state-file <estado.json> [--collect-input <bruto.json>]");
         }
-        ({ profile, profileError } = watchdogProfile(flags.profile, flags["state-file"]));
+        ({ profile, profileError, queueConflict } = watchdogProfile(flags.profile, flags["state-file"], true));
         const fallback = profileError && path.resolve(path.dirname(flags.profile), hostLimits().state_file);
-        const stateFile = fallback && [flags.profile, flags["state-file"]].some((file) => path.relative(fallback, file) === "")
+        const defaultConflict = fallback && sameWatchFile(fallback, flags["state-file"]);
+        if (defaultConflict) queueConflict = true;
+        const stateFile = fallback && (defaultConflict || sameWatchFile(fallback, flags.profile))
           ? null : hostOptions(flags, profile).stateFile;
         const input = flags["collect-input"] === undefined ? undefined : readProjectConfig(flags["collect-input"], "--collect-input");
         if (input !== undefined && (!input || typeof input !== "object" || Array.isArray(input))) throw new Error("--collect-input inválido.");
@@ -654,7 +670,7 @@ export async function main(argv) {
         snapshot, observed, profile, profileError,
         cooldownMinutes: flags["cooldown-minutes"] ? Number(flags["cooldown-minutes"]) : 60,
         now: flags.now || observed?.collected_at || new Date().toISOString(),
-        dryRun: Boolean(flags["dry-run"]),
+        dryRun: Boolean(flags["dry-run"] || queueConflict),
       });
       print(res);
       if (flags.precheck) return res.alert_count > 0 ? 0 : 1;

@@ -111,6 +111,78 @@ function pipelineRounds(t, start = Date.now() - 60000) {
   return { stateFile, run, ack };
 }
 
+test("Vigia aceita capacidade nula e distingue tipo errado com e sem coleta", () => {
+  for (const collect of [false, true]) {
+    const run = (capacity_watch) => runWatchdog({ snapshot: { capacity_watch }, observed: collect ? observe(clean()) : undefined });
+    for (const absent of [null, { pipelines: null }, { pools: null }]) assert.deepEqual(rules(run(absent)), []);
+    for (const bad of [false, { pipelines: {} }, { pools: 1 }]) assert.deepEqual(rules(run(bad)), ["state_corrupt"]);
+    assert.deepEqual(rules(run({ pools: null, pipelines: [deployment] })), ["pipeline_stage_failed"]);
+  }
+});
+
+test("Vigia isola registros de higiene malformados nas duas modalidades", () => {
+  for (const collect of [false, true]) {
+    const hygiene_watch = {
+      tasks: [null, { id: {}, status: "doing" }, { id: "task", status: "doing" }],
+      worktrees: [false, { run_status: "done", exists: true }, { run_id: "tree", run_status: "done", exists: true }],
+      chats: [[], { id: "bad", idle: "false" }, { id: "chat", idle: true }],
+    };
+    const result = runWatchdog({ snapshot: { hygiene_watch }, observed: collect ? observe(clean()) : undefined });
+    assert.deepEqual(result.alerts.map((a) => a.target_id), ["task", "tree", "chat", "watchdog"]);
+    assert.deepEqual(rules(result), ["ghost_doing", "orphan_worktree", "idle_chat_no_outcome", "state_corrupt"]);
+  }
+});
+
+test("Vigia identifica e confirma produção sem ID utilizável sem copiar texto livre", (t) => {
+  for (const pipeline_id of [undefined, null, "", false, {}, "texto livre"]) {
+    const { run, ack, stateFile } = pipelineRounds(t, Date.now() - 15 * 60000);
+    const pipe = { ...deployment, pipeline_id, stage: "etapa privada" };
+    const first = run(0, pipe);
+    const target = first.alerts[0].target_id;
+    assert.match(target, /^[a-f0-9]{64}$/);
+    assert.equal(run(13, pipe).alert_count, 0);
+    const next = run(14, pipe);
+    assert.ok(next.alerts[0].direct_notice);
+    assert.equal(next.alerts[0].target_id, target);
+    assert.equal(readJson(stateFile).last_alerts.length, 2);
+    assert.doesNotMatch(JSON.stringify(readJson(stateFile).last_alerts), /texto livre|etapa privada/);
+    ack(next);
+    assert.equal(run(28, pipe).alert_count, 0);
+    assert.equal(run(34, pipe).alerts[0].direct_notice, undefined);
+  }
+});
+
+test("Vigia espaça avisos diretos por etapa mesmo trocando de execução a cada rodada", (t) => {
+  const { run } = pipelineRounds(t);
+  for (const min of [0, 5, 10, 14, 15, 20, 27.99, 28, 42]) {
+    const pipe = { ...deployment, environment: min % 2 ? "production" : "prod", execution_id: String(min) };
+    const { alerts } = run(min, pipe, { ...pipe, stage: "publish" }, { ...pipe, execution_id: "parallel-" + min });
+    assert.equal(alerts.length, 3);
+    assert.deepEqual(alerts.filter((a) => a.direct_notice).map((a) => a.stage),
+      [14, 28, 42].includes(min) ? ["build", "publish"] : [], String(min));
+  }
+});
+
+test("Vigia não replica campos extras nas entradas válidas de histórico", (t) => {
+  const { stateFile } = files(t);
+  const observed = observe(dockerInput([risky]));
+  const snapshot = { capacity_watch: { pipelines: [deployment] } };
+  runWatchdog({ stateFile, observed, snapshot });
+  const saved = readJson(stateFile);
+  const original = structuredClone(saved.observed_history[0]);
+  for (const history of [saved.observed_history, saved.alert_history, saved.capacity_alert_history]) {
+    Object.values(history)[0].extra = "SENTINELA";
+  }
+  saved.idle_worktree_history = { ["a".repeat(64)]: { last_activity_at: ago(120), at_limit: false, emitted_at: iso(0), extra: "SENTINELA" } };
+  const next = observe(dockerInput([risky]));
+  next.sources.worktrees.status = "partial";
+  assert.equal(runWatchdog({ stateFile, observed: next, snapshot: saved }).alert_count, 0);
+  const result = readJson(stateFile);
+  assert.deepEqual(result.observed_history[0], original);
+  assert.equal(Object.keys(result.idle_worktree_history).length, 1);
+  assert.doesNotMatch(JSON.stringify(result), /SENTINELA/);
+});
+
 test("Vigia mantém a falha junto de sucesso da mesma etapa nas duas ordens a cada 5 ou 15 min", (t) => {
   const success = { ...deployment, environment: "PRODUCTION", execution_id: "two", status: "Succeeded" };
   for (const interval of [5, 15]) {
@@ -411,6 +483,30 @@ test("Vigia recusa fila sobre perfil ou estado e não grava a fila padrão ao pe
   assert.equal(readJson(host).marker, true);
 });
 
+test("Vigia sinaliza colisão com a fila padrão e segue sem gravar em nenhum dos arquivos", (t) => {
+  const { dir, host } = files(t);
+  const profile = path.join(dir, "profile.json");
+  writeJsonAtomic(host, { jobs: [], marker: true });
+  const before = readFileSync(host);
+  const alias = path.join(files(t).dir, "alias");
+  symlinkSync(dir, alias, process.platform === "win32" ? "junction" : "dir");
+  for (const config of [{}, { host_limits: {} }, { host_limits: { state_file: "host-state.json" } }]) {
+    writeJsonAtomic(profile, config);
+    const result = watchdogCli(0, "--collect", "--precheck", "--profile", profile, "--state-file", host,
+      "--collect-input", path.join(fixtures, "clean.json"));
+    assert.deepEqual(rules(result), ["invalid_profile"]);
+    assert.equal(result.persisted, false);
+    assert.equal(result.observed.sources.orca.status, "ok");
+    assert.deepEqual(readFileSync(host), before);
+    assert.deepEqual(readJson(profile), config);
+  }
+  writeJsonAtomic(profile, {});
+  const viaAlias = watchdogCli(0, "--collect", "--precheck", "--profile", profile, "--state-file", path.join(alias, path.basename(host)),
+    "--collect-input", path.join(fixtures, "clean.json"));
+  assert.deepEqual(rules(viaAlias), ["invalid_profile"]);
+  assert.deepEqual(readFileSync(host), before);
+});
+
 function liveCollection(t, { seconds = 60, duration = 12000, platform = "linux", ram = 40, held = true } = {}) {
   const { host } = files(t);
   const waiting = [{ session: "a", since: iso(61) }];
@@ -434,7 +530,7 @@ function liveCollection(t, { seconds = 60, duration = 12000, platform = "linux",
         return "page size of 4096 bytes\nPages free: " + (100 - ram) + ".\nPages inactive: 0.\nPages speculative: 0.";
       }
       if (command === "ps") return input.processes;
-      if (command === "docker") return "";
+      if (command === "docker") return args[0] === "context" ? "unix:///tmp/example.sock" : "";
       if (args[0] === "status") { elapsed += duration; return JSON.stringify(input.status); }
       if (args[0] === "worktree") return JSON.stringify(input.worktrees);
       if (args[0] === "orchestration") return JSON.stringify(input.workers[0]);
@@ -878,6 +974,62 @@ function automation(input, once, name = "sample") {
   return entry;
 }
 
+test("Vigia usa o ID do bot e filtra o nome também quando a listagem falha", (t) => {
+  for (const listed of [true, false]) {
+    const { stateFile } = files(t);
+    const input = clean();
+    const name = "SENTINELA texto livre";
+    bot(input, name, [agent("worker", 60), agent("done", 60, { state: "done" })], [waitingItem]);
+    bot(input, "SENTINELA/pasta", [agent("other", 60)], [{ ...waitingItem, uid: "another" }]);
+    input.reads.done = { result: { entries: [{ role: "assistant", text: "Autoriza?" }] } };
+    if (listed) input.bots.result.bots[0].id = "bot-1";
+    else delete input.bots;
+    const result = runWatchdog({ stateFile, observed: observe(input) });
+    assert.doesNotMatch(JSON.stringify([result, readJson(stateFile)]), /SENTINELA/);
+    if (listed) {
+      assert.deepEqual(result.alerts.filter((a) => ["worker", "item", "done"].includes(a.target_id)).map((a) => a.bot),
+        ["bot-1", "bot-1", "bot-1"]);
+      assert.equal(result.observed.orca.waiting_items[0].bot, "bot-1");
+    }
+  }
+});
+
+test("Vigia migra espera por nome para o ID sem perder prazo nem copiar o nome antigo", (t) => {
+  const { stateFile } = files(t);
+  const input = clean();
+  const name = "SENTINELA nome";
+  bot(input, name, [], [waitingItem]);
+  const entry = automation(input, undefined, name);
+  const fingerprint = createHash("sha256").update(JSON.stringify(["waiting_item", "item", name])).digest("hex");
+  const saved = { emitted_at: iso(10), fingerprint };
+  writeJsonAtomic(stateFile, {
+    alert_history: { ["waiting_item/item/" + name]: saved },
+    last_alerts: [{ ...saved, bot: name, rule_id: "waiting_item", target_id: "item" }],
+    recurring_waits: { [JSON.stringify([name, "item"])]: ago(1440) },
+  });
+  const result = runWatchdog({ stateFile, observed: observe(input) });
+  assert.equal(result.suppressed_count, 1);
+  const state = readJson(stateFile);
+  assert.doesNotMatch(JSON.stringify(state), /SENTINELA/);
+  assert.equal(state.last_alerts[0].bot, entry.bot.botId);
+  assert.equal(state.last_alerts[0].fingerprint, fingerprint);
+  assert.equal(state.alert_history["waiting_item/item/bot1"].emitted_at, saved.emitted_at);
+});
+
+test("Vigia preserva outro alerta do mesmo item até o instante exato do despertar", (t) => {
+  const { stateFile } = files(t);
+  const input = clean();
+  const item = { ...waitingItem };
+  bot(input, "sample", [agent(item.uid, 60)], [item]);
+  automation(input, { by: ago(-60) });
+  const run = (delta) => runWatchdog({ stateFile, observed: collectTelemetry({ input, now: () => ms + delta }) });
+  assert.deepEqual(rules(run(0)), ["worker_silent", "waiting_item"]);
+  item.links = [reminder];
+  assert.equal(run(3600000 - 1).alert_count, 0);
+  assert.deepEqual(readJson(stateFile).last_alerts.map((a) => a.rule_id), ["worker_silent"]);
+  assert.deepEqual(rules(run(3600000)), ["worker_silent", "waiting_item"]);
+});
+
 test("Vigia vincula automação ao bot e ao item, usa once.by e respeita enabled", (t) => {
   const { stateFile } = files(t);
   const input = clean();
@@ -887,12 +1039,12 @@ test("Vigia vincula automação ao bot e ao item, usa once.by e respeita enabled
   input.bots.result.bots[1].id = "bot2";
   const entry = automation(input, { by: ago(-1800) });
   const run = (min) => runWatchdog({ stateFile, observed: collectTelemetry({ input, now: () => ago(-min) }) });
-  assert.deepEqual(run(0).alerts.map((a) => a.bot), ["other"]);
+  assert.deepEqual(run(0).alerts.map((a) => a.bot), ["bot2"]);
   assert.equal(run(1).alert_count, 0);
-  assert.deepEqual(readJson(stateFile).last_alerts.map((a) => a.bot), ["other"]);
-  assert.deepEqual(run(1500).alerts.map((a) => a.bot), ["other"]);
+  assert.deepEqual(readJson(stateFile).last_alerts.map((a) => a.bot), ["bot2"]);
+  assert.deepEqual(run(1500).alerts.map((a) => a.bot), ["bot2"]);
   entry.enabled = false;
-  assert.deepEqual(run(1501).alerts.map((a) => a.bot), ["sample"]);
+  assert.deepEqual(run(1501).alerts.map((a) => a.bot), ["bot1"]);
   assert.equal(run(1502).suppressed_count, 2);
   entry.enabled = true;
   entry.once.by = ago(-1800);
@@ -1009,6 +1161,7 @@ test("waiting_item retira só o aviso agendado após leitura completa e conta 60
   const input = clean();
   const item = { ...waitingItem };
   bot(input, "sample", [], [item, { ...waitingItem, uid: "other" }]);
+  input.bots.result.bots[0].id = "bot1";
   const run = (elapsed) => runWatchdog({ stateFile, observed: collectTelemetry({ input, now: () => ago(-elapsed) }) });
   assert.deepEqual(rules(run(0)), ["waiting_item", "waiting_item"]);
   const original = readJson(stateFile);
@@ -1048,6 +1201,7 @@ test("deduplicação preserva o destino de produção sem redirecionar waiting_i
     const { stateFile, input } = idleRounds(t);
     const item = { ...waitingItem };
     bot(input, "sample", [], [item]);
+    input.bots.result.bots[0].id = "bot1";
     const pipeline = { pipeline_id: "deploy", stage: "deploy", status: "Failed", environment: "prod" };
     writeJsonAtomic(stateFile, { capacity_watch: { pipelines: [pipeline] } });
     const run = (elapsed) => runWatchdog({ stateFile, profile,
@@ -1056,7 +1210,7 @@ test("deduplicação preserva o destino de produção sem redirecionar waiting_i
     const saved = readJson(stateFile);
     const [prod, idle, waiting] = saved.last_alerts;
     assert.deepEqual([idle.owner, idle.autonomy_action], ["Tech Lead", "p02"]);
-    assert.deepEqual([waiting.bot, waiting.autonomy_action], ["sample", "notify_po_sm"]);
+    assert.deepEqual([waiting.bot, waiting.autonomy_action], ["bot1", "notify_po_sm"]);
     assert.deepEqual([prod.owner, prod.autonomy_action], [owner, autonomy_action]);
 
     // Simule um aviso pendente de uma versão anterior durante o cooldown da etapa.
@@ -1145,7 +1299,7 @@ test("fontes ausentes, timeout, JSON inválido e Linux sem executável configura
     assert.deepEqual(calls.filter((c) => !["docker", "powershell.exe", "ps"].includes(c.command)).map((c) => c.args),
       code === "linux" ? [] : [["status", "--json", "--environment", "local"]]);
     assert.deepEqual(calls.filter((c) => c.command === "docker"), [
-      { command: "docker", args: ["ps", "--all", "--no-trunc", "--format", "{{.ID}}|{{.State}}"], timeout: 5000 },
+      { command: "docker", args: ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], timeout: 5000 },
     ]);
     assert.equal(seen.orca.agents, null);
     assert.equal(seen.orca.workers_active, null);
@@ -1214,7 +1368,7 @@ test("coleta em série fora da trava, sem shell, gravação atômica, hold real 
   const run = (command, args, opts) => {
     calls.push([command, ...args]);
     if (existsSync(stateFile + ".lock") || existsSync(host + ".lock") || opts.shell || !opts.timeout) calls.push(["unexpected"]);
-    if (command === "docker") return "";
+    if (command === "docker") return args[0] === "context" ? "unix:///tmp/example.sock" : "";
     if (command === "ps") return input.processes;
     if (args[0] === "status") return JSON.stringify(input.status);
     if (args[0] === "worktree") return JSON.stringify(input.worktrees);
@@ -1231,7 +1385,7 @@ test("coleta em série fora da trava, sem shell, gravação atômica, hold real 
   assert.deepEqual(rules(dry), ["hold_recovered", "decision_candidate"]);
   assert.deepEqual(readFileSync(host), initial);
   assert.equal(existsSync(stateFile), false);
-  assert.deepEqual(calls.slice(2), [["status"], ["worktree", "ps", "--limit", "500"], ["orchestration", "worker-list"],
+  assert.deepEqual(calls.filter(([command]) => command !== "docker" && command !== "ps"), [["status"], ["worktree", "ps", "--limit", "500"], ["orchestration", "worker-list"],
     ["bot", "list"], ["bot", "item", "list", "--bot", "bot test", "--status", "waiting,needs-you", "--limit", "100"],
     ["agent", "read", "orca_session_id:a", "--limit", "3"]]
     .map((args) => ["tools with spaces/agent", ...args, "--json", "--environment", "local"]));
@@ -1328,7 +1482,9 @@ test("CLI precheck, cooldown por turno, privacidade e opções inválidas", (t) 
   assert.equal(cli(0).alert_count, 1);
   assert.doesNotMatch(readFileSync(stateFile, "utf8"), /SENTINELA/);
   assert.equal(existsSync(host), false);
-  for (const args of [["--worktree", "."], ["extra"], ["--unknown"], ["--state-file", host]]) cli(2, ...args);
+  for (const args of [["--worktree", "."], ["extra"], ["--unknown"]]) cli(2, ...args);
+  assert.ok(rules(cli(0, "--state-file", host)).includes("invalid_profile"));
+  assert.equal(existsSync(host), false);
 });
 
 test("falhas e decisões alertam uma vez por ocorrência, mesmo após 60 minutos", (t) => {
@@ -1474,7 +1630,7 @@ test("Windows executa fora da pasta atual e orçamento externo expira aos 60 s",
     calls.push({ command, args, options });
     return opts.run(command, args, options);
   } });
-  assert.deepEqual(calls.map((c) => c.command), ["powershell.exe", "docker", "tool"]);
+  assert.deepEqual(calls.map((c) => c.command), ["powershell.exe", "docker", "docker", "tool"]);
   for (const c of calls) assert.equal(c.options.cwd, path.dirname(process.execPath));
   assert.equal(observed.sources.worktrees.status, "timeout");
   assert.equal(observed.sources.bots.status, "timeout");
@@ -1694,6 +1850,20 @@ test("Vigia recupera os motivos do último aviso de container gravado sem a list
   assert.equal(run(45, risky).alert_count, 0);
 });
 
+test("Vigia recupera memória e CPU juntas somente do mesmo container", (t) => {
+  const { stateFile } = files(t);
+  const both = { marked: 1, memory: 0, cpus: 0 };
+  const run = (rows) => runWatchdog({ stateFile, observed: observe(dockerInput(rows)) });
+  run([both, { marked: 1, policy: "always" }]);
+  const state = readJson(stateFile);
+  for (const entry of Object.values(state.alert_history)) delete entry.notified;
+  writeJsonAtomic(stateFile, state);
+  const result = run([{ ...both, cpus: 1 }, both]);
+  assert.deepEqual(result.alerts.map((a) => [a.target_id, a.code]), [["000000000002", "memory_cpu"]]);
+  assert.equal(run([{ ...both, memory: 1 }, both]).alert_count, 0);
+  assert.deepEqual(readJson(stateFile).alert_history["container_risk/000000000001"].notified, ["memory", "cpu"]);
+});
+
 test("Vigia mantém a identidade do container e avisa cada agravamento só uma vez", (t) => {
   const { stateFile } = files(t);
   const run = (min, row) => runWatchdog({ stateFile, observed: collectTelemetry({ input: dockerInput([row]), now: () => ago(-min) }) });
@@ -1733,6 +1903,7 @@ test("Vigia corta o docker ps após priorizar ativos e ordenar cada grupo por id
   let selected;
   collectTelemetry({ ...opts, run(command, args, options) {
     if (command !== "docker") return opts.run(command, args, options);
+    if (args[0] === "context") return "unix:///tmp/example.sock";
     if (args[0] === "ps") return input.docker;
     selected = args.slice(5);
     return "";
@@ -1764,6 +1935,78 @@ test("Docker mantém os avisos com o Tech Lead quando o destino de produção mu
     assert.deepEqual(destinations(result.alerts), elapsed % 1440 === 0 ? all : []);
     assert.deepEqual(destinations(readJson(stateFile).last_alerts), all);
   }
+});
+
+test("Docker ignora destinos remotos, inclusive no contexto ativo, sem guardar o endereço", (t) => {
+  const { opts } = liveCollection(t, { held: false });
+  const { stateFile } = files(t);
+  const remote = "ssh://SENTINELA";
+  runWatchdog({ stateFile, observed: observe(clean()) });
+  const partial = observe(clean());
+  partial.sources.docker = { status: "partial", code: "inspect_failed" };
+  runWatchdog({ stateFile, observed: partial });
+  for (const [env, endpoint] of [[{ DOCKER_HOST: remote }], [{ DOCKER_CONTEXT: "external" }, remote],
+    [{}, "npipe:////SENTINELA/pipe/engine"], [{}, "tcp://SENTINELA"], [{ DOCKER_HOST: "unix:///tmp/example.sock", DOCKER_CONTEXT: "external" }, remote]]) {
+    const calls = [];
+    const observed = collectTelemetry({ ...opts, env: { ...opts.env, ...env }, run(command, args, options) {
+      if (command !== "docker") return opts.run(command, args, options);
+      calls.push(args[0]);
+      return endpoint ?? "";
+    } });
+    assert.deepEqual(calls, endpoint ? ["context"] : []);
+    assert.deepEqual(observed.sources.docker, { status: "unavailable", code: "remote", consulted: false });
+    assert.equal(observed.host.containers_running, null);
+    assert.equal(observed.host.containers, null);
+    const result = runWatchdog({ stateFile, observed });
+    assert.deepEqual(rules(result), []);
+    assert.doesNotMatch(JSON.stringify([result, readJson(stateFile)]), /SENTINELA/);
+    assert.equal(observed.sources.docker.last_ok_at, iso(0));
+    assert.equal(observed.sources.docker.inspection_failures, 1);
+    const report = optimizerReport({ profile: {}, watchdogFile: stateFile, now: opts.now });
+    assert.equal(report.sources.docker.code, "remote");
+  }
+});
+
+test("Docker mantém socket e pipe locais fixos nas duas consultas", (t) => {
+  const { opts } = liveCollection(t, { held: false });
+  const input = dockerInput([risky]);
+  for (const endpoint of ["unix:///tmp/example.sock", "npipe:////./pipe/engine"]) {
+    for (const env of [{ DOCKER_HOST: endpoint }, {}, { DOCKER_CONTEXT: "local" }]) {
+      const calls = [];
+      const observed = collectTelemetry({ ...opts, env: { ...opts.env, ...env }, run(command, args, options) {
+        if (command !== "docker") return opts.run(command, args, options);
+        if (args[0] === "context") return endpoint + "\n";
+        calls.push([args[0], options.env?.DOCKER_HOST, options.env?.DOCKER_CONTEXT]);
+        return args[0] === "ps" ? input.docker : input.docker_inspect;
+      } });
+      assert.deepEqual(calls, [["ps", endpoint, ""], ["inspect", endpoint, ""]]);
+      assert.equal(observed.sources.docker.status, "ok");
+      assert.equal(observed.host.containers_running, 1);
+    }
+  }
+});
+
+test("Docker tolera dez segundos de avanço e dead sem data não ganha idade", () => {
+  for (const state of ["dead", "exited"]) {
+    for (const delta of [10000, 10001, null]) {
+      const input = dockerInput([{ state, marked: 1, policy: "always" }]);
+      input.docker_inspect = input.docker_inspect.replace(iso(0), delta === null ? "0001-01-01T00:00:00Z" : new Date(ms + delta).toISOString());
+      const valid = delta === 10000 || (state === "dead" && delta === null);
+      const result = check(input);
+      assert.equal(result.observed.sources.docker.status, valid ? "ok" : "partial");
+      assert.equal(result.observed.host.containers.stopped_over_24h, 0);
+      assert.deepEqual(rules(result), valid ? ["container_restart"] : []);
+    }
+  }
+});
+
+test("Docker reconhece cpuset como teto de CPU e mantém o aviso de memória", () => {
+  const input = dockerInput([risky, { ...risky, memory: 0 }, risky]);
+  input.docker_inspect = input.docker_inspect.split("\n").map((row, i) => row + "|" + ["0", "0-2,4", ""][i]).join("\n");
+  const observed = observe(input);
+  assert.equal(observed.sources.docker.status, "ok");
+  assert.deepEqual(observed.host.containers.unlimited,
+    [{ id: "000000000002", code: "memory" }, { id: "000000000003", code: "cpu" }]);
 });
 
 test("Docker conta exited e dead só após 24 h, emite um alerta a partir de cinco, mesmo sem label", () => {
@@ -1860,6 +2103,7 @@ test("Docker limita a inspeção em lote, protege a pasta e omite conteúdo mesm
     const calls = [];
     const observed = collectTelemetry({ ...opts, run(command, args, options) {
       if (command !== "docker") return opts.run(command, args, options);
+      if (args[0] === "context") return "npipe:////./pipe/engine";
       calls.push({ args, options });
       if (args[0] === "ps") return input.docker;
       const rows = input.docker_inspect.split("\n").reverse().slice(0, 128);
@@ -1872,7 +2116,7 @@ test("Docker limita a inspeção em lote, protege a pasta e omite conteúdo mesm
     const { args, options } = calls[1];
     assert.deepEqual(args.slice(0, 4), ["inspect", "--type", "container", "--format"]);
     assert.equal(args[4], '{{.Id}}|{{.State.Status}}|{{.State.FinishedAt}}|{{if index .Config.Labels "run_id"}}1{{else}}0{{end}}|' +
-      "{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}|{{.HostConfig.CpuQuota}}");
+      "{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}|{{.HostConfig.CpuQuota}}|{{.HostConfig.CpusetCpus}}");
     assert.equal(args.length, 5 + 128);
     assert.equal(options.cwd, path.dirname(process.execPath));
     assert.equal(options.timeout, 5000);
@@ -1904,6 +2148,7 @@ test("Docker só é opcional com binário ausente ou daemon parado", (t) => {
     const { opts } = liveCollection(t, { held: false });
     const observed = collectTelemetry({ ...opts, dryRun: true, run(command, ...args) {
       if (command !== "docker") return opts.run(command, ...args);
+      if (args[0][0] === "context") return "unix:///tmp/example.sock";
       if (typeof output === "string") return output;
       throw Object.assign(new Error("SENTINELA"), output);
     } });

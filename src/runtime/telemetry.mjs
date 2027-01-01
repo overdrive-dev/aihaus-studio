@@ -7,7 +7,7 @@ import { withQueueState } from "./gates.mjs";
 import { checkResources, ramThresholds } from "./holds.mjs";
 import { admitHost, cpuDelta, hostLimits, recordSample, sampleHost } from "./host-limits.mjs";
 import { readJson } from "./state-file.mjs";
-import { checkWorktreeCapacity } from "./watchdog.mjs";
+import { botAliases, botIdentity, checkWorktreeCapacity } from "./watchdog.mjs";
 
 const minute = 60_000;
 const gb = 1024 ** 3;
@@ -35,7 +35,7 @@ function incomplete(result) {
 function reader({ run, input, now, platform }) {
   const deadline = now() + minute;
   const wallDeadline = Date.now() + minute;
-  return (command, args, { timeout = 5000 } = {}) => {
+  return (command, args, { timeout = 5000, env } = {}) => {
     if (input) failed("not_configured");
     // A última amostra da janela de retomada pode ocorrer após o orçamento das consultas.
     const remaining = command === "vm_stat" && !args.length ? timeout :
@@ -43,6 +43,7 @@ function reader({ run, input, now, platform }) {
     if (remaining <= 0) failed("ETIMEDOUT");
     return run(command, args, {
       ...(platform === "win32" ? { cwd: path.dirname(process.execPath) } : {}),
+      ...(env && { env }),
       encoding: "utf8", windowsHide: true, timeout: Math.min(timeout, remaining),
       stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 * 1024 * 1024,
     });
@@ -88,13 +89,24 @@ function processes(read, platform) {
 const dockerStates = new Set(["created", "running", "paused", "restarting", "removing", "exited", "dead"]);
 const active = (state) => ["running", "paused", "restarting"].includes(state);
 const inspectFormat = '{{.Id}}|{{.State.Status}}|{{.State.FinishedAt}}|{{if index .Config.Labels "run_id"}}1{{else}}0{{end}}|' +
-  "{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}|{{.HostConfig.CpuQuota}}";
+  "{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}|{{.HostConfig.CpuQuota}}|{{.HostConfig.CpusetCpus}}";
 
-function collectDocker(input, read, now, sources) {
-  let output;
+function collectDocker(input, read, now, sources, env) {
+  let output, options;
   try {
     if (input && input.docker == null) failed("ENOENT");
-    output = input ? input.docker : read("docker", ["ps", "--all", "--no-trunc", "--format", "{{.ID}}|{{.State}}"]);
+    if (!input) {
+      const host = env.DOCKER_HOST && !env.DOCKER_CONTEXT ? env.DOCKER_HOST :
+        read("docker", ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]).trim();
+      if (!host || host === "<no value>") failed();
+      if (!/^unix:\/\/\/[^/]/.test(host) && !/^npipe:\/\/\/\/\.\/pipe\/.+/i.test(host.replaceAll("\\", "/"))) {
+        sources.docker = { status: "unavailable", code: "remote", consulted: false };
+        return { containers_running: null, containers: null };
+      }
+      // Fixe o destino verificado mesmo que o contexto mude entre as consultas.
+      options = { env: { ...env, DOCKER_CONTEXT: "", DOCKER_HOST: host } };
+    }
+    output = input ? input.docker : read("docker", ["ps", "--all", "--no-trunc", "--format", "{{.ID}}|{{.State}}"], options);
     if (typeof output !== "string") failed();
   } catch (err) {
     const detail = String(err.stderr ?? "");
@@ -122,7 +134,7 @@ function collectDocker(input, read, now, sources) {
   sources.docker = ids.size > pending.size ? partial("container_limit") : { status: "ok" };
   if (pending.size) {
     try {
-      output = input ? input.docker_inspect : read("docker", ["inspect", "--type", "container", "--format", inspectFormat, ...pending]);
+      output = input ? input.docker_inspect : read("docker", ["inspect", "--type", "container", "--format", inspectFormat, ...pending], options);
     } catch (err) {
       // Um ID pode ter sumido. O Docker ainda devolve as linhas válidas dos demais.
       output = err.stdout;
@@ -130,24 +142,27 @@ function collectDocker(input, read, now, sources) {
     }
     const at = now();
     for (const line of typeof output === "string" ? output.trim().split(/\r?\n/) : []) {
-      const [id, state, finished, marked, policy, memory, cpus, quota, extra] = line.split("|");
+      const [id, state, finished, marked, policy, memory, cpus, quota, cpuset = "", extra] = line.split("|");
       const stopped = state === "exited" || state === "dead";
-      const end = Date.parse(finished);
-      if (!pending.has(id) || !dockerStates.has(state) || (stopped && (!/^\d{4}-\d\d-\d\dT/.test(finished) || !(end > 0 && end <= at))) ||
+      const unknown = state === "dead" && /^0001-01-01T00:00:00(?:\.0+)?Z$/.test(finished);
+      const end = unknown ? null : Date.parse(finished);
+      if (!pending.has(id) || !dockerStates.has(state) || (stopped && !unknown &&
+          (!/^\d{4}-\d\d-\d\dT/.test(finished) || !(end > 0 && end <= at + 10000))) ||
           !["0", "1"].includes(marked) || !["", "no", "on-failure", "unless-stopped", "always"].includes(policy) ||
-          ![memory, cpus, quota].every((n) => /^-?\d+$/.test(n)) || extra !== undefined) {
+          ![memory, cpus, quota].every((n) => /^-?\d+$/.test(n)) ||
+          (cpuset && !/^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/.test(cpuset)) || extra !== undefined) {
         if (line) sources.docker = partial("inspect_failed");
         continue;
       }
       pending.delete(id);
       containers.inspected++;
       containers.skipped--;
-      if (stopped && at - end > 1440 * minute) containers.stopped_over_24h++;
+      if (stopped && end !== null && at - end > 1440 * minute) containers.stopped_over_24h++;
       if (marked === "0") continue;
       containers.marked++;
       const short = id.slice(0, 12);
       if (policy === "always" || policy === "unless-stopped") containers.restart.push({ id: short, code: policy });
-      const noCpu = +cpus <= 0 && +quota <= 0;
+      const noCpu = +cpus <= 0 && +quota <= 0 && !cpuset;
       if (active(state) && (+memory <= 0 || noCpu)) {
         containers.unlimited.push({ id: short, code: +memory > 0 ? "cpu" : noCpu ? "memory_cpu" : "memory" });
       }
@@ -184,8 +199,9 @@ function inventory(trees, projects, now, limits, sources) {
       if (a?.state === "done" && !failure && (a.orcaSessionId == null || a.orcaSessionId === "")) continue;
       if (!id(a?.orcaSessionId) || !id(a.state) || !time(a.updatedAt)) { sources.worktrees = partial(); continue; }
       if (failure && !time(main.stateStartedAt)) sources.worktrees = partial();
+      const bot = id(tree.botId) ? tree.botId : label(tree.bot) ? botIdentity(tree.bot) : null;
       agents.push({
-        id: session(a.orcaSessionId), bot: tree.botHome && label(tree.bot) ? tree.bot : null,
+        id: session(a.orcaSessionId), bot: tree.botHome ? bot : null,
         state_started_at: time(a.stateStartedAt) ? a.stateStartedAt : null,
         state: ["working", "done"].includes(a.state) ? a.state : "other", updated_at: a.updatedAt,
         failed_at: failure && time(main.stateStartedAt) ? main.stateStartedAt : null,
@@ -269,6 +285,7 @@ function collectOrca({ input, read, command, sources, now, projects, limits, pen
     bots = listing.bots;
   } catch (err) { sources.bots = failure(err); return result; }
 
+  const botIds = new Map();
   const checked = new Set();
   const cards = new Set();
   const waiting = [];
@@ -276,6 +293,8 @@ function collectOrca({ input, read, command, sources, now, projects, limits, pen
   for (const bot of bots) {
     const name = bot?.name;
     if (!label(name) || name.startsWith("-")) { sources.items = partial(); continue; }
+    const identity = id(bot.id) ? bot.id : botIdentity(name);
+    botIds.set(botIdentity(name), identity);
     try {
       const listing = query("items", ["bot", "item", "list", "--bot", name, "--status", "waiting,needs-you", "--limit", "100"],
         input?.items?.[name]);
@@ -289,7 +308,7 @@ function collectOrca({ input, read, command, sources, now, projects, limits, pen
         if (!time(item.lastActivityAt) || (item.snoozedUntil != null && !time(item.snoozedUntil))) { complete = false; continue; }
         if (item.snoozedUntil > now) continue;
         const since = Math.max(item.lastActivityAt, time(item.wait?.at) ? item.wait.at : 0);
-        const row = { id: item.uid, bot: name, since };
+        const row = { id: item.uid, bot: identity, since };
         waiting.push(row);
         for (const link of Array.isArray(item.links) ? item.links : []) {
           if (link?.kind === "automation" && link.active === true && id(link.ref) && id(bot.id)) {
@@ -298,10 +317,13 @@ function collectOrca({ input, read, command, sources, now, projects, limits, pen
           }
         }
       }
-      if (complete) checked.add(name);
+      if (complete) checked.add(identity);
       else sources.items = partial();
     } catch { sources.items = partial("bot_failed"); }
   }
+  for (const identity of [...botIds.values()]) botIds.set(identity, identity);
+  result[botAliases] = botIds;
+  for (const a of result.agents ?? []) a.bot = botIds.get(a.bot) ?? a.bot;
   sources.items ??= { status: "ok" };
   if (checked.size || waiting.length || !bots.length) result.waiting_items = waiting;
   if (reminders.length) {
@@ -460,7 +482,7 @@ export function collectTelemetry({
     }
   };
   const heavy_observed = metric("processes", () => countHeavy(input ? input.processes : processes(read, platform), input?.platform ?? platform));
-  const docker = collectDocker(input, read, now, sources);
+  const docker = collectDocker(input, read, now, sources, env);
   const volumes = new Map();
   for (const project of projects) {
     if (!project.repo_path) continue;
