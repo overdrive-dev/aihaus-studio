@@ -126,7 +126,7 @@ export async function heavyRun(options) {
       try {
         if (!seq) {
           const entry = queue("enqueue", {
-            priority, cwd, sha, small, project, deadline, slot: env.AIHAUS_HEAVY_SLOT, owner: { ...localOwner, child_pid: null },
+            priority, cwd, sha, small, memory_mb: memoryMb, project, deadline, slot: env.AIHAUS_HEAVY_SLOT, owner: { ...localOwner, child_pid: null },
           });
           if (entry.nested) break;
           seq = entry.job.seq;

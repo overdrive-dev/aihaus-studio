@@ -86,7 +86,9 @@ node bin/aihaus-studio.mjs watchdog --collect --profile "<perfil.json>" --state-
 node bin/aihaus-studio.mjs optimizer-report --profile "<perfil.json>" --state-file "<privado>/watchdog-state.json" --summary
 node bin/aihaus-studio.mjs watchdog --worktree "<pasta-pai>" --repo "<repo>" --config config.json # antes de criar
 node bin/aihaus-studio.mjs watchdog --worktree "<wt>" --config config.json # antes de instalar, compilar ou testar
+# Use `--reserve reviewer` só para revisão somente leitura e `--reserve worker` nos demais casos.
 node bin/aihaus-studio.mjs watchdog --worktree "<wt>" --profile "<perfil.json>" --config config.json --reserve worker
+# Se o revisor precisar testar, use a fila heavy-run.
 node bin/aihaus-studio.mjs heavy-run --profile "<perfil.json>" --config config.json --command "npm test"
 node bin/aihaus-studio.mjs hold --profile "<perfil.json>" --operation status
 node bin/aihaus-studio.mjs verify-gate --input <gate.json> --repo <wt> # guarde o JSON fora da worktree
