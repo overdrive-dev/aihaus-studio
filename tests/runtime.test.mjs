@@ -1268,6 +1268,57 @@ for (const kind of ["dependência", "módulo", "módulo com config.worktree"]) {
   });
 }
 
+for (const link of ["grupo/modulo", "grupo"]) {
+  test("p02: recusa link ou junção em " + link + " antes do status do submódulo", (t) => {
+    const { root, wt, git, clean, receiptOut } = p02Fixture(t);
+    git("-C", wt, "update-index", "--add", "--cacheinfo", "160000," + git("rev-parse", "HEAD") + ",grupo/modulo");
+    const source = path.join(wt, link);
+    const target = path.join(root, "externo");
+    mkdirSync(path.dirname(source), { recursive: true });
+    mkdirSync(target);
+    symlinkSync(target, source, process.platform === "win32" ? "junction" : "dir");
+    const original = childProcess.spawnSync;
+    t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+    t.mock.method(childProcess, "spawnSync", (cmd, args, opts) => {
+      assert.ok(!args.includes("status"), "status antes de conferir o caminho do módulo");
+      return original(cmd, args, opts);
+    });
+    syncBuiltinESMExports();
+    for (const dryRun of [true, false]) {
+      assert.throws(() => clean({ dryRun }), /p02_nested_repository: grupo\/modulo .*link/);
+    }
+    assert.equal(existsSync(receiptOut), false);
+    assert.ok(existsSync(target));
+  });
+}
+
+for (const name of ["commondir", "objects/info/alternates"]) {
+  test("p02: recusa submódulo próprio com " + name, (t) => {
+    const { metadata, refuse } = guardedRepo(t, true);
+    writeFileSync(path.join(metadata, name), name === "commondir" ? ".\n" : "");
+    refuse(name === "commondir" ? /destino externo/ : /configuração não aceita/);
+  });
+}
+
+for (const flag of ["skip-worktree", "assume-unchanged"]) {
+  test("p02: protege alteração com " + flag + " no índice interno", (t) => {
+    const { wt, clean, receiptOut } = p02Fixture(t);
+    const dir = path.join(wt, "dist");
+    mkdirSync(dir);
+    const git = initGitRepo(dir);
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("update-index", "--" + flag, "README.md");
+    const file = path.join(dir, "README.md");
+    writeFileSync(file, "edição");
+    assert.equal(git("status", "--porcelain"), "");
+    for (const dryRun of [true, false]) {
+      assert.throws(() => clean({ dryRun }), /p02_nested_repository: dist .*marcas do índice/);
+    }
+    assert.equal(readFileSync(file, "utf8"), "edição");
+    assert.equal(existsSync(receiptOut), false);
+  });
+}
+
 test("p02: gitlink exige destino sob modules da própria worktree e sem junção", (t) => {
   const { dir, metadata, refuse, repo, filter } = guardedRepo(t, true);
   const target = path.join(repo, ".git", "modules", "dist");
