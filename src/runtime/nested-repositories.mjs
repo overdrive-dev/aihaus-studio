@@ -19,16 +19,21 @@ const PERMISSION = "sem permissão. Confira o proprietário e o acesso à pasta"
 const SUBMODULE = "repositório interno com submódulo. Preserve a pasta e revise o módulo separadamente";
 const MODULE_REMOVAL = "A limpeza parou aqui e não conferiu o restante da worktree. Preserve o trabalho. " +
   "Confira a worktree inteira e cada módulo, mesmo após deinit. Confira os links e junções no caminho antes de entrar em cada módulo. Se encontrar algum, pare. " +
-  "Revise os arquivos e os ignorados (git status --ignored --ignore-submodules=all na worktree e dentro de cada módulo), os commits e outros repositórios. " +
+  "Confira o destino do arquivo .git e a configuração do módulo antes de executar comandos nele. " +
+  "Revise os arquivos e os ignorados (git -c core.fsmonitor=false status --ignored --ignore-submodules=all na worktree e dentro de cada módulo), os commits e outros repositórios. " +
   "O git worktree remove comum recusa essa pasta. Nunca force a limpeza pelo p02. " +
   "A remoção manual com --force é uma ação destrutiva que exige autorização conforme a política (§4, Needs you) e apaga tudo o que estiver na pasta, inclusive o trabalho não publicado.";
+
+export function brief(value) {
+  return value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").slice(0, 200);
+}
 
 export function inspectNestedRepositories(root, submodules = new Set(), worktreeGitDir) {
   const deadline = performance.now() + 30000;
   let current = root;
   function refuse(reason) {
     const relative = path.relative(root, current).split(path.sep).join("/") || ".";
-    const error = new Error("p02_nested_repository: " + relative + " (" + reason + ")");
+    const error = new Error("p02_nested_repository: " + brief(relative) + " (" + reason + ")");
     error.code = "p02_nested_repository";
     error.path = relative;
     throw error;
@@ -48,8 +53,9 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
   let autocrlf;
   function lineEndings() {
     if (autocrlf !== undefined) return autocrlf;
-    const result = spawnSync("git", ["-C", root, "-c", "core.longpaths=true", "-c", "core.fsmonitor=false", "config", "--no-includes", "--get", "core.autocrlf"],
-      { encoding: "utf8", env: host, timeout: remaining(), windowsHide: true });
+    const result = spawnSync("git", ["-C", root, "-c", "core.longpaths=true", "-c", "core.fsmonitor=false",
+      "-c", "log.showSignature=false", "config", "--no-includes", "--get", "core.autocrlf"],
+      { encoding: "utf8", env: { ...host, GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0" }, timeout: remaining(), windowsHide: true });
     if (result.error) throw result.error;
     if (![0, 1].includes(result.status) || result.stderr) refuse(INVALID);
     autocrlf = result.stdout.trim() || "false";

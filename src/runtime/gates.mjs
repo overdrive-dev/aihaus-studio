@@ -7,11 +7,11 @@
  */
 import { spawnSync } from "node:child_process";
 import {
-  existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
+  closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync,
   realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { inspectNestedRepositories } from "./nested-repositories.mjs";
+import { brief, inspectNestedRepositories } from "./nested-repositories.mjs";
 import { LEVEL_RANK } from "./diff-check.mjs";
 import { localOwner, pidAlive, readJson, withFileLock, writeJsonAtomic } from "./state-file.mjs";
 
@@ -21,6 +21,10 @@ const DEFAULT_MIGRATION_RE = /(?:^|\/)(?:migrations|alembic\/versions|db\/migrat
 
 function git(repo, args, opts = {}) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+  if (opts.cleanup) {
+    env.GIT_NO_LAZY_FETCH = "1";
+    env.GIT_OPTIONAL_LOCKS = "0";
+  }
   const res = spawnSync("git", ["-C", repo, ...args], {
     encoding: opts.binary ? null : "utf8", env, input: opts.input, maxBuffer: 32 * 1024 * 1024,
   });
@@ -611,7 +615,9 @@ function canonicalPath(value) {
 }
 
 function worktreeGit(repo, args, opts) {
-  return git(repo, ["-c", "core.longpaths=true", "-c", "core.fsmonitor=false", ...args], opts);
+  // A remoção também consulta o índice. Preserve o caminho de hooks usado pelos filtros.
+  return git(repo, ["-c", "core.longpaths=true", "-c", "core.fsmonitor=false",
+    "-c", "log.showSignature=false", ...args], { ...opts, cleanup: true });
 }
 
 function inventory(repo, includePrunable = false) {
@@ -661,11 +667,56 @@ function registeredGitDir(repo, dir) {
       !matches("gitdir", marker) || !matches("commondir", common)) {
     throw new Error("Recusado: diretório Git da worktree não corresponde ao registro. Confira o vínculo da pasta.");
   }
+  checkWorktreeConfig(repo, target);
   return target;
 }
 
-function brief(value) {
-  return value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").slice(0, 200);
+function checkWorktreeConfig(repo, gitDir) {
+  const file = path.join(gitDir, "config.worktree");
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return;
+  const invalid = "Recusado: config.worktree inválido ou ilegível.";
+  const extension = worktreeGit(repo, ["config", "--local", "--no-includes", "--type=bool", "--get", "extensions.worktreeConfig"],
+    { check: false });
+  if (extension.stderr || ![0, 1].includes(extension.status)) throw new Error(invalid);
+  if (extension.status === 1 || extension.stdout.trim() === "false") return;
+  if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error(invalid);
+  const input = readFileSync(file);
+  if (input.includes(0)) throw new Error(invalid);
+  // Use o parser no repositório principal, sem abrir o alvo nem seguir inclusões.
+  const keys = worktreeGit(repo, ["config", "--file", "-", "--no-includes", "--name-only", "--null", "--list"],
+    { input, check: false });
+  if (keys.status !== 0 || keys.stderr) throw new Error(invalid);
+  const names = new Set(keys.stdout.split("\0").filter(Boolean));
+  for (const key of names) {
+    if (key === "core.bare") {
+      const bare = worktreeGit(repo, ["config", "--file", "-", "--no-includes", "--type=bool", "--get-all", key],
+        { input, check: false });
+      if (bare.status !== 0 || bare.stderr || !/^(false\n)+$/.test(bare.stdout)) {
+        throw new Error("Recusado: config.worktree só aceita false para core.bare");
+      }
+    } else if (!["core.sparsecheckout", "core.sparsecheckoutcone", "index.sparse"].includes(key)) {
+      throw new Error("Recusado: chave não aceita em config.worktree — " + brief(key.replace(/\..*\./s, ".*.")));
+    }
+  }
+}
+
+const PRIVATE_REFS = ["refs/worktree/", "refs/bisect/", "refs/rewritten/"];
+const GIT_MESSAGES = new Set(["COMMIT_EDITMSG", "MERGE_MSG", "SQUASH_MSG", "TAG_EDITMSG", "NOTES_EDITMSG", "EDIT_DESCRIPTION"]);
+
+function rootRefs(gitDir) {
+  // Leia só o prefixo, mesmo em arquivos grandes como o índice.
+  const header = Buffer.alloc(66);
+  return readdirSync(gitDir).filter((name) => {
+    if (!/^[A-Za-z0-9_-]+$/.test(name) || GIT_MESSAGES.has(name) || name === "HEAD" || name === "FETCH_HEAD") return false;
+    const file = path.join(gitDir, name);
+    if (!lstatSync(file).isFile()) return false;
+    const fd = openSync(file, "r");
+    try {
+      const value = header.toString("utf8", 0, readSync(fd, header));
+      return value.startsWith("ref: ") || /^(?:[a-f0-9]{40}|[a-f0-9]{64})\s*$/i.test(value);
+    } finally { closeSync(fd); }
+  });
 }
 
 function privateCommits(dir, gitDir) {
@@ -673,28 +724,37 @@ function privateCommits(dir, gitDir) {
   const reftable = existsSync(path.join(gitDir, "reftable"));
   const refs = worktreeGit(dir, ["for-each-ref", "--format=%(refname)",
     ...(reftable ? ["--include-root-refs", "[A-Z]*"] : []),
-    "refs/worktree/", "refs/bisect/", "refs/rewritten/"], { check: false });
+    ...PRIVATE_REFS], { check: false });
   if (refs.status !== 0 || refs.stderr) {
+    const broken = refs.stderr?.match(/refs\/(?:worktree|bisect|rewritten)\/[^\s]+/)?.[0];
+    if (broken) throw new Error("Recusado: referência privada inválida — " + brief(broken));
     throw new Error("Recusado: não foi possível conferir as referências privadas da worktree.");
   }
-  const rootRef = /^(?:[A-Z_]+_HEAD|AUTO_MERGE|BISECT_EXPECTED_REV|NOTES_MERGE_PARTIAL|NOTES_MERGE_REF|MERGE_AUTOSTASH)$/;
   const names = refs.stdout.split("\n");
-  if (!reftable) names.push(...readdirSync(gitDir).filter((name) => rootRef.test(name)));
+  if (!reftable) names.push(...rootRefs(gitDir));
   const local = names.filter((name) => name && name !== "HEAD" && name !== "FETCH_HEAD");
   const commits = new Map();
   if (!local.length) return commits;
   // O prefixo evita resolver uma tag homônima quando uma referência de raiz está quebrada.
-  const input = local.map((name) => "worktrees/" + path.basename(gitDir) + "/" + name + "^{commit}\n").join("");
-  const batch = worktreeGit(dir, ["cat-file", "--batch-check=%(objectname)"], { input, check: false });
+  const prefix = "worktrees/" + path.basename(gitDir) + "/";
+  // Os nomes locais já vêm do Git ou da seleção de raízes. O ID do registro vem do disco.
+  if (worktreeGit(dir, ["check-ref-format", prefix + local[0]], { check: false }).status !== 0) {
+    throw new Error("Recusado: nome do registro da worktree inválido para uma referência privada. " +
+      "Preserve o trabalho e recrie a worktree com um nome simples, sem espaços ou pontos consecutivos.");
+  }
+  const input = local.map((name) => prefix + name + "^{}\n").join("");
+  const batch = worktreeGit(dir, ["cat-file", "--batch-check=%(objectname) %(objecttype)"], { input, check: false });
   if (batch.status !== 0) throw new Error("Recusado: não foi possível conferir as referências privadas da worktree.");
   const ids = batch.stdout.split("\n");
   local.forEach((name, i) => {
-    if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(ids[i])) commits.set(ids[i], name);
+    const commit = /^([a-f0-9]{40}|[a-f0-9]{64}) commit$/i.exec(ids[i]);
+    if (commit) commits.set(commit[1], name);
+    else if (name.startsWith("refs/")) throw new Error("Recusado: referência privada " + brief(name) + " sem commit verificável.");
   });
   return commits;
 }
 
-function inspectWorktree(dir, gitDir, allowed) {
+function inspectWorktree(dir, gitDir, allowed, head) {
   if (["MERGE_HEAD", "rebase-apply", "rebase-merge"].some((file) => existsSync(path.join(gitDir, file)))) {
     throw new Error("Recusado: merge ou rebase em andamento.");
   }
@@ -711,7 +771,7 @@ function inspectWorktree(dir, gitDir, allowed) {
         const parent = name.slice(0, i);
         if (checked.has(parent)) continue;
         if (lstatSync(path.join(dir, parent), { throwIfNoEntry: false })?.isSymbolicLink()) {
-          throw new Error("Recusado: " + parent + " é link ou junção no caminho rastreado.");
+          throw new Error("Recusado: " + brief(parent) + " é link ou junção no caminho rastreado.");
         }
         checked.add(parent);
       }
@@ -719,8 +779,7 @@ function inspectWorktree(dir, gitDir, allowed) {
     if (/^[a-zS] /.test(entry) && lstatSync(path.join(dir, name), { throwIfNoEntry: false })) blocked.push(name);
   }
   inspectNestedRepositories(dir, submodules, gitDir);
-  // Não grave o índice atualizado: a próxima conferência precisa repetir os avisos.
-  const status = worktreeGit(dir, ["--no-optional-locks", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all",
+  const status = worktreeGit(dir, ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all",
     "--ignored=matching", "--ignore-submodules=none"]);
   if (status.stderr) {
     const warning = brief(status.stderr.split(/[\r\n]/, 1)[0]);
@@ -735,19 +794,25 @@ function inspectWorktree(dir, gitDir, allowed) {
       blocked.push(name);
     }
   }
-  if (blocked.length) throw new Error(`Recusado: alterações locais ou ignorados protegidos: ${blocked.join(", ")}`);
+  if (blocked.length) throw new Error("Recusado: alterações locais ou ignorados protegidos: " + blocked.map(brief).join(", "));
 
-  const history = worktreeGit(dir, ["reflog", "show", "--format=%H", "HEAD"]).stdout;
   const commits = privateCommits(dir, gitDir);
-  const input = history + [...commits.keys()].join("\n");
+  const history = worktreeGit(dir, ["reflog", "show", "--format=%H %gD", "HEAD",
+    ...PRIVATE_REFS.map((ref) => "--glob=" + ref + "*")]).stdout.split("\n").filter(Boolean);
+  const input = [...history.map((line) => line.split(" ", 1)[0]), ...commits.keys()].join("\n");
   const result = worktreeGit(dir, ["rev-list", "-1", "HEAD", "--not", "--branches", "--remotes", "--stdin"], { input, check: false });
   if (result.status !== 0) throw new Error("Recusado: não foi possível conferir os commits da worktree.");
   const sha = result.stdout.trim();
   if (commits.has(sha)) {
+    const retained = sha === head || history.some((line) => line.startsWith(sha + " "));
     throw new Error("Recusado: referência privada " + brief(commits.get(sha)) + " com commit sem branch local ou referência remota. " +
-      "Crie uma branch com " + sha + " ou apague a referência se puder descartar o commit.");
+      "Crie uma branch com " + sha + (retained ? "." : " ou apague a referência se puder descartar o commit."));
   }
   if (sha) {
+    if (sha !== head && history.some((line) => line.startsWith(sha + " refs/")) &&
+        !history.some((line) => line.startsWith(sha + " HEAD@"))) {
+      throw new Error("Recusado: commit só no reflog de referência privada. Crie uma branch com " + sha + ".");
+    }
     throw new Error("Recusado: commit de HEAD ou do reflog sem branch local ou referência remota.");
   }
   if (process.platform === "win32") {
@@ -822,7 +887,7 @@ export function cleanupWorktreeP02({
 
   let receipt = pending;
   if (gitDir) {
-    const discarded = inspectWorktree(wtDir, gitDir, allowed);
+    const discarded = inspectWorktree(wtDir, gitDir, allowed, matched.head);
     receipt = {
       schema_version: 1, kind: "p02_cleanup_receipt", run_id: runId, repo: repoDir,
       worktree_removed: false, worktree_path: wtDir, target_id: targetId, head_sha: matched.head,
@@ -836,7 +901,7 @@ export function cleanupWorktreeP02({
     if (!pending) writeFileSync(out, JSON.stringify(receipt, null, 2) + "\n", { flag: "wx" });
 
     const current = lookup();
-    if (JSON.stringify(inspectWorktree(wtDir, registeredGitDir(repoDir, wtDir), allowed)) !== JSON.stringify(discarded) ||
+    if (JSON.stringify(inspectWorktree(wtDir, registeredGitDir(repoDir, wtDir), allowed, current?.head)) !== JSON.stringify(discarded) ||
         current?.head !== matched.head || current.branch !== matched.branch) {
       throw new Error("Worktree alterada durante a conferência. Repita a simulação.");
     }
