@@ -14,12 +14,17 @@ const INVALID = "repositório inválido ou incompleto. Confira os metadados do G
 const EXTERNAL = "destino externo ou link no caminho. Preserve a pasta e confira os vínculos";
 const CONFIG = "configuração não aceita. Preserve a pasta e revise a configuração local";
 const TIMEOUT = "prazo esgotado. Reduza a árvore a conferir e repita a simulação";
+const LONG_PATH = "caminho longo demais. Encurte o caminho e repita a simulação";
 const PERMISSION = "sem permissão. Confira o proprietário e o acesso à pasta";
 const SUBMODULE = "repositório interno com submódulo. Preserve a pasta e revise o módulo separadamente";
+const MODULE_REMOVAL = "A limpeza parou aqui e não conferiu o restante da worktree. Preserve o trabalho. " +
+  "Confira a worktree inteira e cada módulo, mesmo após deinit. Revise os arquivos, os ignorados (git status --ignored), " +
+  "os commits e outros repositórios. O git worktree remove comum recusa essa pasta. " +
+  "Só --force permite removê-la e apaga tudo o que estiver na pasta, inclusive o trabalho não publicado. " +
+  "Depois de confirmar a cópia, use git worktree remove --force <worktree>";
 
 export function inspectNestedRepositories(root, submodules = new Set(), worktreeGitDir) {
   const deadline = performance.now() + 30000;
-  const modulesDir = worktreeGitDir && path.join(worktreeGitDir, "modules");
   let current = root;
   function refuse(reason) {
     const relative = path.relative(root, current).split(path.sep).join("/") || ".";
@@ -43,7 +48,7 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
   let autocrlf;
   function lineEndings() {
     if (autocrlf !== undefined) return autocrlf;
-    const result = spawnSync("git", ["-C", root, "config", "--no-includes", "--get", "core.autocrlf"],
+    const result = spawnSync("git", ["-C", root, "-c", "core.longpaths=true", "config", "--no-includes", "--get", "core.autocrlf"],
       { encoding: "utf8", env: host, timeout: remaining(), windowsHide: true });
     if (result.error) throw result.error;
     if (![0, 1].includes(result.status) || result.stderr) refuse(INVALID);
@@ -52,7 +57,7 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
     return autocrlf;
   }
   function run(dir, args, input) {
-    const result = spawnSync("git", ["-C", dir, "-c", "core.hooksPath=/dev/null",
+    const result = spawnSync("git", ["-C", dir, "-c", "core.longpaths=true", "-c", "core.hooksPath=/dev/null",
       "-c", "core.fsmonitor=false", "-c", "protocol.allow=never", ...args], {
       encoding: "utf8", windowsHide: true, input, timeout: remaining(), maxBuffer: 8 * 1024 * 1024,
       env: { ...env, GIT_CEILING_DIRECTORIES: path.dirname(dir) },
@@ -60,24 +65,19 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
     remaining();
     if (result.error) throw result.error;
     if (/dubious ownership|permission denied|access is denied/i.test(result.stderr)) refuse(PERMISSION);
+    if (/filename too long|file name too long/i.test(result.stderr)) refuse(LONG_PATH);
     if (result.status !== 0 || result.stderr) refuse(INVALID);
     return result.stdout;
   }
 
-  function ownModule(dir, target) {
-    if (!modulesDir || !submodules.has(dir)) return false;
-    const rel = path.relative(modulesDir, target);
-    return rel && !path.isAbsolute(rel) && rel.split(path.sep)[0] !== "..";
-  }
-
   // Confira a grafia antes de consultar qualquer componente do destino.
-  function internal(base, name, allowModule = false) {
+  function internal(base, name) {
     if (!name || name.length > 4096 || /^(?:[\\/]{2}|~|%|[a-z]:(?![\\/]))|[\0\r\n]/i.test(name) ||
         (process.platform !== "win32" && /\\|^[a-z]:/i.test(name))) refuse(EXTERNAL);
     const parts = name.replace(/^(?:\.\.?(?:[\\/]|$))+/, "").split(/[\\/]/);
     if (parts.includes("..") || parts.some((part) => /[. ]$/.test(part))) refuse(EXTERNAL);
     const target = path.resolve(base, name);
-    checkLinks(allowModule && ownModule(base, target) ? worktreeGitDir : root, target);
+    checkLinks(root, target);
     return target;
   }
 
@@ -155,14 +155,7 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
     if (marker && !lstatSync(gitDir).isDirectory()) {
       const pointer = readLocal(gitDir);
       if (!pointer?.startsWith("gitdir: ")) refuse(INVALID);
-      gitDir = internal(dir, pointer.slice(8), true);
-      if (ownModule(dir, gitDir)) {
-        if (readLocal(path.join(gitDir, "commondir")) !== null) refuse(EXTERNAL);
-        if (checkLinks(gitDir, path.join(gitDir, "objects", "info", "alternates"))) refuse(CONFIG);
-        checkConfig(gitDir, "config", dir);
-        checkConfig(gitDir, "config.worktree", dir);
-        return;
-      }
+      gitDir = internal(dir, pointer.slice(8));
     }
     if (lstatSync(path.join(dir, ".gitmodules"), { throwIfNoEntry: false })) refuse(SUBMODULE);
     const common = readLocal(path.join(gitDir, "commondir"));
@@ -193,7 +186,15 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
     if (index.some((entry) => /^. 160000 |\t\.gitmodules$/i.test(entry))) refuse(SUBMODULE);
     const head = git("rev-parse", "--revs-only", "HEAD").trim();
     if (head && git("ls-tree", "-rz", head).split("\0").some((entry) => /^160000 |\t\.gitmodules$/i.test(entry))) refuse(SUBMODULE);
-    if (git("for-each-ref", "--format=%(refname)", "refs/stash")) refuse("stash local. Preserve as alterações");
+    const refs = git("for-each-ref", "--format=%(objecttype) %(refname)");
+    for (const ref of refs.split("\n")) {
+      if (!ref) continue;
+      const [type, name] = ref.split(" ");
+      if (name === "refs/stash") refuse("stash local. Preserve as alterações");
+      if (type !== "commit" && !/^refs\/(tags|remotes)\//.test(name)) {
+        refuse("referência própria sem commit. Preserve o objeto antes da limpeza");
+      }
+    }
     if (marker) {
       if (git("-c", "core.autocrlf=" + lineEndings(), "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none")) {
         refuse("alterações locais ou arquivos não rastreados. Salve o trabalho");
@@ -207,7 +208,7 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
         }
       }
     }
-    if (git("rev-list", "-1", ...(head ? [head] : []), "--branches", "--reflog", "--not", "--remotes", "--")) {
+    if (git("rev-list", "-1", "--exclude=refs/tags/*", "--all", "--reflog", "--not", "--remotes", "--")) {
       refuse("commit sem referência remota. Publique o trabalho e confira as referências");
     }
   }
@@ -216,18 +217,38 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
     // A varredura por diretórios pode omitir uma junção ou entrar nela.
     for (const dir of submodules) {
       current = dir;
-      checkLinks(root, dir);
+      const stat = checkLinks(root, dir);
+      if (!stat) continue;
+      if (!stat.isDirectory()) refuse("conteúdo no lugar do submódulo. Preserve o arquivo");
+      if (lstatSync(path.join(dir, ".git"), { throwIfNoEntry: false })) refuse("submódulo iniciado. " + MODULE_REMOVAL);
+      const entries = opendirSync(dir);
+      try {
+        if (entries.readSync()) refuse("conteúdo em submódulo não iniciado. Preserve os arquivos e esvazie a pasta");
+      } finally { entries.closeSync(); }
+    }
+    // Mesmo após deinit, o Git recusa a remoção se a pasta modules ainda existir.
+    if (worktreeGitDir && lstatSync(path.join(worktreeGitDir, "modules"), { throwIfNoEntry: false })) {
+      current = root;
+      refuse("metadados de submódulos. " + MODULE_REMOVAL);
     }
     for (const { dir, names } of walk(root, false)) {
       if (dir === root) continue;
       for (const name of names) {
         if (name.toLowerCase() === ".git") inspect(dir, name);
       }
-      if (isBare(names)) inspect(dir);
+      if (isBare(names)) {
+        // O status da worktree confere alterações na amostra, inclusive exclusões.
+        const rel = path.relative(root, dir).split(path.sep).join("/");
+        const files = run(root, ["--literal-pathspecs", "ls-files", "-t", "--stage", "--others", "-z", "--", rel]).split("\0");
+        if (files.some((file) => /^. 160000 /.test(file))) refuse(SUBMODULE);
+        if (!files.some((file) => file.startsWith("H ") && file.slice(file.indexOf("\t") + 1) === rel + "/HEAD") ||
+            files.some((file) => file.startsWith("? "))) inspect(dir);
+      }
     }
     remaining();
   } catch (error) {
     if (error.code === "p02_nested_repository") throw error;
+    if (error.code === "ENAMETOOLONG") refuse(LONG_PATH);
     if (error.code === "ETIMEDOUT") refuse(TIMEOUT);
     if (["EACCES", "EPERM"].includes(error.code)) refuse(PERMISSION);
     refuse(INVALID);

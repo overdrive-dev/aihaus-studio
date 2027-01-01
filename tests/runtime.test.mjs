@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import childProcess, { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -1199,16 +1199,12 @@ test("p02: teto cheio, ignorados protegidos, regeneráveis com link e vaga liber
   assert.equal(check().worktree_count, 3);
 });
 
-function guardedRepo(t, asModule = false) {
+function guardedRepo(t) {
   const fixture = p02Fixture(t);
-  const { wt, root, clean, receiptOut, git, repo } = fixture;
+  const { wt, root, clean, receiptOut, git } = fixture;
   const dir = path.join(wt, "dist");
-  if (asModule) {
-    git("-C", wt, "-c", "protocol.file.allow=always", "submodule", "add", "-f", repo, "dist");
-  } else {
-    mkdirSync(dir);
-    initGitRepo(dir)("update-ref", "refs/remotes/origin/main", "HEAD");
-  }
+  mkdirSync(dir);
+  initGitRepo(dir)("update-ref", "refs/remotes/origin/main", "HEAD");
   const metadata = git("-C", dir, "rev-parse", "--absolute-git-dir");
   const mark = path.join(root, "marca");
   writeFileSync(path.join(dir, "prova.cjs"), "require('node:fs').writeFileSync(" + JSON.stringify(mark) + ", 'executado')");
@@ -1247,26 +1243,22 @@ test("p02: mensagem de configuração omite subseção e valor", (t) => {
   }
 });
 
-for (const kind of ["dependência", "módulo", "módulo com config.worktree"]) {
-  test("p02: confere gitlink antes do status da worktree com " + kind, (t) => {
-    const { wt, dir, metadata, filter, refuse, git } = guardedRepo(t, kind !== "dependência");
-    if (kind === "dependência") {
-      const sha = git("-C", dir, "rev-parse", "HEAD");
-      git("-C", wt, "update-index", "--add", "--cacheinfo", "160000," + sha + ",dist");
-    }
-    const config = kind.endsWith("config.worktree") ? "config.worktree" : "config";
-    appendFileSync(path.join(metadata, config), filter);
-    const original = childProcess.spawnSync;
-    let statuses = 0;
-    t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
-    t.mock.method(childProcess, "spawnSync", (cmd, args, opts) => {
-      if (args[1] === wt && args.includes("status")) statuses++;
-      return original(cmd, args, opts);
-    });
-    syncBuiltinESMExports();
-    refuse(/configuração não aceita.*filter\.\*\.clean/);
-    assert.equal(statuses, 0);
+test("p02: gitlink com .git próprio impede qualquer status", (t) => {
+  const { wt, dir, refuse, git } = guardedRepo(t);
+  const sha = git("-C", dir, "rev-parse", "HEAD");
+  git("-C", wt, "update-index", "--add", "--cacheinfo", "160000," + sha + ",dist");
+  forbidStatus(t);
+  refuse(/submódulo iniciado/);
+});
+
+function forbidStatus(t) {
+  const original = childProcess.spawnSync;
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  t.mock.method(childProcess, "spawnSync", (cmd, args, opts) => {
+    assert.ok(!args.includes("status"), "status antes de conferir o caminho do módulo");
+    return original(cmd, args, opts);
   });
+  syncBuiltinESMExports();
 }
 
 for (const link of ["grupo/modulo", "grupo"]) {
@@ -1278,26 +1270,12 @@ for (const link of ["grupo/modulo", "grupo"]) {
     mkdirSync(path.dirname(source), { recursive: true });
     mkdirSync(target);
     symlinkSync(target, source, process.platform === "win32" ? "junction" : "dir");
-    const original = childProcess.spawnSync;
-    t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
-    t.mock.method(childProcess, "spawnSync", (cmd, args, opts) => {
-      assert.ok(!args.includes("status"), "status antes de conferir o caminho do módulo");
-      return original(cmd, args, opts);
-    });
-    syncBuiltinESMExports();
+    forbidStatus(t);
     for (const dryRun of [true, false]) {
       assert.throws(() => clean({ dryRun }), /p02_nested_repository: grupo\/modulo .*link/);
     }
     assert.equal(existsSync(receiptOut), false);
     assert.ok(existsSync(target));
-  });
-}
-
-for (const name of ["commondir", "objects/info/alternates"]) {
-  test("p02: recusa submódulo próprio com " + name, (t) => {
-    const { metadata, refuse } = guardedRepo(t, true);
-    writeFileSync(path.join(metadata, name), name === "commondir" ? ".\n" : "");
-    refuse(name === "commondir" ? /destino externo/ : /configuração não aceita/);
   });
 }
 
@@ -1319,21 +1297,6 @@ for (const flag of ["skip-worktree", "assume-unchanged"]) {
     assert.equal(existsSync(receiptOut), false);
   });
 }
-
-test("p02: gitlink exige destino sob modules da própria worktree e sem junção", (t) => {
-  const { dir, metadata, refuse, repo, filter } = guardedRepo(t, true);
-  const target = path.join(repo, ".git", "modules", "dist");
-  mkdirSync(target, { recursive: true });
-  writeFileSync(path.join(target, "config"), filter);
-  const marker = path.join(dir, ".git");
-  rmSync(marker);
-  writeFileSync(marker, "gitdir: " + target + "\n");
-  refuse(/destino externo/);
-  const alias = path.join(path.dirname(metadata), "alias");
-  symlinkSync(target, alias, process.platform === "win32" ? "junction" : "dir");
-  writeFileSync(marker, "gitdir: " + alias + "\n");
-  refuse(/destino externo/);
-});
 
 for (const [name, config] of [
   ["filter.clean", '[filter "prova"]\n clean = node prova.cjs'],
@@ -1377,6 +1340,82 @@ for (const kind of ["gitdir", "commondir", "UNC", "junção .git", "junção int
     refuse(/destino externo/);
   });
 }
+
+test("p02: protege commit exclusivo de referência própria sem reflog", (t) => {
+  const { wt, clean } = p02Fixture(t);
+  const dir = path.join(wt, "dist");
+  mkdirSync(dir);
+  const git = initGitRepo(dir);
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const sha = git("commit-tree", "HEAD^{tree}", "-m", "local");
+  const ref = "refs/wip/" + "a".repeat(135) + "/" + "b".repeat(135) + "/t";
+  git("-c", "core.longpaths=true", "update-ref", ref, sha);
+  for (const dryRun of [true, false]) assert.throws(() => clean({ dryRun }), /dist.*commit/);
+  git("update-ref", "refs/remotes/origin/publicado", sha);
+  assert.equal(clean().worktree_removed, true);
+});
+
+test("p02: referências próprias com blob e árvore bloqueiam a limpeza", (t) => {
+  const { wt, clean, receiptOut } = p02Fixture(t);
+  const dir = path.join(wt, "dist");
+  mkdirSync(dir);
+  const git = initGitRepo(dir);
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  for (const object of ["HEAD:README.md", "HEAD^{tree}"]) {
+    git("update-ref", "refs/wip/material", git("rev-parse", object));
+    for (const dryRun of [true, false]) assert.throws(() => clean({ dryRun }), /dist.*referência própria.*commit/);
+    assert.equal(existsSync(receiptOut), false);
+  }
+});
+
+test("p02: bare sem HEAD versionado dentro de clone ignorado protege commit local", (t) => {
+  const { repo, wt, git, clean } = p02Fixture(t);
+  const clone = path.join(wt, "dist");
+  git("clone", "--no-hardlinks", repo, clone);
+  git("clone", "--bare", "--no-hardlinks", repo, path.join(clone, "dist", "amostra"));
+  for (const dryRun of [true, false]) assert.throws(() => clean({ dryRun }), /dist\/dist\/amostra.*commit/);
+});
+
+test("p02: amostra bare usa caminho literal e recusa gitlink mesmo vazio", (t) => {
+  const { wt, repo, git, clean, record } = p02Fixture(t);
+  const dir = "amostra[1]";
+  git("clone", "--bare", "--no-hardlinks", repo, path.join(wt, dir));
+  git("-C", wt, "--literal-pathspecs", "add", dir);
+  function commit() {
+    git("-C", wt, "commit", "-m", "amostra");
+    record.head_sha = git("-C", wt, "rev-parse", "HEAD");
+    git("update-ref", "refs/remotes/origin/amostra", record.head_sha);
+  }
+  commit();
+  const other = path.join(wt, "amostra1");
+  writeFileSync(other, "fora da amostra");
+  assert.doesNotThrow(() => inspectNestedRepositories(wt));
+  rmSync(other);
+  assert.equal(clean({ dryRun: true }).ok, true);
+  git("-C", wt, "update-index", "--add", "--cacheinfo", "160000," + record.head_sha + "," + dir + "/filho");
+  mkdirSync(path.join(wt, dir, "filho"));
+  commit();
+  for (const dryRun of [true, false]) assert.throws(() => clean({ dryRun }), /amostra\[1\].*submódulo/);
+});
+
+test("p02: aceita bare inteiramente versionado e protege conteúdo adicional ou alterado", (t) => {
+  const { wt, git, repo, clean, record } = p02Fixture(t);
+  const dir = path.join(wt, "amostra");
+  git("clone", "--bare", "--no-hardlinks", repo, dir);
+  git("-C", wt, "add", "amostra");
+  git("-C", wt, "commit", "-m", "amostra");
+  record.head_sha = git("-C", wt, "rev-parse", "HEAD");
+  git("update-ref", "refs/remotes/origin/amostra", record.head_sha);
+  assert.equal(clean({ dryRun: true }).ok, true);
+  const extra = path.join(dir, ".env");
+  writeFileSync(extra, "novo");
+  assert.throws(() => clean(), /amostra.*commit/);
+  rmSync(extra);
+  appendFileSync(path.join(dir, "config"), "# edição\n");
+  assert.throws(() => clean(), /amostra.*config/);
+  git("-C", wt, "restore", "amostra/config");
+  assert.equal(clean().worktree_removed, true);
+});
 
 test("p02: tags isoladas não impedem a limpeza de um clone publicado", (t) => {
   const { wt, repo, git, clean } = p02Fixture(t);
@@ -1436,6 +1475,95 @@ test("p02: interrompe a busca na primeira falha do Git e mantém a conferência 
     assert.equal(env.GIT_NO_LAZY_FETCH, "1");
     assert.equal(env.GIT_TERMINAL_PROMPT, "0");
     assert.equal(env.GIT_ALLOW_PROTOCOL, "");
+  }
+});
+
+test("p02: protege ignorados e não rastreados em caminhos longos", (t) => {
+  const { wt, clean, receiptOut } = p02Fixture(t);
+  for (const [length, name] of [[227, ".env"], [257, ".env"], [277, ".env"], [307, ".env"], [307, "local"]]) {
+    const rel = "a".repeat(140) + "/" + "b".repeat(length - 142 - name.length) + "/" + name;
+    assert.equal(rel.length, length);
+    const file = path.join(wt, rel);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, "preservar");
+    for (const dryRun of [true, false]) {
+      assert.throws(() => clean({ dryRun }), (err) => err.message.includes(rel), rel);
+      assert.equal(readFileSync(file, "utf8"), "preservar");
+      assert.equal(existsSync(receiptOut), false);
+    }
+    rmSync(file);
+  }
+});
+
+test("p02: aviso do status com saída zero impede a remoção", (t) => {
+  const { clean, receiptOut, wt } = p02Fixture(t);
+  const original = childProcess.spawnSync;
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  t.mock.method(childProcess, "spawnSync", (cmd, args, opts) => {
+    if (args.includes("status")) return { status: 0, stdout: "", stderr: "warning: could not open directory" };
+    return original(cmd, args, opts);
+  });
+  syncBuiltinESMExports();
+  for (const dryRun of [true, false]) assert.throws(() => clean({ dryRun }), /conferência incompleta/i);
+  assert.equal(existsSync(receiptOut), false);
+  assert.ok(existsSync(wt));
+});
+
+test("p02: recusa .git trocado antes de consultar a worktree", (t) => {
+  const { root, wt, git, clean, receiptOut } = p02Fixture(t);
+  const other = path.join(root, "outro");
+  mkdirSync(other);
+  const local = initGitRepo(other);
+  const mark = path.join(root, "marca");
+  const monitor = path.join(root, "monitor.cjs");
+  writeFileSync(monitor, "require('node:fs').writeFileSync(" + JSON.stringify(mark) + ", 'executado')");
+  local("config", "core.fsmonitor", 'node "' + monitor.replaceAll("\\", "/") + '"');
+  local("status", "--porcelain");
+  assert.ok(existsSync(mark));
+  rmSync(mark);
+  const sibling = path.join(root, "vizinha");
+  git("worktree", "add", "--detach", sibling);
+  const targets = [path.join(other, ".git"), git("-C", sibling, "rev-parse", "--absolute-git-dir")];
+  const original = childProcess.spawnSync;
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  let queried = false;
+  t.mock.method(childProcess, "spawnSync", (cmd, args, opts) => {
+    if (args[1] === wt) queried = true;
+    return original(cmd, args, opts);
+  });
+  syncBuiltinESMExports();
+  for (const target of targets) {
+    rmSync(path.join(wt, ".git"));
+    writeFileSync(path.join(wt, ".git"), "gitdir: " + target + "\n");
+    for (const dryRun of [true, false]) {
+      assert.throws(() => clean({ dryRun }), /diretório Git.*registro/);
+      assert.equal(queried, false);
+      assert.equal(existsSync(mark), false);
+      assert.equal(existsSync(receiptOut), false);
+    }
+  }
+});
+
+test("p02: remove arquivo regenerável com caminho acima de 260 caracteres", (t) => {
+  const { wt, clean } = p02Fixture(t);
+  const dir = path.join(wt, "dist", "a".repeat(130), "b".repeat(130));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, "gerado"), "ok");
+  assert.equal(clean({ dryRun: true }).ok, true);
+  assert.equal(clean().worktree_removed, true);
+});
+
+test("p02: repositório com caminho longo é conferido ou recebe orientação", (t) => {
+  const { wt, repo, root, git, clean } = p02Fixture(t);
+  const source = path.join(root, "copia");
+  git("clone", "--no-hardlinks", repo, source);
+  const dir = path.join(wt, "dist", "a".repeat(130), "b".repeat(130));
+  cpSync(source, dir, { recursive: true });
+  try {
+    assert.equal(clean({ dryRun: true }).ok, true);
+  } catch (err) {
+    assert.equal(err.code, "p02_nested_repository");
+    assert.match(err.message, /caminho longo demais.*Encurte/);
   }
 });
 
@@ -1514,21 +1642,70 @@ test("p02: submódulo no índice ou só em HEAD impede o status do repositório 
   assert.equal(statuses, 0);
 });
 
-test("p02: submódulo da própria worktree segue o status normal e ainda protege repositórios internos", (t) => {
-  const { repo, wt, git, clean, record } = p02Fixture(t);
-  git("-C", wt, "-c", "protocol.file.allow=always", "submodule", "add", repo, "modulo");
+function moduleWarning(reason) {
+  return (err) => {
+    const [beforeForce] = err.message.split("--force");
+    assert.match(beforeForce, reason);
+    assert.match(beforeForce, /limpeza parou aqui e não conferiu o restante da worktree.*Preserve o trabalho/);
+    assert.match(beforeForce, /Confira a worktree inteira e cada módulo.*deinit.*arquivos.*ignorados.*git status --ignored.*commits e outros repositórios/);
+    assert.match(beforeForce, /git worktree remove comum recusa/);
+    assert.match(err.message, /Só --force.*apaga tudo o que estiver na pasta.*não publicado.*git worktree remove --force/);
+    return true;
+  };
+}
+
+test("p02: recusa módulo iniciado antes de qualquer status, inclusive com módulo aninhado", (t) => {
+  const { repo, root, wt, git, clean, record, receiptOut } = p02Fixture(t);
+  const parent = path.join(root, "pai");
+  git("clone", repo, parent);
+  git("-C", parent, "-c", "protocol.file.allow=always", "submodule", "add", repo, "filho");
+  git("-C", parent, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "filho");
+  git("-C", wt, "-c", "protocol.file.allow=always", "submodule", "add", parent, "modulo");
   git("-C", wt, "commit", "-m", "módulo");
   record.head_sha = git("-C", wt, "rev-parse", "HEAD");
   git("update-ref", "refs/remotes/origin/auxiliar", record.head_sha);
+  forbidStatus(t);
+  for (const linked of [false, true]) {
+    if (linked) {
+      const child = path.join(wt, "modulo", "filho");
+      rmSync(child, { recursive: true });
+      symlinkSync(repo, child, process.platform === "win32" ? "junction" : "dir");
+    }
+    for (const dryRun of [true, false]) {
+      assert.throws(() => clean({ dryRun }), moduleWarning(/modulo .*submódulo iniciado/));
+      assert.equal(existsSync(receiptOut), false);
+    }
+  }
+});
+
+test("p02: metadados restantes após desativar o módulo ainda impedem a remoção", (t) => {
+  const { wt, git, clean } = p02Fixture(t);
+  mkdirSync(path.join(git("-C", wt, "rev-parse", "--absolute-git-dir"), "modules"));
+  forbidStatus(t);
+  for (const dryRun of [true, false]) assert.throws(() => clean({ dryRun }), moduleWarning(/metadados de submódulos/));
+});
+
+test("p02: módulo registrado e nunca iniciado permite simulação e remoção", (t) => {
+  const { wt, git, clean, record } = p02Fixture(t);
+  git("-C", wt, "update-index", "--add", "--cacheinfo", "160000," + record.head_sha + ",modulo");
+  writeFileSync(path.join(wt, ".gitmodules"), '[submodule "modulo"]\n path = modulo\n url = ../repo\n');
+  git("-C", wt, "add", ".gitmodules");
+  git("-C", wt, "commit", "-m", "módulo");
+  record.head_sha = git("-C", wt, "rev-parse", "HEAD");
+  git("update-ref", "refs/remotes/origin/modulo", record.head_sha);
+  const module = path.join(wt, "modulo");
+  mkdirSync(module);
+  const file = path.join(module, ".env");
+  writeFileSync(file, "preservar");
+  for (const dryRun of [true, false]) assert.throws(() => clean({ dryRun }), /modulo .*conteúdo/);
+  assert.equal(readFileSync(file, "utf8"), "preservar");
+  rmSync(file);
+  const link = path.join(module, "atalho");
+  symlinkSync(path.join(wt, "extra"), link, process.platform === "win32" ? "junction" : "dir");
+  for (const dryRun of [true, false]) assert.throws(() => clean({ dryRun }), /modulo .*conteúdo/);
+  rmSync(link);
   assert.equal(clean({ dryRun: true }).ok, true);
-  const change = path.join(wt, "modulo", "local");
-  writeFileSync(change, "novo");
-  for (const dryRun of [true, false]) assert.throws(() => clean({ dryRun }), /alterações locais ou ignorados protegidos: modulo/);
-  rmSync(change);
-  const dir = path.join(wt, "modulo", "dist");
-  mkdirSync(dir);
-  initGitRepo(dir);
-  assert.throws(() => clean(), /modulo\/dist.*commit/);
+  assert.equal(clean().worktree_removed, true);
 });
 
 test("p02: clone com pushurl, identidade, longpaths e branch com acento aceita só chaves conhecidas", (t) => {
@@ -1638,19 +1815,21 @@ test("p02: repositório interno sem tempo para concluir a busca impede a remoç�
   const dir = path.join(wt, "dist");
   mkdirSync(dir);
   initGitRepo(dir);
-  let timeout;
+  let timeout, code = "ETIMEDOUT";
   const spawnGit = childProcess.spawnSync;
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
   t.mock.method(childProcess, "spawnSync", (cmd, args, opts) => {
     if (args.includes(dir)) {
       timeout = opts.timeout;
-      return { status: null, error: Object.assign(new Error(), { code: "ETIMEDOUT" }) };
+      return { status: null, error: Object.assign(new Error(), { code }) };
     }
     return spawnGit(cmd, args, opts);
   });
   syncBuiltinESMExports();
   assert.throws(() => clean(), /p02_nested_repository.*dist.*prazo/);
   assert.ok(timeout > 0 && timeout <= 30000);
+  code = "ENAMETOOLONG";
+  assert.throws(() => clean({ dryRun: true }), /dist.*caminho longo demais.*Encurte/);
   assert.equal(existsSync(receiptOut), false);
 });
 
@@ -1712,6 +1891,7 @@ test("p02: Windows detecta processo aberto e unifica caixa do estado, alvo e rec
 
 test("p02: ignora ambiente Git externo, repete a conferência e remove sem force", (t) => {
   const { repo, wt, clean, root, git } = p02Fixture(t);
+  git("clone", "--no-hardlinks", repo, path.join(wt, "dist"));
   const spawnGit = childProcess.spawnSync;
   const input = path.join(root, "estado.json");
   const record = { run_id: "r", path: wt, head_sha: git("rev-parse", "HEAD"), idle: true, has_active_worker: false };
@@ -1723,12 +1903,13 @@ test("p02: ignora ambiente Git externo, repete a conferência e remove sem force
   t.mock.method(childProcess, "spawnSync", (cmd, args, opts) => {
     assert.equal(opts.env?.GIT_DIR, undefined);
     assert.equal(opts.env?.GIT_WORK_TREE, undefined);
-    if (args.includes("status") && ++checks === 2) {
+    assert.ok(args.includes("core.longpaths=true"));
+    if (args[1] === wt && args.includes("status") && ++checks === 2) {
       record.has_active_worker = true;
       save();
     }
     if (args.includes("remove")) {
-      assert.deepEqual(args, ["-C", repo, "worktree", "remove", wt]);
+      assert.deepEqual(args, ["-C", repo, "-c", "core.longpaths=true", "worktree", "remove", wt]);
       removes++;
     }
     return spawnGit(cmd, args, opts);
