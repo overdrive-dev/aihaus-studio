@@ -178,7 +178,8 @@ export function admitHost(state, now, { limits, current, resources, kind = "heav
   if (blocking) return deny(["capacity_high", "count_limit"].includes(blocking.reason) ? blocking.reason : "hold",
     { id: blocking.id, hold_reason: blocking.reason, metric: blocking.resource.metric });
   if (!Number.isFinite(ram)) return deny("ram_unavailable", { metric: "ram" });
-  const reviewing = kind === "worker" && request === "reviewer" && running.length > 0;
+  const reviewer = kind === "worker" && request === "reviewer";
+  const reviewing = reviewer && running.length > 0;
   if (kind === "worker") {
     if (running.length && !reviewing) return deny("test_running");
     if (testHasPreference(state, now, limits, running.length)) return deny("test_waiting");
@@ -191,16 +192,17 @@ export function admitHost(state, now, { limits, current, resources, kind = "heav
   const reserved = (key) => recent.reduce((sum, r) => sum + r[key], 0);
   if (cpu !== null && cpu + reserved("cpu") > limits.max_cpu_percent) return deny("capacity_high", { metric: "cpu" });
   const projected = ram + reserved("ram");
+  const cost = reviewer ? limits.reviewer_cost : limits[kind + "_cost"];
   if (reviewing) {
     const declared = running.reduce((sum, job) => sum + declaredRam(job, current.total_bytes, limits), 0);
     if (!Number.isFinite(declared)) return deny("ram_unavailable", { metric: "ram" });
-    const projected_ram_percent = projected + limits.worker_cost.ram + declared;
+    const projected_ram_percent = projected + cost.ram + declared;
     if (projected_ram_percent > limits.worker_ram_percent) return deny("ram_reservation", { metric: "ram", projected_ram_percent });
   }
   if (projected >= ramThresholds(limits)[type]) return deny("capacity_high", { metric: "ram" });
   const duration = reviewing ? reviewerReserveMs : (limits.cpu_window_seconds + 30) * 1000;
   const expires_at = new Date(now + duration).toISOString();
-  const reserve = { ...limits[kind + "_cost"], expires_at };
+  const reserve = { ...cost, expires_at };
   if (small) info.heavy_blocked = projected >= limits.max_ram_percent ||
     holds.some((h) => h.status === "active" && h.ram_since && Object.hasOwn(h.ram_since, "heavy"));
   return { ...info, ok: true, status: "clean", reserve };

@@ -22,6 +22,7 @@
     "cpu_window_seconds": { "type": "integer", "minimum": 1, "maximum": 120, "default": 60 },
     "heavy_cost": { "$ref": "#/$defs/cost", "default": { "cpu": 20, "ram": 10 } },
     "worker_cost": { "$ref": "#/$defs/cost", "default": { "cpu": 5, "ram": 4 } },
+    "reviewer_cost": { "$ref": "#/$defs/cost", "default": { "cpu": 5, "ram": 1 }, "description": "Sem CPU explícita, usa a CPU de worker_cost." },
     "max_heavy_tests": { "type": ["integer", "null"], "minimum": 1, "default": 1, "description": "Legado. A fila sempre executa um teste por vez." },
     "max_workers": { "type": ["integer", "null"], "minimum": 1, "default": null },
     "worker_silent_minutes": { "type": "integer", "minimum": 1, "default": 25 },

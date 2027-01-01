@@ -40,9 +40,20 @@ function fixture(t, overrides = {}) {
 }
 
 test("perfil opcional, validação pelo schema e campos inválidos identificados", () => {
-  assert.deepEqual(hostLimits(JSON.parse(readFileSync(new URL("../setup/templates/agency-profile.example.json", import.meta.url)))), limits);
+  const example = JSON.parse(readFileSync(new URL("../setup/templates/agency-profile.example.json", import.meta.url)));
+  assert.deepEqual(hostLimits(example), limits);
+  assert.deepEqual(example.host_limits.reviewer_cost, limits.reviewer_cost);
   assert.equal(limits.max_workers, null);
   assert.equal(limits.max_heavy_tests, 1);
+  assert.deepEqual(limits.worker_cost, { cpu: 5, ram: 4 });
+  assert.deepEqual(limits.reviewer_cost, { cpu: 5, ram: 1 });
+  const costs = (reviewer_cost) => hostLimits({ host_limits: { worker_cost: { cpu: 7, ram: 6 }, reviewer_cost } });
+  assert.deepEqual(costs().reviewer_cost, { cpu: 7, ram: 1 });
+  assert.deepEqual(costs({ ram: 2 }).reviewer_cost, { cpu: 7, ram: 2 });
+  assert.deepEqual(costs({ cpu: 9 }).reviewer_cost, { cpu: 9, ram: 1 });
+  for (const invalid of [null, [], { cpu: 0 }, { ram: 101 }, { ram: "1" }, { extra: 1 }]) {
+    assert.throws(() => costs(invalid), /reviewer_cost/);
+  }
   assert.deepEqual(hostLimits({ host_limits: { heavy_cost: { cpu: 8 } } }).heavy_cost, { cpu: 8, ram: 10 });
   for (const [key, value] of Object.entries({
     max_cpu_percent: 101, max_ram_percent: "80", resume_percent: 101, worker_cost: { ram: 0 },
@@ -157,14 +168,15 @@ test("revisor durante teste compartilha os limites de worker e espera a reserva 
   assert.equal((await review({ statfs: () => disk(9) })).reason, "disk_low");
   assert.equal((await review({ repo: opts.cwd })).reason, "worktree_count_unavailable");
   assert.equal((await review({ limits: { ...limits, max_workers: 1 } })).reason, "count_limit");
-  const denied = await review({ sample: sample(68) });
+  const denied = await review({ sample: sample(71) });
   assert.equal(denied.reason, "ram_reservation");
-  assert.equal(denied.projected_ram_percent, 91); // 68 + 4 do worker + 10 da partida + 5 do pequeno legado + 4 do revisor.
+  assert.equal(denied.projected_ram_percent, 91); // 71 + 4 do worker + 10 da partida + 5 do pequeno legado + 1 do revisor.
   assert.equal(read().holds, undefined);
-  const pair = await Promise.all([review({ sample: sample(67) }), review({ sample: sample(67) })]);
+  const pair = await Promise.all([review({ sample: sample(70) }), review({ sample: sample(70) })]);
   assert.deepEqual(pair.map((r) => r.reason).sort(), ["reviewer_reserved", undefined]);
   const reviewer = read().workers[1];
   assert.equal(reviewer.kind, "reviewer");
+  assert.equal(reviewer.reserve.ram, 1);
   assert.equal(Date.parse(reviewer.expires_at) - opts.now(), 240_000);
   assert.equal((await checkHostCapacity({ ...opts, reserve: "worker" })).reason, "test_running");
   advance(120_000);
@@ -189,8 +201,27 @@ test("sem teste na concessão, revisor usa a mesma janela configurada do worker"
     const check = (reserve) => admitHost({ jobs: [], samples: [counter(0)] }, 60_000, {
       kind: "worker", reserve, limits: { ...limits, cpu_window_seconds }, current: counter(60_000),
     });
-    assert.deepEqual(check("reviewer").reserve, check("worker").reserve);
+    const worker = check("worker").reserve;
+    assert.equal(worker.ram, 4);
+    assert.deepEqual(check("reviewer").reserve, { ...worker, ram: 1 });
   }
+});
+
+test("custo personalizado do revisor vale com e sem teste, sem recalcular reservas antigas", () => {
+  const config = hostLimits({ host_limits: { reviewer_cost: { cpu: 9, ram: 2 } } });
+  const expires_at = iso(240_000);
+  const legacy = { kind: "reviewer", admitted_at: iso(0), expires_at, reserve: { cpu: 5, ram: 4, expires_at } };
+  const state = { jobs: [], workers: [legacy] };
+  const check = (now, ram) => {
+    state.samples = [counter(now - 60_000)];
+    return admitHost(state, now, { limits: config, kind: "worker", reserve: "reviewer", current: counter(now, 40, ram) });
+  };
+  assert.equal(check(100_000, 86).reason, "capacity_high");
+  assert.deepEqual(check(100_000, 85).reserve, { cpu: 9, ram: 2, expires_at: iso(190_000) });
+  state.jobs.push({ lane: "heavy", status: "running" });
+  assert.equal(check(239_999, 88).reason, "reviewer_reserved");
+  assert.deepEqual(check(240_000, 88).reserve, { cpu: 9, ram: 2, expires_at: iso(480_000) });
+  assert.equal(check(240_000, 88.1).reason, "ram_reservation");
 });
 
 test("revisor com teste exige medição, respeita CPU, holds e custo configurado", () => {
@@ -207,7 +238,9 @@ test("revisor com teste exige medição, respeita CPU, holds e custo configurado
       resource: { metric }, created_at: iso(59_000), waiting: [] };
     assert.equal(check(counter(60_000), { holds: [hold] }).id, "h");
   }
-  const config = { worker_cost: { ram: 6, cpu: 5 }, worker_ram_percent: 89 };
+  assert.ok(check(counter(60_000, 40, 89)).ok);
+  assert.equal(check(counter(60_000, 40, 89.1)).reason, "ram_reservation");
+  const config = { reviewer_cost: { ram: 6, cpu: 5 }, worker_ram_percent: 89 };
   assert.ok(check(counter(60_000, 80, 83), {}, config).ok);
   assert.equal(check(counter(60_000, 80, 83.1), {}, config).reason, "ram_reservation");
 });
@@ -246,18 +279,18 @@ test("revisor conta a declaração inteira do pequeno mesmo após vencer a reser
   assert.equal(read().jobs[0].memory_mb, 1024);
   const review = (ram, test_memory, total_bytes = 16 * 1024 ** 3) => checkHostCapacity({ ...opts, reserve: "reviewer",
     sample: () => ({ ...counter(opts.now(), 40, ram), total_bytes, test_memory }) });
-  assert.equal((await review(80)).projected_ram_percent, 90.25);
-  assert.equal((await review(80, undefined, 0)).reason, "ram_unavailable");
+  assert.equal((await review(83)).projected_ram_percent, 90.25);
+  assert.equal((await review(83, undefined, 0)).reason, "ram_unavailable");
   const measured = { seq, at: opts.now(), bytes: 512 * 1024 ** 2 };
-  assert.equal((await review(80, measured)).projected_ram_percent, 90.25);
-  assert.ok((await review(79.75, measured)).ok);
+  assert.equal((await review(83, measured)).projected_ram_percent, 90.25);
+  assert.ok((await review(82.75, measured)).ok);
 });
 
 test("pequeno legado ou com memória inválida reserva o teto configurado", () => {
   const job = { lane: "heavy", status: "running", small: true };
   const state = { jobs: [job], samples: [counter(0)] };
   const review = (total_bytes) => admitHost(state, 60_000, { kind: "worker", reserve: "reviewer",
-    limits: { ...limits, small_max_mb: 512 }, current: { ...counter(60_000, 40, 84), total_bytes } });
+    limits: { ...limits, small_max_mb: 512 }, current: { ...counter(60_000, 40, 87), total_bytes } });
   for (const mb of [undefined, null, 0, -1, 1.5, "256", Number.MAX_SAFE_INTEGER + 1]) {
     if (mb !== undefined) job.memory_mb = mb;
     assert.equal(review(16 * 1024 ** 3).projected_ram_percent, 91.125);
@@ -333,7 +366,7 @@ test("reservas inválidas não apagam vizinhas válidas nem contaminam a projeç
       entry(90_000, { cpu: -5, ram: 1 }), entry(90_000, { cpu: 5, ram: -20 }),
       entry(150_001), { ...entry(240_001), kind: "reviewer" }, { ...valid, expires_at: iso(start + 999_999) }];
   });
-  const review = () => checkHostCapacity({ ...opts, reserve: "reviewer", sample: () => counter(start, 40, 83) });
+  const review = () => checkHostCapacity({ ...opts, reserve: "reviewer", sample: () => counter(start, 40, 86) });
   assert.equal((await review()).projected_ram_percent, 91);
   assert.deepEqual(read().workers, [valid]);
   assert.equal(read().jobs.find((j) => j.seq === seq).reserve, undefined);
@@ -1493,9 +1526,9 @@ test("recuo do relógio reinicia o prazo de um PID observado com heartbeat venci
 });
 
 test("24 h de teste pequeno com pedido de revisor a cada 5 min e revisões de 30 min", (t) => {
-  const counts = { 4: [144, 48, 0, 0, 0, 0], 6: [96, 0, 0, 0, 0, 0] };
-  for (const cost of [4, 6]) for (const [i, base] of [70, 80, 84, 86, 87, 89].entries()) {
-    const config = hostLimits({ host_limits: { worker_cost: { ram: cost } } });
+  const counts = { 1: [288, 240, 48, 0, 0, 0], 4: [144, 48, 0, 0, 0, 0], 6: [96, 0, 0, 0, 0, 0] };
+  for (const cost of [1, 4, 6]) for (const [i, base] of [70, 80, 84, 86, 87, 89].entries()) {
+    const config = hostLimits({ host_limits: { reviewer_cost: { ram: cost } } });
     const state = { jobs: [{ lane: "heavy", status: "running", small: true, seq: 1, memory_mb: 1024 }], samples: [counter(-60_000, 40, base)] };
     let active = [], admitted = 0, peak = base, above = 0;
     for (let minute = 0; minute < 1440; minute++) {
@@ -1519,7 +1552,7 @@ test("24 h de teste pequeno com pedido de revisor a cada 5 min e revisões de 30
       if (after > config.abort_ram_percent) above++;
     }
     t.diagnostic(`RAM=${base} custo=${cost} admitidos=${admitted} pico=${peak} acima=${above}`);
-    const slots = Math.max(0, Math.floor((config.worker_ram_percent - base - 5) / cost));
+    const slots = Math.min(6, Math.max(0, Math.floor((config.worker_ram_percent - base - 5) / cost)));
     assert.equal(admitted, counts[cost][i]);
     assert.equal(peak, base + slots * cost);
     assert.equal(above, 0);
@@ -1597,7 +1630,7 @@ function reviewDay(config, interval, smallMinutes, reserve, phase) {
     }
     state.workers = state.workers.filter((w) => Date.parse(w.expires_at) > now);
     reviews = reviews.filter((end) => end > minute);
-    // Host de 20 GiB. O pequeno ocupa 1 GiB e o pesado 2 GiB.
+    // Host de 20 GiB. O pequeno ocupa 1 GiB, o pesado 2 GiB e cada revisão usa 4 pontos reais.
     const ram = base + reviews.length * 4 + (running ? running.small ? 5 : 10 : 0);
     const current = { ...counter(now, 40, ram), total_bytes: 20 * 1024 ** 3 };
     if (!running) {
