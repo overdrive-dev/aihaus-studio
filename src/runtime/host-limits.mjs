@@ -122,11 +122,13 @@ export async function measureHost(options) {
   }
 }
 
-function testHasPreference(state, now, limits) {
+function testHasPreference(state, now, limits, running) {
   refreshPreference(state, now);
   const wait = limits.worker_wait_minutes * 60_000;
   const until = state.worker_preference?.until ?? -Infinity;
   if (now < until) return true;
+  // Não gaste a única janela de um pedido enquanto a vaga está ocupada.
+  if (running) return false;
   if (now < Math.max(until, state.last_test_end ?? -Infinity) + preferenceMs) return false;
   let oldest;
   for (const job of state.jobs) {
@@ -141,7 +143,7 @@ function testHasPreference(state, now, limits) {
   return true;
 }
 
-export function admitHost(state, now, { limits, current, resources, kind = "heavy", small = false, working, recheck, repo, createCapacity }) {
+export function admitHost(state, now, { limits, current, resources, kind = "heavy", reserve: request, small = false, working, recheck, repo, createCapacity }) {
   const running = state.jobs.filter((j) => j.lane === "heavy" && j.status === "running");
   const workers = state.workers ?? [];
   const counts = { heavy: running.length, worker: workers.length };
@@ -165,9 +167,11 @@ export function admitHost(state, now, { limits, current, resources, kind = "heav
   if (blocking) return deny(["capacity_high", "count_limit"].includes(blocking.reason) ? blocking.reason : "hold",
     { id: blocking.id, hold_reason: blocking.reason, metric: blocking.resource.metric });
   if (!Number.isFinite(ram)) return deny("ram_unavailable", { metric: "ram" });
+  const reviewing = kind === "worker" && request === "reviewer" && running.length > 0;
   if (kind === "worker") {
-    if (running.length) return deny("test_running");
-    if (testHasPreference(state, now, limits)) return deny("test_waiting");
+    if (running.length && !reviewing) return deny("test_running");
+    if (testHasPreference(state, now, limits, running.length)) return deny("test_waiting");
+    if (reviewing && workers.some((w) => w.kind === "reviewer")) return deny("reviewer_reserved");
   }
   const max = kind === "heavy" ? limits.max_heavy_tests : limits.max_workers;
   if (max !== null && counts[kind] >= max) return deny("count_limit");
@@ -176,6 +180,9 @@ export function admitHost(state, now, { limits, current, resources, kind = "heav
   const reserved = (key) => recent.reduce((sum, r) => sum + r[key], 0);
   if (cpu !== null && cpu + reserved("cpu") > limits.max_cpu_percent) return deny("capacity_high", { metric: "cpu" });
   const projected = ram + reserved("ram");
+  if (reviewing && projected + limits.worker_cost.ram > limits.worker_ram_percent) {
+    return deny("ram_reservation", { metric: "ram", projected_ram_percent: projected + limits.worker_cost.ram });
+  }
   if (projected >= ramThresholds(limits)[type]) return deny("capacity_high", { metric: "ram" });
   const expires_at = new Date(now + (limits.cpu_window_seconds + 30) * 1000).toISOString();
   const reserve = { ...limits[kind + "_cost"], expires_at };
@@ -214,7 +221,7 @@ export async function checkHostCapacity(options) {
     if (recheck) return result;
     if (reserve && result.ok) {
       state.workers ??= [];
-      state.workers.push({ admitted_at: new Date(ms).toISOString(), reserve: result.reserve, expires_at: result.reserve.expires_at });
+      state.workers.push({ kind: reserve, admitted_at: new Date(ms).toISOString(), reserve: result.reserve, expires_at: result.reserve.expires_at });
     } else delete result.reserve;
     return { ...disk, ...result };
   });

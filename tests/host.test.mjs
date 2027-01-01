@@ -145,6 +145,79 @@ test("dez pedidos dos dois tipos disputam a mesma vaga até depois de vencer a r
   assert.equal((await checkHostCapacity(opts)).reason, "test_running");
 });
 
+test("revisor durante teste compartilha os limites de worker e espera a reserva anterior vencer", async (t) => {
+  const { opts, read, queue, advance } = fixture(t);
+  const review = (extra) => checkHostCapacity({ ...opts, reserve: "reviewer", ...extra });
+  assert.ok((await checkHostCapacity({ ...opts, reserve: "worker" })).ok);
+  assert.equal(read().workers[0].kind, "worker");
+  withQueueState(opts, (state) => { delete state.workers[0].kind; }); // Estado anterior.
+  const seq = queue("enqueue", { small: true }).job.seq;
+  assert.equal((await checkHostCapacity({ ...opts, seq })).job.seq, seq);
+  assert.equal((await review({ statfs: () => disk(9) })).reason, "disk_low");
+  assert.equal((await review({ repo: opts.cwd })).reason, "worktree_count_unavailable");
+  assert.equal((await review({ limits: { ...limits, max_workers: 1 } })).reason, "count_limit");
+  const sample = (ram) => () => counter(opts.now(), 40, ram);
+  const denied = await review({ sample: sample(73) });
+  assert.equal(denied.reason, "ram_reservation");
+  assert.equal(denied.projected_ram_percent, 91); // 73 + 4 do legado + 10 do teste + 4 do revisor.
+  assert.equal(read().holds, undefined);
+  const pair = await Promise.all([review({ sample: sample(72) }), review({ sample: sample(72) })]);
+  assert.deepEqual(pair.map((r) => r.reason).sort(), ["reviewer_reserved", undefined]);
+  const reviewer = read().workers[1];
+  assert.equal(reviewer.kind, "reviewer");
+  assert.equal(Date.parse(reviewer.expires_at) - opts.now(), 90_000);
+  assert.equal((await checkHostCapacity({ ...opts, reserve: "worker" })).reason, "test_running");
+  advance(89_999);
+  assert.equal((await review()).reason, "reviewer_reserved");
+  advance(1);
+  assert.ok((await review()).ok);
+  assert.equal(read().workers.length, 1);
+  queue("complete", { seq });
+  assert.ok((await review()).ok);
+  advance(90_000);
+  assert.ok((await checkHostCapacity({ ...opts, reserve: "worker", sample: sample(89) })).ok);
+  advance(90_000);
+  assert.ok((await review({ sample: sample(89) })).ok);
+});
+
+test("revisor com teste exige medição, respeita CPU, holds e custo configurado", () => {
+  const check = (current, state = {}, config = {}) => admitHost({
+    jobs: [{ lane: "heavy", status: "running" }], samples: [counter(0)], ...state,
+  }, 60_000, { kind: "worker", reserve: "reviewer", current, limits: { ...limits, ...config } });
+  assert.equal(check(counter(60_000, 40, null)).reason, "ram_unavailable");
+  assert.equal(check({ ...counter(60_000), cpu: null }).reason, "unmeasured_serial");
+  assert.equal(check(counter(60_000, 81)).metric, "cpu");
+  const reserve = { cpu: 5, ram: 4, expires_at: iso(61_000) };
+  assert.equal(check(counter(60_000, 76), { workers: [{ reserve }] }).metric, "cpu");
+  for (const metric of ["cpu", "ram"]) {
+    const hold = { id: "h", status: "active", scope: "all", reason: "capacity_high",
+      resource: { metric }, created_at: iso(59_000), waiting: [] };
+    assert.equal(check(counter(60_000), { holds: [hold] }).id, "h");
+  }
+  const config = { worker_cost: { ram: 6, cpu: 5 }, worker_ram_percent: 89 };
+  assert.ok(check(counter(60_000, 80, 83), {}, config).ok);
+  assert.equal(check(counter(60_000, 80, 83.1), {}, config).reason, "ram_reservation");
+});
+
+test("revisor respeita a janela vigente sem gastar a preferência do pesado durante um pequeno", () => {
+  const heavy = { lane: "heavy", seq: 1, status: "queued", created_at: iso(0) };
+  const small = { lane: "heavy", seq: 2, status: "running", small: true };
+  const state = { jobs: [heavy, small] };
+  const review = (minute) => {
+    const now = minute * 60_000;
+    state.samples = [counter(now - 60_000)];
+    return admitHost(state, now, { kind: "worker", reserve: "reviewer", limits, current: counter(now, 40, 84) });
+  };
+  assert.ok(review(30).ok);
+  assert.equal(heavy.preference_used, undefined);
+  small.status = "completed";
+  assert.equal(review(65).reason, "test_waiting");
+  assert.equal(state.worker_preference.until, 95 * 60_000);
+  state.jobs.push({ lane: "heavy", seq: 3, status: "running", small: true });
+  assert.equal(review(94).reason, "test_waiting");
+  assert.ok(review(95).ok);
+});
+
 test("limite opcional de workers e vencimento da reserva", async (t) => {
   const { opts, advance } = fixture(t, { limits: { ...limits, max_workers: 1 } });
   const worker = () => checkHostCapacity({ ...opts, reserve: "worker" });
@@ -346,6 +419,8 @@ test("CLI preserva a guarda sem perfil, rejeita combinações e usa estado relat
   const legacy = run(3, ...guard);
   assert.equal(legacy.reason, "disk_unavailable");
   assert.deepEqual(run(3, ...guard, "--profile", profile, "--reserve", "worker"), legacy);
+  assert.deepEqual(run(3, ...guard, "--profile", profile, "--reserve", "reviewer"), legacy);
+  run(2, ...guard, "--reserve", "reviewer");
   run(2, ...guard, "--reserve", "worker");
   run(2, ...guard, "--profile", profile, "--state-file", profile);
   run(2, ...guard, "--profile", profile, "--reserve", "wrong");
@@ -1284,8 +1359,42 @@ test("recuo do relógio reinicia o prazo de um PID observado com heartbeat venci
   assert.equal(queue("status").queued_count, 0);
 });
 
-function retention(interval, timeout, runtime, smallInterval = 240, first = 60) {
-  const state = { jobs: [] };
+test("24 h de teste pequeno com pedido de revisor a cada 5 min e revisões de 30 min", (t) => {
+  const counts = { 4: [206, 96, 48, 42, 0, 0], 6: [144, 48, 42, 0, 0, 0] };
+  for (const cost of [4, 6]) for (const [i, base] of [70, 80, 84, 86, 87, 89].entries()) {
+    const config = hostLimits({ host_limits: { worker_cost: { ram: cost } } });
+    const state = { jobs: [{ lane: "heavy", status: "running", small: true }], samples: [counter(-60_000, 40, base)] };
+    let active = [], admitted = 0, peak = base, above = 0;
+    for (let minute = 0; minute < 1440; minute++) {
+      const now = minute * 60_000;
+      active = active.filter((end) => end > minute);
+      const ram = base + active.length * cost;
+      const current = counter(now, 40, ram);
+      state.samples = [...state.samples.slice(-3), current];
+      // O teste já estava rodando. A cada pedido as reservas de 90 s já venceram.
+      if (minute % 5) continue;
+      const result = admitHost(state, now, { limits: config, kind: "worker", reserve: "reviewer", current });
+      if (result.ok) {
+        active.push(minute + 30);
+        admitted++;
+      } else {
+        assert.equal(result.metric, "ram");
+        assert.ok(["ram_reservation", "capacity_high"].includes(result.reason));
+      }
+      const after = base + active.length * cost;
+      peak = Math.max(peak, after);
+      if (after > config.abort_ram_percent) above++;
+    }
+    t.diagnostic(`RAM=${base} custo=${cost} admitidos=${admitted} pico=${peak} acima=${above}`);
+    const slots = Math.floor((config.worker_ram_percent - base) / cost);
+    assert.equal(admitted, counts[cost][i]);
+    assert.equal(peak, base + slots * cost);
+    assert.equal(above, 0);
+  }
+});
+
+function retention(interval, timeout, runtime, smallInterval = 240, first = 60, reserve = "worker") {
+  const state = { jobs: [], samples: [counter(-60_000)] };
   let stopped = 0, consecutive = 0, longest = 0, running, last, windows = 0;
   for (let minute = 0; minute < 1440; minute++) {
     const now = minute * 60_000;
@@ -1307,8 +1416,9 @@ function retention(interval, timeout, runtime, smallInterval = 240, first = 60) 
     }
     const current = counter(now, 40, 84);
     assert.equal(admitHost(state, now, { limits, current }).metric, "ram");
-    const worker = admitHost(state, now, { kind: "worker", limits, current });
-    if (running) assert.equal(worker.reason, "test_running");
+    const worker = admitHost(state, now, { kind: "worker", reserve, limits, current });
+    if (running && reserve === "worker") assert.equal(worker.reason, "test_running");
+    else if (running) assert.equal(worker.reason, now < state.worker_preference?.until ? "test_waiting" : undefined);
     else if (!worker.ok) {
       assert.equal(worker.reason, "test_waiting");
       const window = state.worker_preference;
@@ -1328,6 +1438,14 @@ function retention(interval, timeout, runtime, smallInterval = 240, first = 60) 
   }
   return { stopped, longest, windows };
 }
+
+test("revisor mantém as janelas dos pesados em 24 h com pequenos frequentes", (t) => {
+  const worker = retention(31, 120, 5, 10, 0);
+  const reviewer = retention(31, 120, 5, 10, 0, "reviewer");
+  t.diagnostic(`worker=${JSON.stringify(worker)} reviewer=${JSON.stringify(reviewer)}`);
+  assert.equal(reviewer.stopped, worker.stopped);
+  assert.equal(reviewer.windows, worker.windows);
+});
 
 test("pequenos frequentes não tiram a preferência dos pesados em 24 h a 84% de RAM", (t) => {
   for (const interval of [31, 120]) for (const smallInterval of [10, 20, 25, 29, 45]) {

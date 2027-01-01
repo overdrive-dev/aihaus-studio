@@ -636,8 +636,8 @@ export async function main(argv) {
         if (flags.precheck || flags.input || flags["state-file"] || (flags.profile !== undefined && flags["dry-run"])) {
           throw new Error("Use a guarda de worktree separadamente do Vigia periódico.");
         }
-        if (flags.reserve !== undefined && (!flags.profile || flags.reserve !== "worker")) {
-          throw new Error("Use --profile <perfil.json> --reserve worker.");
+        if (flags.reserve !== undefined && (!flags.profile || !["worker", "reviewer"].includes(flags.reserve))) {
+          throw new Error("Use --profile <perfil.json> --reserve worker ou --reserve reviewer.");
         }
         const guard = {
           worktreePath: flags.worktree, repo: flags.repo,
@@ -793,7 +793,7 @@ export async function main(argv) {
         "watchdog (--state-file <file.json> [--profile <perfil.json>] | --input <snapshot.json>) [--dry-run] [--cooldown-minutes 60] [--precheck]",
         "watchdog --collect --profile <perfil.json> --state-file <estado.json> [--collect-input <bruto.json>] [--dry-run] [--precheck]",
         "watchdog --ack <fingerprint> --emitted-at <ISO> --by pm_global --state-file <estado.json>",
-        "watchdog --worktree <diretório existente> [--repo <repo>] [--config <project-config.json>] [--profile <perfil.json> [--reserve worker]]",
+        "watchdog --worktree <diretório existente> [--repo <repo>] [--config <project-config.json>] [--profile <perfil.json> [--reserve worker|reviewer]]",
         "heavy-run --profile <perfil.json> --command <comando> [--config <ficha>] [--wait-minutes 120] [--priority card-dev|card-return|dev-int|staging|prod] [--memory-mb 1024] [--container]",
         "hold --profile <perfil.json> --operation <set|wait|recheck|release|status> [--reason <motivo>] [--id <id>] [--session <sessão>] [--task <tarefa>] [--expires-minutes 120] [--kind heavy|small|worker] [--scope all|heavy|worker] [--metric cpu|ram] [--worktree <dir>] [--repo <repo>] [--config <ficha>]",
         "verify-gate --input <gate.json> [--repo <dir>]",

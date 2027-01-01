@@ -506,7 +506,7 @@ export function translateJornadaToIcm(input) {
     if (kind === "role" && key === "scrum_master") processLines.push(`- No [pipeline](${PIPELINE}), priorize retornos e mantenha os próximos cards prontos para teste.`);
     if (kind === "workflow" && key === "worktree") {
       processLines.push(...DISK_GUARD.map((line) => "- " + line),
-        '- Despache cada worker com `--profile "<perfil>" --reserve worker`. Execute `heavy-run --profile "<perfil>" --config "<ficha>" --command "<comando>"`. Consulte [HOLD e RELEASE_HOLD](../governance/perfis-e-auto-melhoria.md#guarda-de-disco-e-limpeza-incremental).',
+        '- Use `--profile "<perfil>" --reserve worker`. Troque por `--reserve reviewer` só para revisão somente leitura. Teste via `heavy-run --profile "<perfil>" --config "<ficha>" --command "<comando>"`. [HOLD e RELEASE_HOLD](../governance/perfis-e-auto-melhoria.md#guarda-de-disco-e-limpeza-incremental).',
         "- Worker efêmero nunca inicia, para ou reinicia serviços compartilhados. Na indisponibilidade, pause imediatamente (Anti-Chute), registre e escale ao coordenador/PO sem tentar religar.",
         "- [Containers efêmeros](../governance/perfis-e-auto-melhoria.md#containers-efêmeros) exigem `--rm` ou remoção garantida, `--memory` e `--cpus` positivos. Nunca use `--restart unless-stopped` nem `--restart always`. Marque containers e volumes com `run_id` no nome/label.",
         "- Aplique a [limpeza por merge e rodada](p02.md#process).");
