@@ -68,7 +68,9 @@ public static class CommandJob {
                 if (!QueryInformationJobObject(job, 1, data, 48, out size)) throw new Win32Exception();
                 if (BitConverter.ToUInt32(data, 40) == 0) break;
                 if (grace == null && WaitForSingleObject(child.process, 0) == 0) grace = Stopwatch.StartNew();
-                bool cancel = grace == null && stop.Status == System.Threading.Tasks.TaskStatus.RanToCompletion && stop.Result > 0;
+                // EOF ou falha do pipe: o finally fecha o único handle e encerra o Job.
+                if (stop.IsCompleted && (stop.IsFaulted || stop.IsCanceled || stop.Result == 0)) return 75;
+                bool cancel = grace == null && stop.IsCompleted;
                 if (!killed && (cancel || (grace != null && grace.ElapsedMilliseconds >= 5000))) {
                     leftovers = !cancel;
                     if (!TerminateJobObject(job, 75)) throw new Win32Exception();

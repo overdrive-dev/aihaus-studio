@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { testQueue, withQueueState } from "./gates.mjs";
+import { preferenceMs, refreshPreference, testQueue, withQueueState } from "./gates.mjs";
 import { checkResources, ramThresholds, recheckHolds, refreshHolds, trackRam } from "./holds.mjs";
 import { readJson } from "./state-file.mjs";
 import { checkWorktreeCapacity } from "./watchdog.mjs";
@@ -66,8 +66,20 @@ export function hostUsage(samples, current, limits, held = false) {
   const ram = current.ram;
   const high = cpu > limits.max_cpu_percent && elapsed >= window ? "cpu" :
     ram >= limits.max_ram_percent ? "ram" : null;
-  const recovered = Number.isFinite(ram) && elapsed >= window && cpu !== null && cpu < limits.max_cpu_percent;
+  // Uma falha pontual dos contadores não basta para trocar a métrica de recuperação.
+  const ramStart = !current.cpu && history.findLast((s) => age(s) >= window);
+  const recovered = Number.isFinite(ram) && (ramStart
+    ? ram < limits.max_ram_percent && history.every((s) => s.at < ramStart.at ||
+      (!s.cpu && Number.isFinite(s.ram) && s.ram < limits.max_ram_percent))
+    : elapsed >= window && cpu !== null && cpu < limits.max_cpu_percent);
   return { at: current.at, cpu, ram, elapsed, high, recovered };
+}
+
+export function recordSample(samples, current) {
+  const previous = samples.at(-1);
+  if (!previous || current.at - previous.at >= 10_000) samples.push(current);
+  // Uma leitura boa no mesmo intervalo impede a recuperação só pela RAM.
+  else if (current.at >= previous.at && current.cpu && !previous.cpu) samples[samples.length - 1] = current;
 }
 
 // Só a leitura dos contadores gravados e a atualização da janela usam a trava.
@@ -87,10 +99,8 @@ export async function measureHost(options) {
       for (const h of state.holds ?? []) {
         if (h.status === "active" && h.resource?.metric === "ram") trackRam(h, limits, current, state.samples);
       }
-      const previous = state.samples.at(-1);
-      if (!previous || current.at - previous.at >= 10_000) {
-        state.samples = [...state.samples.slice(-19), current];
-      }
+      recordSample(state.samples, current);
+      state.samples = state.samples.slice(-20);
       const type = options.seq === undefined ? "worker" :
         state.jobs.find((j) => j.seq === options.seq)?.small ? "small" : "heavy";
       if (!Number.isFinite(current.ram) || usage.high === "cpu" || attempt >= 2) return 0;
@@ -113,19 +123,22 @@ export async function measureHost(options) {
 }
 
 function testHasPreference(state, now, limits) {
+  refreshPreference(state, now);
   const wait = limits.worker_wait_minutes * 60_000;
-  const duration = 30 * 60_000;
-  // Uma janela que começa dentro da anterior ou encosta nela não prolonga a retenção.
-  const previous = state.worker_preference;
+  const until = state.worker_preference?.until ?? -Infinity;
+  if (now < until) return true;
+  if (now < Math.max(until, state.last_test_end ?? -Infinity) + preferenceMs) return false;
+  let oldest;
   for (const job of state.jobs) {
-    if (job.lane !== "heavy" || job.status !== "queued") continue;
-    const start = Date.parse(job.created_at) + wait;
-    if (!(start <= now && now < start + duration)) continue;
-    if (previous && job.seq !== previous.seq && start <= previous.until) continue;
-    state.worker_preference = { seq: job.seq, until: start + duration };
-    return true;
+    if (job.lane !== "heavy" || job.status !== "queued" || job.preference_used) continue;
+    if (job.deadline !== undefined && job.deadline < now + preferenceMs) continue;
+    const created = Date.parse(job.created_at);
+    if (created + wait <= now && (!oldest || created < Date.parse(oldest.created_at))) oldest = job;
   }
-  return false;
+  if (!oldest) return false;
+  oldest.preference_used = true;
+  state.worker_preference = { seq: oldest.seq, until: now + preferenceMs };
+  return true;
 }
 
 export function admitHost(state, now, { limits, current, resources, kind = "heavy", small = false, working, recheck, repo, createCapacity }) {
