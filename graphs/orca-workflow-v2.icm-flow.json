@@ -2509,7 +2509,7 @@
             "role": "reviewer",
             "workflow": "tribunal",
             "policies": [],
-            "process_step": "Revise o SHA limpo e congelado sem alterações.",
+            "process_step": "Revise o SHA limpo e congelado sem alterar o código.",
             "output_artifact": null
           }
         },
@@ -3429,7 +3429,7 @@
                 "why": "Equilibrar segurança e velocidade em lógica comum."
               }
             ],
-            "process_step": "Mudanças comuns de lógica passam por 1 Bot Revisor independente.",
+            "process_step": "Mudanças lógicas comuns exigem 1 Bot Revisor independente.",
             "output_artifact": null
           }
         },
