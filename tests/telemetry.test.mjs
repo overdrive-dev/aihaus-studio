@@ -146,6 +146,33 @@ test("Vigia conserva os registros de higiene aceitos pelo estado anterior", () =
   }
 });
 
+test("Vigia só sinaliza listas no bloco de higiene e itens primitivos ou listas com coleta", () => {
+  for (const hygiene_watch of [[], { tasks: [false, 0, "texto", []], worktrees: [1], chats: [[]] }]) {
+    const snapshot = { hygiene_watch };
+    assert.deepEqual(rules(runWatchdog({ snapshot })), []);
+    assert.deepEqual(rules(runWatchdog({ snapshot, observed: observe(clean()) })), ["state_corrupt"]);
+  }
+});
+
+test("Vigia limita as posições de higiene inválidas a 20 e conserva o total", (t) => {
+  const { stateFile } = files(t);
+  const tasks = Array(20).fill(null);
+  const snapshot = { hygiene_watch: { tasks, chats: [null, null, { id: "chat", idle: true }] } };
+  const result = runWatchdog({ stateFile, snapshot, now: iso(0) });
+  assert.deepEqual(rules(result), ["idle_chat_no_outcome", "state_corrupt"]);
+  const positions = tasks.map((_, i) => `hygiene_watch.tasks[${i}]`);
+  const saved = readJson(stateFile);
+  const legacy = structuredClone(saved);
+  delete legacy.last_alerts.at(-1).count;
+  legacy.last_alerts.at(-1).invalid_records = [...positions, "hygiene_watch.chats[0]", "hygiene_watch.chats[1]"];
+  writeJsonAtomic(stateFile, legacy);
+  runWatchdog({ stateFile, now: iso(-1), observed: observe(clean()) });
+  for (const alert of [result.alerts.at(-1), saved.last_alerts.at(-1), readJson(stateFile).last_alerts.at(-1)]) {
+    assert.deepEqual(alert.invalid_records, positions);
+    assert.equal(alert.count, 22);
+  }
+});
+
 test("Vigia isola registros de higiene malformados nas duas modalidades", (t) => {
   for (const collect of [false, true]) {
     const hygiene_watch = {
@@ -598,6 +625,32 @@ test("Vigia sinaliza colisão com a fila padrão e segue sem gravar em nenhum do
   assert.deepEqual(rules(viaAlias), ["invalid_profile"]);
   assert.deepEqual(readFileSync(host), before);
 });
+
+for (const file of ["profile.json", "host-state.json", "queue.json"]) {
+  test(`Vigia alerta sem gravar quando o estado coincide com JSON ilegível em ${file}`, (t) => {
+    const { dir } = files(t);
+    const profile = path.join(dir, "profile.json");
+    const target = path.join(dir, file);
+    writeJsonAtomic(profile, file === "queue.json" ? { host_limits: { state_file: file } } : {});
+    writeFileSync(target, "{SENTINELA");
+    const before = readFileSync(profile);
+    for (const collect of [[], ["--collect", "--collect-input", path.join(fixtures, "clean.json")]]) {
+      const args = [...collect, "--profile", profile, "--state-file", target];
+      const precheck = watchdogCli(0, ...args, "--precheck");
+      const dry = watchdogCli(3, ...args, "--dry-run", "--now", iso(0));
+      for (const result of [precheck, dry]) {
+        assert.deepEqual(rules(result), ["invalid_profile"]);
+        assert.equal(result.persisted, false);
+        assert.doesNotMatch(JSON.stringify(result), /SENTINELA/);
+      }
+      assert.equal(dry.checked_at, iso(0));
+      assert.match(dry.alerts[0].fingerprint, /^[a-f0-9]{64}$/);
+      assert.equal(dry.alerts[0].fingerprint, precheck.alerts[0].fingerprint);
+      assert.deepEqual(readFileSync(profile), before);
+      assert.equal(readFileSync(target, "utf8"), "{SENTINELA");
+    }
+  });
+}
 
 test("Vigia repete o aviso em dry-run sem gravar fila ou perfil por junção, com e sem coleta", (t) => {
   const { dir, host } = files(t);
@@ -2086,16 +2139,17 @@ test("Docker ignora destinos remotos, inclusive no contexto ativo, sem guardar o
   const partial = observe(clean());
   partial.sources.docker = { status: "partial", code: "inspect_failed" };
   runWatchdog({ stateFile, observed: partial });
-  for (const [env, endpoint] of [[{ DOCKER_HOST: remote }], [{ DOCKER_CONTEXT: "external" }, remote],
-    [{ DOCKER_HOST: "tcp://127.0.0.1" }], [{}, "tcp://localhost:2375"],
+  for (const [env, endpoint] of [[{ DOCKER_HOST: remote }, remote], [{ DOCKER_CONTEXT: "external" }, remote],
+    [{ DOCKER_HOST: "127.0.0.1:2375" }, "tcp://127.0.0.1:2375"], [{ DOCKER_HOST: "  " + remote + " " }, remote],
+    [{ DOCKER_HOST: "tcp://127.0.0.1" }, "tcp://127.0.0.1"], [{}, "tcp://localhost:2375"],
     [{}, "npipe:////SENTINELA/pipe/engine"], [{}, "tcp://SENTINELA"], [{ DOCKER_HOST: "unix:///tmp/example.sock", DOCKER_CONTEXT: "external" }, remote]]) {
     const calls = [];
     const observed = collectTelemetry({ ...opts, env: { ...opts.env, ...env }, run(command, args, options) {
       if (command !== "docker") return opts.run(command, args, options);
       calls.push(args[0]);
-      return endpoint ?? "";
+      return endpoint;
     } });
-    assert.deepEqual(calls, endpoint ? ["context"] : []);
+    assert.deepEqual(calls, ["context"]);
     assert.deepEqual(observed.sources.docker, { status: "unavailable", code: "remote", consulted: false });
     assert.equal(observed.host.containers_running, null);
     assert.equal(observed.host.containers, null);
@@ -2155,15 +2209,16 @@ test("Docker mantém socket e pipe locais fixos nas duas consultas", (t) => {
   const { opts } = liveCollection(t, { held: false });
   const input = dockerInput([risky]);
   for (const endpoint of ["unix:///tmp/example.sock", "npipe:////./pipe/engine"]) {
-    for (const env of [{ DOCKER_HOST: endpoint }, {}, { DOCKER_CONTEXT: "local" }]) {
+    for (const env of [{ DOCKER_HOST: endpoint }, { DOCKER_HOST: " " + endpoint + " " },
+      { DOCKER_HOST: endpoint.split(":")[0] + "://" }, {}, { DOCKER_CONTEXT: "local" }]) {
       const calls = [];
       const observed = collectTelemetry({ ...opts, env: { ...opts.env, ...env }, run(command, args, options) {
         if (command !== "docker") return opts.run(command, args, options);
+        calls.push([args[0], options.env.DOCKER_HOST, options.env.DOCKER_CONTEXT]);
         if (args[0] === "context") return endpoint + "\n";
-        calls.push([args[0], options.env?.DOCKER_HOST, options.env?.DOCKER_CONTEXT]);
         return args[0] === "ps" ? input.docker : input.docker_inspect;
       } });
-      assert.deepEqual(calls, [["ps", endpoint, ""], ["inspect", endpoint, ""]]);
+      assert.deepEqual(calls, [["context", env.DOCKER_HOST, env.DOCKER_CONTEXT], ["ps", endpoint, ""], ["inspect", endpoint, ""]]);
       assert.equal(observed.sources.docker.status, "ok");
       assert.equal(observed.host.containers_running, 1);
     }

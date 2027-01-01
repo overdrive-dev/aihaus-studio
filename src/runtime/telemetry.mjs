@@ -105,8 +105,7 @@ function collectDocker(input, read, now, sources, env) {
   try {
     if (input && input.docker == null) failed("ENOENT");
     if (!input) {
-      const host = env.DOCKER_HOST && !env.DOCKER_CONTEXT ? env.DOCKER_HOST :
-        read("docker", ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]).trim();
+      const host = read("docker", ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], { env }).trim();
       if (!localDocker(host)) {
         sources.docker = { status: "unavailable", code: "remote", consulted: false };
         return { containers_running: null, containers: null };
