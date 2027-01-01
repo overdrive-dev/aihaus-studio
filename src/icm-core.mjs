@@ -187,6 +187,37 @@ function sanitizeNoH2(text) {
   return String(text ?? "").replace(/^ {0,3}##(?=[ \t])/gm, "###");
 }
 
+export function validOutputPath(file) {
+  return typeof file === "string" && file.split("/").every((part) =>
+    part && !/[<>:"\\|?*\x00-\x1f]|[. ]$/.test(part) &&
+    !/^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³]) *(?:\.|$)/i.test(part));
+}
+
+function outputPathIssues(graph) {
+  const nodes = [...(graph.nodes ?? []), ...(graph.diagrams ?? []).flatMap((d) => d.nodes ?? [])];
+  const issues = [];
+  for (const node of nodes) {
+    const paths = [];
+    if (node.icm && Object.hasOwn(node.icm, "file")) paths.push(node.icm.file);
+    else if (node.kind === "role" || node.kind === "workflow") paths.push(node.id);
+    for (const key of [node.icm_binding?.role, node.icm_binding?.workflow]) {
+      if (key != null) paths.push(key);
+    }
+    for (const file of paths) {
+      if (!validOutputPath(file)) {
+        issues.push({ severity: "error", code: "invalid_output_path", nodeId: node.id, file,
+          message: "Caminho de saída inválido no nó " + node.id + "." });
+      }
+    }
+  }
+  return issues;
+}
+
+export function assertGraphPaths(graph) {
+  const [issue] = outputPathIssues(graph);
+  if (issue) throw new Error(issue.code + ": " + issue.message);
+}
+
 function contractFileOf(node) {
   if (node?.icm?.file) return node.icm.file;
   if (node?.kind === "role") return `core/roles/${node.id}.md`;
@@ -673,6 +704,7 @@ export function infraPolicySections(productionRule) {
 }
 
 export function compileGraph(graph) {
+  assertGraphPaths(graph);
   const files = {};
   Object.assign(files, renderL0Agents(graph));
   files["core/CONTEXT.md"] = renderRootContext(graph);
@@ -780,6 +812,13 @@ function validateHierarchyObj(hierarchy) {
 }
 
 export function validateGraph(graph, options = {}) {
+  const invalid = outputPathIssues(graph);
+  if (invalid.length) {
+    const nodeMetrics = Object.fromEntries(invalid.map(({ nodeId, code }) =>
+      [nodeId, { tokens: 0, lines: 0, status: "error", issues: [code] }]));
+    return { status: "needs_attention", error_count: invalid.length, warning_count: 0,
+      issues: invalid, nodeMetrics, fileMetrics: {}, summary: {} };
+  }
   const budgets = {
     l0_max_tokens: graph.budgets?.l0_max_tokens ?? 800,
     l1_max_tokens: graph.budgets?.l1_max_tokens ?? 300,

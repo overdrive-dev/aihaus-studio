@@ -2,7 +2,7 @@
  * multi-flowchart JSON into ICM-style instructions (L0, L1, L2, L3 draft)
  * + Orca blueprint. Zero Node-specific imports so it runs in the browser HTML.
  */
-import { DISK_GUARD, HOST_GUARD, ROUND_CLEANUP, SHARED_HOST, estimateTokens, headingKey, infraPolicySections, lineCount, pipelinePolicySections, relativePolicyHref } from "./icm-core.mjs";
+import { DISK_GUARD, HOST_GUARD, ROUND_CLEANUP, SHARED_HOST, assertGraphPaths, estimateTokens, headingKey, infraPolicySections, lineCount, pipelinePolicySections, relativePolicyHref } from "./icm-core.mjs";
 
 const ROLE_LABELS = {
   pm_global: "PM Global",
@@ -423,6 +423,7 @@ function normalizeToDiagrams(input) {
 }
 
 export function translateJornadaToIcm(input) {
+  assertGraphPaths(input);
   const isMulti = input?.kind === "multi_flowchart" && Array.isArray(input.diagrams);
   const diagrams = normalizeToDiagrams(input);
   const allNodes = [];

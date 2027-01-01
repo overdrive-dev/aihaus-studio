@@ -1196,6 +1196,95 @@ test("p02: teto cheio, ignorados protegidos, regeneráveis com link e vaga liber
   assert.equal(check().worktree_count, 3);
 });
 
+test("p02: repositório interno exige referências remotas, árvore limpa e ausência de stash", (t) => {
+  const { wt, clean, receiptOut, repo } = p02Fixture(t);
+  const rel = "node_modules/grupo/pacote";
+  const dir = path.join(wt, rel);
+  mkdirSync(dir, { recursive: true });
+  const git = initGitRepo(dir);
+  const blocked = (reason) => {
+    for (const dryRun of [true, false]) {
+      assert.throws(() => clean({ dryRun }), (err) =>
+        err.code === "p02_nested_repository" && err.message.includes(rel) && err.message.includes(reason));
+    }
+    assert.equal(existsSync(receiptOut), false);
+  };
+  blocked("commit");
+  const cli = runCli(2, "p02", "--repo", repo, "--worktree", wt, "--run-id", "r", "--dry-run");
+  assert.equal(cli.code, "p02_nested_repository");
+  assert.equal(cli.path, rel);
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const readme = path.join(dir, "README.md");
+  writeFileSync(readme, "edição");
+  blocked("alterações");
+  git("add", ".");
+  blocked("alterações");
+  git("restore", "--staged", "--worktree", "README.md");
+  const local = path.join(dir, "local");
+  writeFileSync(local, "novo");
+  blocked("alterações");
+  rmSync(local);
+  git("switch", "-c", "outra");
+  git("commit", "--allow-empty", "-m", "outro");
+  git("switch", "main");
+  blocked("commit");
+  git("update-ref", "refs/remotes/origin/outra", "outra");
+  assert.equal(clean({ dryRun: true }).ok, true);
+  git("switch", "--detach");
+  git("commit", "--allow-empty", "-m", "isolado");
+  const detached = git("rev-parse", "HEAD");
+  git("switch", "main");
+  blocked("commit");
+  git("update-ref", "refs/remotes/origin/isolado", detached);
+  writeFileSync(readme, "edição");
+  git("stash", "push");
+  git("update-ref", "refs/remotes/origin/reserva", "refs/stash");
+  blocked("stash");
+});
+
+test("p02: repositório interno com arquivo .git e link externo", (t) => {
+  const { root, wt, clean } = p02Fixture(t);
+  const external = path.join(root, "origem");
+  mkdirSync(external);
+  const git = initGitRepo(external);
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const dir = path.join(wt, "dist", "modulo");
+  git("worktree", "add", "--detach", dir, "HEAD");
+  symlinkSync(external, path.join(wt, "dist", "link"), process.platform === "win32" ? "junction" : "dir");
+  writeFileSync(path.join(external, "extra"), "preservar");
+  writeFileSync(path.join(dir, "local"), "novo");
+  assert.throws(() => clean(), /p02_nested_repository.*dist\/modulo/);
+  rmSync(path.join(dir, "local"));
+  assert.equal(clean({ dryRun: true }).ok, true);
+  const marker = path.join(wt, "dist", ".git");
+  writeFileSync(marker, "inválido");
+  assert.throws(() => clean(), /p02_nested_repository.*dist.*incompleta/);
+  rmSync(marker);
+  assert.equal(clean().worktree_removed, true);
+  assert.equal(readFileSync(path.join(external, "extra"), "utf8"), "preservar");
+});
+
+test("p02: repositório interno sem tempo para concluir a busca impede a remoção", (t) => {
+  const { wt, clean, receiptOut } = p02Fixture(t);
+  const dir = path.join(wt, "dist");
+  mkdirSync(dir);
+  initGitRepo(dir);
+  let timeout;
+  const spawnGit = childProcess.spawnSync;
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  t.mock.method(childProcess, "spawnSync", (cmd, args, opts) => {
+    if (args.includes(dir)) {
+      timeout = opts.timeout;
+      return { status: null, error: Object.assign(new Error(), { code: "ETIMEDOUT" }) };
+    }
+    return spawnGit(cmd, args, opts);
+  });
+  syncBuiltinESMExports();
+  assert.throws(() => clean(), /p02_nested_repository.*dist.*incompleta/);
+  assert.ok(timeout > 0 && timeout <= 30000);
+  assert.equal(existsSync(receiptOut), false);
+});
+
 test("p02: HEAD solto, reflog exclusivo e preservação por referência remota", (t) => {
   const { wt, git, clean, record } = p02Fixture(t);
   const base = record.head_sha;

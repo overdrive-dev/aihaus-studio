@@ -57,7 +57,9 @@ npm run build:workflow
 npm run build:flowchart
 npm run build:html
 
-# Tradução do fluxograma para ICM + blueprint
+# Validação, compilação e tradução do fluxograma para ICM + blueprint
+node bin/aihaus-studio.mjs validate --graph graphs/factory-v8.icm-flow.json
+node bin/aihaus-studio.mjs compile --graph graphs/factory-v8.icm-flow.json --out dist/compiled-icm --check
 node bin/aihaus-studio.mjs translate-jornada --graph graphs/orca-workflow-v2.icm-flow.json --out dist/compiled-icm
 
 # Servidor local para editar e salvar direto no disco
@@ -98,6 +100,10 @@ node bin/aihaus-studio.mjs doctor --dir ~/.aihaus-agency/compiled-icm
 # As 6 suítes locais e do CI incluem o Otimizador em telemetry e flowchart
 node --run test
 ```
+
+Use caminhos relativos com `/` nos grafos. O `validate` indica `invalid_output_path` e o nó quando encontra caminho absoluto, unidade, UNC, barra invertida, segmento vazio, `.`, `..` ou nome incompatível com o Windows. A regra vale também para nomes derivados de papéis e etapas, inclusive na importação. O `compile --check` confere o destino sem gravar. Remova `--check` para gerar o pacote. A compilação, a tradução e o servidor local conferem todos os destinos antes de gravar, inclusive com `--force`. Use pastas sem links ou junções e arquivos sem outros vínculos físicos.
+
+Na [limpeza com `p02`](docs/ROUTINES-AND-GOVERNANCE.md#limpeza-por-rodada-com-p02), confira também os repositórios Git nas pastas ignoradas. A simulação e a execução indicam `p02_nested_repository` e o caminho relativo se houver trabalho local ou se a verificação ficar incompleta.
 
 Agende a [coleta do Vigia](docs/ROUTINES-AND-GOVERNANCE.md#coleta-do-vigia) uma vez por host. Ela mede o host e consulta o Orca local sem IA. Use `--dry-run` para inspecionar as fontes sem alterar os estados. O agente acordado lê `last_alerts`. Os Vigias de projeto continuam sem `--collect`.
 

@@ -2,6 +2,7 @@ import http from "node:http";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { compileGraph, validateGraph } from "./icm-core.mjs";
+import { writeCompiled } from "./icm-output.mjs";
 import { loadPolicyTexts } from "./reverse-parser.mjs";
 import { renderStandaloneHtml } from "./build-html.mjs";
 import { renderFlowchartHtml } from "./build-flowchart-html.mjs";
@@ -38,7 +39,16 @@ function sendJson(res, status, data) {
 }
 
 export function startServer({ graphPath, factoryDir = null, port = 4173, mode = "studio" }) {
-  const outCompileDir = path.resolve(path.dirname(graphPath), "../dist/compiled-icm");
+  const root = path.resolve(path.dirname(graphPath), "..");
+  const outCompileDir = path.join(root, "dist/compiled-icm");
+
+  function save(graph, files, check) {
+    const written = writeCompiled(root, Object.fromEntries(Object.entries(files)
+      .map(([file, text]) => ["dist/compiled-icm/" + file, text])), check);
+    mkdirSync(path.dirname(graphPath), { recursive: true });
+    writeFileSync(graphPath, JSON.stringify(graph, null, 2) + "\n", "utf8");
+    return written.length;
+  }
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -60,14 +70,14 @@ export function startServer({ graphPath, factoryDir = null, port = 4173, mode = 
       if (req.method === "POST" && url.pathname === "/api/save") {
         const body = await readBody(req);
         const graph = body?.graph ?? body;
-        mkdirSync(path.dirname(graphPath), { recursive: true });
-        writeFileSync(graphPath, JSON.stringify(graph, null, 2) + "\n", "utf8");
         if (mode === "flowchart") {
           const translated = translateJornadaToIcm(graph);
+          save(graph, translated.files, true);
           sendJson(res, 200, { ok: true, saved: graphPath, stats: translated.stats });
         } else {
           const policyTexts = factoryDir ? loadPolicyTexts(factoryDir) : undefined;
           const validation = validateGraph(graph, { policyTexts });
+          save(graph, compileGraph(graph).files, true);
           sendJson(res, 200, { ok: true, saved: graphPath, validation });
         }
         return;
@@ -85,20 +95,12 @@ export function startServer({ graphPath, factoryDir = null, port = 4173, mode = 
         const policyTexts = factoryDir ? loadPolicyTexts(factoryDir) : undefined;
         const validation = validateGraph(graph, { policyTexts });
         const compiled = compileGraph(graph);
-        mkdirSync(path.dirname(graphPath), { recursive: true });
-        writeFileSync(graphPath, JSON.stringify(graph, null, 2) + "\n", "utf8");
-        const written = [];
-        for (const [rel, content] of Object.entries(compiled.files)) {
-          const target = path.join(outCompileDir, rel);
-          mkdirSync(path.dirname(target), { recursive: true });
-          writeFileSync(target, content, "utf8");
-          written.push(rel);
-        }
+        const written = save(graph, compiled.files, false);
         sendJson(res, 200, {
           ok: validation.status === "healthy",
           graphPath,
           compiled_dir: outCompileDir,
-          written_count: written.length,
+          written_count: written,
           validation,
           summary: compiled.summary,
         });
@@ -117,7 +119,7 @@ export function startServer({ graphPath, factoryDir = null, port = 4173, mode = 
       }
       sendJson(res, 404, { ok: false, error: "not_found" });
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err?.message ?? String(err) });
+      sendJson(res, err.message?.startsWith("invalid_output_path") ? 422 : 500, { ok: false, error: err?.message ?? String(err) });
     }
   });
 
