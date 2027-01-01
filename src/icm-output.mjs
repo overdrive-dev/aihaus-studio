@@ -51,9 +51,12 @@ export function writeCompiled(outDir, files, check = false, projectRoot = null, 
   for (const i of conflicts) invalid(names[i]);
   if (!check) {
     if (warn) {
+      const normalize = (text) => text.replace(/\r\n?/g, "\n");
       const changed = names.filter((name, i) => {
         const stat = lstatSync(targets[i], { throwIfNoEntry: false });
-        return stat && (stat.size !== Buffer.byteLength(files[name]) || !readFileSync(targets[i]).equals(Buffer.from(files[name])));
+        if (!stat) return false;
+        if (stat.size > 2 * Buffer.byteLength(files[name])) return true;
+        return normalize(readFileSync(targets[i], "utf8")) !== normalize(files[name]);
       });
       if (changed.length) process.stderr.write(JSON.stringify({
         warning: "Arquivos com conteúdo diferente serão sobrescritos.", files: changed,

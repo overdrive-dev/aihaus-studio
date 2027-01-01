@@ -245,7 +245,7 @@ test("saída ICM: avisa antes da primeira escrita e lista apenas os arquivos dif
   for (const name of [...changed, same]) {
     const target = path.join(out, name);
     mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, name === same ? files[name] : local(name));
+    writeFileSync(target, name === same ? files[name].replace(/\r?\n/g, "\r\n") : local(name));
   }
   const args = ["compile", "--graph", file, "--out", out];
   const warnings = [];
@@ -266,6 +266,33 @@ test("saída ICM: avisa antes da primeira escrita e lista apenas os arquivos dif
   for (const name of changed) assert.equal(readFileSync(path.join(out, name), "utf8"), files[name]);
   assert.equal(await main(args), 0);
   assert.equal(warnings.length, 1);
+});
+
+test("saída ICM: tradução e servidor avisam antes de sobrescrever", async (t) => {
+  const { graph, file, out } = outputFixture(t);
+  const name = "core/CONTEXT.md";
+  const target = path.join(out, name);
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, "local");
+  const cli = spawnSync(process.execPath, [path.join(STUDIO_ROOT, "bin/aihaus-studio.mjs"), "translate-jornada",
+    "--graph", path.join(STUDIO_ROOT, "graphs/orca-workflow-v2.icm-flow.json"), "--out", out], { encoding: "utf8" });
+  assert.equal(cli.status, 0, cli.stderr || cli.stdout);
+  assert.deepEqual(JSON.parse(cli.stderr).files, [name]);
+  assert.notEqual(readFileSync(target, "utf8"), "local");
+  rmSync(out, { recursive: true });
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, "local");
+  const { send } = await localServer(t, file);
+  const warnings = [];
+  t.mock.method(process.stderr, "write", (line) => {
+    assert.equal(readFileSync(target, "utf8"), "local");
+    warnings.push(JSON.parse(line).files);
+    return true;
+  });
+  const res = await send("/api/compile", { "Content-Type": "application/json" }, JSON.stringify({ graph }));
+  assert.equal(res.status, 200);
+  assert.deepEqual(warnings, [[name]]);
+  assert.equal(readFileSync(target, "utf8"), compileGraph(graph).files[name]);
 });
 
 test("saída ICM: raiz escolhida e link interno são válidos e --check não grava", async (t) => {

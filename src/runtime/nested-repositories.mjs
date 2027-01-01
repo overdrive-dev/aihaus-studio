@@ -17,6 +17,9 @@ const TIMEOUT = "prazo esgotado. Reduza a árvore a conferir e repita a simulaç
 const LONG_PATH = "caminho longo demais. Encurte o caminho e repita a simulação";
 const PERMISSION = "sem permissão. Confira o proprietário e o acesso à pasta";
 const SUBMODULE = "repositório interno com submódulo. Preserve a pasta e revise o módulo separadamente";
+const MODULE_REMOVAL = "Preserve o trabalho e confira arquivos e commits de cada módulo, inclusive após deinit. " +
+  "O git worktree remove comum recusa essa pasta. Só --force permite removê-la e apaga o trabalho não publicado. " +
+  "Depois de confirmar a cópia, use git worktree remove --force <worktree>";
 
 export function inspectNestedRepositories(root, submodules = new Set(), worktreeGitDir) {
   const deadline = performance.now() + 30000;
@@ -43,7 +46,7 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
   let autocrlf;
   function lineEndings() {
     if (autocrlf !== undefined) return autocrlf;
-    const result = spawnSync("git", ["-C", root, "config", "--no-includes", "--get", "core.autocrlf"],
+    const result = spawnSync("git", ["-C", root, "-c", "core.longpaths=true", "config", "--no-includes", "--get", "core.autocrlf"],
       { encoding: "utf8", env: host, timeout: remaining(), windowsHide: true });
     if (result.error) throw result.error;
     if (![0, 1].includes(result.status) || result.stderr) refuse(INVALID);
@@ -52,7 +55,7 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
     return autocrlf;
   }
   function run(dir, args, input) {
-    const result = spawnSync("git", ["-C", dir, "-c", "core.hooksPath=/dev/null",
+    const result = spawnSync("git", ["-C", dir, "-c", "core.longpaths=true", "-c", "core.hooksPath=/dev/null",
       "-c", "core.fsmonitor=false", "-c", "protocol.allow=never", ...args], {
       encoding: "utf8", windowsHide: true, input, timeout: remaining(), maxBuffer: 8 * 1024 * 1024,
       env: { ...env, GIT_CEILING_DIRECTORIES: path.dirname(dir) },
@@ -181,7 +184,15 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
     if (index.some((entry) => /^. 160000 |\t\.gitmodules$/i.test(entry))) refuse(SUBMODULE);
     const head = git("rev-parse", "--revs-only", "HEAD").trim();
     if (head && git("ls-tree", "-rz", head).split("\0").some((entry) => /^160000 |\t\.gitmodules$/i.test(entry))) refuse(SUBMODULE);
-    if (git("for-each-ref", "--format=%(refname)", "refs/stash")) refuse("stash local. Preserve as alterações");
+    const refs = git("for-each-ref", "--format=%(objecttype) %(refname)");
+    for (const ref of refs.split("\n")) {
+      if (!ref) continue;
+      const [type, name] = ref.split(" ");
+      if (name === "refs/stash") refuse("stash local. Preserve as alterações");
+      if (type !== "commit" && !/^refs\/(tags|remotes)\//.test(name)) {
+        refuse("referência própria sem commit. Preserve o objeto antes da limpeza");
+      }
+    }
     if (marker) {
       if (git("-c", "core.autocrlf=" + lineEndings(), "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none")) {
         refuse("alterações locais ou arquivos não rastreados. Salve o trabalho");
@@ -204,14 +215,19 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
     // A varredura por diretórios pode omitir uma junção ou entrar nela.
     for (const dir of submodules) {
       current = dir;
-      if (checkLinks(root, dir)?.isDirectory() && lstatSync(path.join(dir, ".git"), { throwIfNoEntry: false })) {
-        refuse("submódulo iniciado. Preserve o trabalho e conclua a remoção manualmente pelo Git");
-      }
+      const stat = checkLinks(root, dir);
+      if (!stat) continue;
+      if (!stat.isDirectory()) refuse("conteúdo no lugar do submódulo. Preserve o arquivo");
+      if (lstatSync(path.join(dir, ".git"), { throwIfNoEntry: false })) refuse("submódulo iniciado. " + MODULE_REMOVAL);
+      const entries = opendirSync(dir);
+      try {
+        if (entries.readSync()) refuse("conteúdo em submódulo não iniciado. Preserve os arquivos e esvazie a pasta");
+      } finally { entries.closeSync(); }
     }
     // Mesmo após deinit, o Git recusa a remoção se a pasta modules ainda existir.
     if (worktreeGitDir && lstatSync(path.join(worktreeGitDir, "modules"), { throwIfNoEntry: false })) {
       current = root;
-      refuse("metadados de submódulos. Preserve o trabalho e revise a remoção manualmente pelo Git");
+      refuse("metadados de submódulos. " + MODULE_REMOVAL);
     }
     for (const { dir, names } of walk(root, false)) {
       if (dir === root) continue;
@@ -221,8 +237,10 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
       if (isBare(names)) {
         // O status da worktree confere alterações na amostra, inclusive exclusões.
         const rel = path.relative(root, dir).split(path.sep).join("/");
-        const files = run(root, ["--literal-pathspecs", "ls-files", "-t", "--cached", "--others", "-z", "--", rel]).split("\0");
-        if (!files.includes("H " + rel + "/HEAD") || files.some((file) => file.startsWith("? "))) inspect(dir);
+        const files = run(root, ["--literal-pathspecs", "ls-files", "-t", "--stage", "--others", "-z", "--", rel]).split("\0");
+        if (files.some((file) => /^. 160000 /.test(file))) refuse(SUBMODULE);
+        if (!files.some((file) => file.startsWith("H ") && file.slice(file.indexOf("\t") + 1) === rel + "/HEAD") ||
+            files.some((file) => file.startsWith("? "))) inspect(dir);
       }
     }
     remaining();
