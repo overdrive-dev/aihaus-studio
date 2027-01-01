@@ -670,7 +670,7 @@ export async function main(argv) {
         stateFile: flags["state-file"],
         operation: flags.operation,
         input,
-        now: flags.now || new Date().toISOString(),
+        now: flags.now || Date.now,
       });
       print(res);
       return 0;

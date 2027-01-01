@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { withQueueState } from "./gates.mjs";
 import { checkResources, ramThresholds } from "./holds.mjs";
-import { admitHost, cpuDelta, hostLimits, sampleHost } from "./host-limits.mjs";
+import { admitHost, cpuDelta, hostLimits, recordSample, sampleHost } from "./host-limits.mjs";
 import { readJson } from "./state-file.mjs";
 import { checkWorktreeCapacity } from "./watchdog.mjs";
 
@@ -348,9 +348,7 @@ function collectHost({ input, projects, stateFile, dryRun, limits, sources, orca
       const heavy = state.jobs.filter((j) => j.lane === "heavy");
       const queued = heavy.filter((j) => j.status === "queued");
       const samples = (state.samples ?? []).filter((s) => s.at <= ms && current.at - s.at <= 180000);
-      for (const reading of readings) {
-        if (!samples.length || reading.at - samples.at(-1).at >= 10000) samples.push(reading);
-      }
+      for (const reading of readings) recordSample(samples, reading);
       for (const hold of state.holds ?? []) {
         hold.waiting = hold.waiting.filter((w) => !(working.get(session(w.session)) > Date.parse(w.since)));
       }

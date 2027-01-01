@@ -6,7 +6,7 @@ import { constants } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
-import { testQueue } from "./gates.mjs";
+import { preferenceMs, testQueue } from "./gates.mjs";
 import { checkHostCapacity, hostLimits, sampleHost } from "./host-limits.mjs";
 import { manageHold } from "./holds.mjs";
 import { localOwner } from "./state-file.mjs";
@@ -85,7 +85,7 @@ export async function heavyRun(options) {
   if (memoryMb !== undefined && !(Number.isSafeInteger(memoryMb) && memoryMb > 0)) throw new Error("--memory-mb inválido.");
   const inferred = !container && /\b(?:docker|podman)\b/i.test(command);
   if (inferred) stderr.write(JSON.stringify({ warning: "container_inferred" }) + "\n");
-  if (waitMinutes <= limits.worker_wait_minutes) {
+  if (waitMinutes <= limits.worker_wait_minutes + preferenceMs / 60_000) {
     stderr.write(JSON.stringify({ warning: "worker_preference_unreachable", wait_minutes: waitMinutes,
       worker_wait_minutes: limits.worker_wait_minutes }) + "\n");
   }
@@ -100,7 +100,7 @@ export async function heavyRun(options) {
   const deadline = now() + waitMinutes * 60_000;
   const controller = new AbortController();
   const pause = (ms) => delay(ms, undefined, { signal: controller.signal });
-  let seq, tree, timer, monitor, interrupted, heartbeatError;
+  let seq, tree, timer, monitor, interrupted, heartbeatError, cancelReason;
   let abortRequested = false;
   const queue = (operation, input) => testQueue({
     ...options, operation, input: { lane: "heavy", seq, ...input },
@@ -126,7 +126,7 @@ export async function heavyRun(options) {
       try {
         if (!seq) {
           const entry = queue("enqueue", {
-            priority, cwd, sha, small, project, slot: env.AIHAUS_HEAVY_SLOT, owner: { ...localOwner, child_pid: null },
+            priority, cwd, sha, small, project, deadline, slot: env.AIHAUS_HEAVY_SLOT, owner: { ...localOwner, child_pid: null },
           });
           if (entry.nested) break;
           seq = entry.job.seq;
@@ -141,7 +141,10 @@ export async function heavyRun(options) {
         result = { reason: "lock_busy" };
       }
       if (result.job) {
-        if (sha !== head(cwd)) return refuse("superseded_sha");
+        if (sha !== head(cwd)) {
+          cancelReason = "superseded_sha";
+          return refuse(cancelReason);
+        }
         break;
       }
       if (result.reason === "hold" || result.reason === "superseded_sha" || result.reason === "owner_dead" ||
@@ -201,7 +204,7 @@ export async function heavyRun(options) {
     // Uma falha na baixa não substitui o resultado do comando.
     for (let attempt = 1; seq && attempt <= 2; attempt++) {
       try {
-        queue(status === "cancelled" ? "cancel" : "complete", { status });
+        queue(status === "cancelled" ? "cancel" : "complete", { status, reason: cancelReason });
         break;
       } catch (err) {
         stderr.write(JSON.stringify({ error: err.message, seq, attempt }) + "\n");
