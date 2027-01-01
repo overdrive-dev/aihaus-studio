@@ -1274,6 +1274,22 @@ test("higiene da suíte: gatilhos, leitura, prova e medição nos dois grafos", 
       for (const line of content.split("\n").filter((line) => suite.test(line))) assert.doesNotMatch(line, scheduled, name);
     }
     assert.doesNotMatch(text + files[detail], scheduled);
+    assert.ok(estimateTokens(files[detail]) <= 500);
+    const checks = files[detail].split(/^## .+$/m).slice(1, 4)
+      .map((section) => section.split("\n").filter((line) => line.startsWith("- [ ] ")));
+    assert.deepEqual(checks, [
+      [
+        "- [ ] Compare a duração de todos os jobs paralelos da esteira antes de otimizar um deles. Acelerar o mais rápido não reduz o tempo total.",
+        "- [ ] Confira os testes que leem arquivos-fonte por caminho. A seleção pelo grafo de importação não vê esses vínculos. Cubra-os explicitamente.",
+      ],
+      [
+        "- [ ] Uma data futura fixa pode quebrar vários testes de uma vez quando chegar. Use datas relativas ao relógio ou fixe o relógio.",
+      ],
+      [
+        "- [ ] Esperar por uma chamada simulada não prova que a interface apareceu. Espere o elemento final visível.",
+        "- [ ] Uma escrita sob controle de acesso pode falhar em silêncio e alterar zero linhas. Confira as linhas afetadas ou o valor gravado.",
+      ],
+    ]);
     assert.match(files[detail], /## Tempo e pirâmide[\s\S]*testes e arquivos por duração.*branch.*suíte completa.*integração contínua.*redundâncias/);
     assert.match(files[detail], /## Intermitência e vazamentos[\s\S]*ordem, paralelismo, fuso, relógio, cache e ambiente do host.*processos, handles ou conexões.*fila/);
     assert.match(files[detail], /## Testes obsoletos e frágeis[\s\S]*texto ou detalhe interno antigo.*código removido ou duplicado/);
