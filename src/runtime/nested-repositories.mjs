@@ -25,15 +25,20 @@ const MODULE_REMOVAL = "A limpeza parou aqui e não conferiu o restante da workt
   "A remoção manual com --force é uma ação destrutiva que exige autorização conforme a política (§4, Needs you) e apaga tudo o que estiver na pasta, inclusive o trabalho não publicado.";
 
 export function brief(value) {
-  return value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").slice(0, 200);
+  const text = value.replace(/[\r\n\p{Zl}\p{Zp}]+/gu, " ")
+    .replace(/(\p{RGI_Emoji})|[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gv, "$1");
+  if (text.length <= 200) return text;
+  const segments = new Intl.Segmenter().segment(text);
+  const last = segments.containing(text.length - 100);
+  return text.slice(0, segments.containing(100).index) + "…" + text.slice(last.index + last.segment.length);
 }
 
 export function inspectNestedRepositories(root, submodules = new Set(), worktreeGitDir) {
   const deadline = performance.now() + 30000;
   let current = root;
   function refuse(reason) {
-    const relative = path.relative(root, current).split(path.sep).join("/") || ".";
-    const error = new Error("p02_nested_repository: " + brief(relative) + " (" + reason + ")");
+    const relative = brief(path.relative(root, current).split(path.sep).join("/") || ".");
+    const error = new Error("p02_nested_repository: " + relative + " (" + reason + ")");
     error.code = "p02_nested_repository";
     error.path = relative;
     throw error;

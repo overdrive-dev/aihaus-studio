@@ -108,7 +108,7 @@ function collectDocker(input, read, now, sources, env) {
     if (!input) {
       // O CLI pode converter um erro de digitação em um destino TCP aparentemente válido.
       const configured = env.DOCKER_HOST?.trim();
-      if (configured && !/^(?:unix|npipe|tcp|ssh|https?|fd):\/\//.test(configured)) {
+      if (configured && !/^(?:unix|npipe|tcp|ssh):\/\//.test(configured)) {
         sources.docker = { status: "error", code: "invalid_docker_host" };
         return { containers_running: null, containers: null };
       }
