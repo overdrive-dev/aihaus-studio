@@ -2,7 +2,7 @@
  * multi-flowchart JSON into ICM-style instructions (L0, L1, L2, L3 draft)
  * + Orca blueprint. Zero Node-specific imports so it runs in the browser HTML.
  */
-import { DISK_GUARD, HOST_GUARD, REVIEW_LOAD, ROUND_CLEANUP, SHARED_HOST, SUITE_POLICY, SUITE_PROFILES, SUITE_STEPS, assertGraphPaths, estimateTokens, headingKey, infraPolicySections, lineCount, pipelinePolicySections, relativePolicyHref } from "./icm-core.mjs";
+import { DISK_GUARD, FILE_GUIDE_LINK, HOST_GUARD, REVIEW_LOAD, ROUND_CLEANUP, SHARED_HOST, SUITE_PROFILES, assertGraphPaths, estimateTokens, headingKey, infraPolicySections, instructionFiles, lineCount, pipelinePolicySections, relativePolicyHref } from "./icm-core.mjs";
 
 const ROLE_LABELS = {
   pm_global: "PM Global",
@@ -470,9 +470,10 @@ export function translateJornadaToIcm(input) {
 
   const hasSuite = byWorkflow.has("test-suite-hygiene");
   const files = { "core/governance/perfis-e-auto-melhoria.md": buildProfilesAndSelfImprovementPolicy(hasSuite) };
-  if (hasSuite) files[SUITE_POLICY] = SUITE_STEPS;
+  Object.assign(files, instructionFiles(hasSuite));
   // As etapas completas ficam em L3. Mantenha em L2 as decisões e verificações do papel.
   const essentialSteps = {
+    "tribunal": ["j_dec_rev_level", "j_via_rapida", "j_rev_simples", "j_rev_3", "j_dec_rev", "s_revisao", "r_c_in", "r_c_notes", "r_c_r1", "r_c_r2", "r_t_crit", "r_t_triv", "r_t_quick", "r_t_1rev"],
     "tech_lead": ["j_analise", "j_dec_rev_level", "j_dec_rev", "j_retrabalho", "rt_auto_apply"],
     "dev": ["j_worktree_dev", "j_dec_surpresa", "j_via_rapida", "u_size_small", "u_stg_homolog", "s_retrabalho"],
     "scrum_master": ["j_limpeza", "j_rot_ops", "u_pause_prio", "u_cancel_clean", "s_fila", "s_prebuffer", "s_pausado", "s_subindo", "s_cancelado", "r_q_skip", "r_q_slot", "r_q_wait", "ra_sm_queue", "ra_sm_events"],
@@ -545,7 +546,10 @@ export function translateJornadaToIcm(input) {
 
       const tag = isMulti ? ` *(${n._diagramId})*` : "";
       const stepText = (n.icm_binding?.process_step ?? n.sublabel ?? n.label).trim();
-      if (essential?.includes(n.id)) processLines.push("- " + stepText);
+      if (essential?.includes(n.id)) {
+        const label = key === "tribunal" ? `**${n.label}** ` : "";
+        processLines.push("- " + label + stepText);
+      }
       const outs = outgoing.get(n.id) ?? [];
       if (n.shape === "decision" && outs.length) {
         const branches = outs.map((e) => {
@@ -681,7 +685,7 @@ export function translateJornadaToIcm(input) {
   }
 
   ctxLines.push("", "[Perfis e Auto-melhoria](governance/perfis-e-auto-melhoria.md)" +
-    (isMulti ? " · [Squad Infra](governance/infra-squad.md)" : ""));
+    (isMulti ? " · [Squad Infra](governance/infra-squad.md)" : "") + " · " + FILE_GUIDE_LINK);
   files["core/CONTEXT.md"] = ctxLines.join("\n") + "\n";
 
   // Orca blueprint (project-specific overlays live ONLY here, never in core/)
