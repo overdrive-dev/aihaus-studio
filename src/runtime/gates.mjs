@@ -535,19 +535,20 @@ export function listLinkedWorktrees(repo) {
 const REGENERABLE_DIRS = ["node_modules", "__pycache__", ".next", "vendor", "dist"];
 
 function inspectWorktree(dir, allowed) {
-  inspectNestedRepositories(dir);
   const gitDir = git(dir, ["rev-parse", "--absolute-git-dir"]).stdout.trim();
   if (["MERGE_HEAD", "rebase-apply", "rebase-merge"].some((file) => existsSync(path.join(gitDir, file)))) {
     throw new Error("Recusado: merge ou rebase em andamento.");
   }
   const blocked = [];
   const discarded = [];
-  const files = git(dir, ["ls-files", "-v", "-z"]).stdout.split("\0");
+  const submodules = new Set();
+  const files = git(dir, ["ls-files", "-v", "--stage", "-z"]).stdout.split("\0");
   for (const entry of files) {
-    if (/^[a-zS] /.test(entry) && lstatSync(path.join(dir, entry.slice(2)), { throwIfNoEntry: false })) {
-      blocked.push(entry.slice(2));
-    }
+    const name = entry.slice(entry.indexOf("\t") + 1);
+    if (/^. 160000 /.test(entry)) submodules.add(path.join(dir, name));
+    if (/^[a-zS] /.test(entry) && lstatSync(path.join(dir, name), { throwIfNoEntry: false })) blocked.push(name);
   }
+  inspectNestedRepositories(dir, submodules);
   const status = git(dir, ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all",
     "--ignored=matching", "--ignore-submodules=none"]).stdout;
   for (const entry of status.split("\0").filter(Boolean)) {

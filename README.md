@@ -101,7 +101,7 @@ node bin/aihaus-studio.mjs doctor --dir ~/.aihaus-agency/compiled-icm
 node --run test
 ```
 
-Use caminhos relativos com `/` nos grafos e até 255 bytes UTF-8 por componente. O `validate` aponta `invalid_output_path` no nó para caminhos absolutos, unidades, UNC, barras invertidas, segmentos vazios, `.`, `..`, `.git`, seu nome curto e nomes incompatíveis com o Windows. Também identifica conflitos entre destinos, inclusive com arquivos gerados, sem distinguir maiúsculas. A regra vale para nomes derivados de papéis e etapas.
+Use caminhos relativos com `/` nos grafos, com até 1024 bytes UTF-8 no total e 255 por componente. O `validate` aponta `invalid_output_path` no nó para caminhos absolutos, unidades, UNC, barras invertidas, segmentos vazios, `.`, `..`, `.git`, seu nome curto e nomes incompatíveis com o Windows. Também identifica conflitos entre destinos, inclusive com arquivos gerados, sem distinguir maiúsculas. A regra vale para nomes derivados de papéis e etapas.
 
 O `compile --check` confere o destino sem gravar. Remova `--check` para gerar o pacote. A compilação, a tradução e o servidor local conferem todos os destinos antes de gravar, inclusive com `--force`. A raiz escolhida pode ser link ou junção. Dentro dela, o destino de cada link precisa existir e ficar na saída. Arquivos com outros vínculos físicos bloqueiam a gravação. Não altere links durante a operação, pois a conferência prévia não cobre trocas simultâneas. A importação lê o Factory sem aplicar a ele as restrições físicas da saída.
 

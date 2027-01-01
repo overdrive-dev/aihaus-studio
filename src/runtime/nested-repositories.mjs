@@ -3,10 +3,11 @@ import { lstatSync, opendirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 const CONFIG_KEYS = [
-  /^core\.(repositoryformatversion|filemode|bare|logallrefupdates|symlinks|ignorecase|precomposeunicode|worktree)$/,
+  /^core\.(repositoryformatversion|filemode|bare|logallrefupdates|symlinks|ignorecase|precomposeunicode|worktree|longpaths)$/,
+  /^user\.(name|email)$/,
   /^extensions\.(objectformat|worktreeconfig)$/,
-  /^remote\.[\w./-]+\.(url|fetch)$/,
-  /^branch\.[\w./-]+\.(remote|merge)$/,
+  /^remote\.[\w./-]+\.(url|pushurl|fetch)$/,
+  /^branch\.[\p{L}\p{M}\p{N}_./#-]+\.(remote|merge|vscode-merge-base)$/u,
   /^submodule\.(active|[\w./-]+\.(active|url))$/,
 ];
 const INVALID = "repositório inválido ou incompleto. Confira os metadados do Git";
@@ -14,8 +15,9 @@ const EXTERNAL = "destino externo ou link nos metadados. Preserve a pasta e conf
 const CONFIG = "configuração não aceita. Preserve a pasta e revise a configuração local";
 const TIMEOUT = "prazo esgotado. Reduza a árvore a conferir e repita a simulação";
 const PERMISSION = "sem permissão. Confira o proprietário e o acesso à pasta";
+const SUBMODULE = "repositório interno com submódulo. Preserve a pasta e revise o módulo separadamente";
 
-export function inspectNestedRepositories(root) {
+export function inspectNestedRepositories(root, submodules = new Set()) {
   const deadline = performance.now() + 30000;
   let current = root;
   function refuse(reason) {
@@ -96,11 +98,10 @@ export function inspectNestedRepositories(root) {
     const values = run(root, ["config", "--file", "-", "--no-includes", "--null", "--list"], text + "\n");
     for (const row of values.split("\0").filter(Boolean)) {
       const [key, value, extra] = row.split("\n");
-      if (extra !== undefined) refuse(CONFIG);
-      if (!CONFIG_KEYS.some((re) => re.test(key))) refuse(CONFIG);
+      if (extra !== undefined || !CONFIG_KEYS.some((re) => re.test(key))) refuse(CONFIG + " — " + key);
       if (key === "core.worktree") {
         const target = internal(dir, value);
-        if (worktree && path.relative(worktree, target)) refuse(CONFIG);
+        if (worktree && path.relative(worktree, target)) refuse(CONFIG + " — " + key);
       }
     }
   }
@@ -135,8 +136,8 @@ export function inspectNestedRepositories(root) {
   }
 
   const isBare = (names) => ["HEAD", "objects", "refs"].every((name) => names.has(name));
-  const gitlinks = new Map();
   function inspect(dir, marker) {
+    if (lstatSync(path.join(dir, ".gitmodules"), { throwIfNoEntry: false })) refuse(SUBMODULE);
     let gitDir = marker ? path.join(dir, marker) : dir;
     if (marker && !lstatSync(gitDir).isDirectory()) {
       const pointer = readLocal(gitDir);
@@ -147,12 +148,17 @@ export function inspectNestedRepositories(root) {
     const shared = common === null ? gitDir : internal(gitDir, common);
     if (!lstatSync(path.join(gitDir, "HEAD")).isFile() || !lstatSync(path.join(shared, "objects")).isDirectory() ||
         !lstatSync(path.join(shared, "refs")).isDirectory()) refuse(INVALID);
-    const modules = [];
     for (const base of new Set([shared, gitDir])) {
+      const modules = path.join(base, "modules");
+      const stat = lstatSync(modules, { throwIfNoEntry: false });
+      if (stat) {
+        if (!stat.isDirectory()) refuse(SUBMODULE);
+        const entries = opendirSync(modules);
+        try { if (entries.readSync()) refuse(SUBMODULE); } finally { entries.closeSync(); }
+      }
       checkConfig(base, "config", marker && dir);
       checkConfig(base, "config.worktree", marker && dir);
       for (const { dir: sub, names } of walk(base, true)) {
-        if (sub !== base && isBare(names)) modules.push(sub);
         for (const name of names) {
           if (/^(gitdir|commondir)$/i.test(name)) internal(sub, readLocal(path.join(sub, name)));
         }
@@ -161,48 +167,38 @@ export function inspectNestedRepositories(root) {
     // A descoberta normal verifica o proprietário. Nunca aceite a descoberta de um pai.
     const git = (...args) => run(dir, args);
     if (path.relative(gitDir, git("rev-parse", "--absolute-git-dir").trim())) refuse(INVALID);
+    // O status pode abrir o filho. Confira primeiro apenas o índice e a árvore de HEAD.
+    const index = git("ls-files", "-v", "--stage", "-z").split("\0");
+    if (index.some((entry) => /^. 160000 |\t\.gitmodules$/i.test(entry))) refuse(SUBMODULE);
+    const head = git("rev-parse", "--revs-only", "HEAD").trim();
+    if (head && git("ls-tree", "-rz", head).split("\0").some((entry) => /^160000 |\t\.gitmodules$/i.test(entry))) refuse(SUBMODULE);
     if (git("for-each-ref", "--format=%(refname)", "refs/stash")) refuse("stash local. Preserve as alterações");
     if (marker) {
-      // Não deixe o status abrir um submódulo antes da conferência da configuração dele.
-      if (gitlinks.has(dir)) {
-        if (git("rev-parse", "HEAD").trim() !== gitlinks.get(dir)) refuse("alterações no submódulo. Confira o commit registrado");
-        gitlinks.delete(dir);
-      }
-      if (git("-c", "core.autocrlf=" + lineEndings(), "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=all")) {
+      if (git("-c", "core.autocrlf=" + lineEndings(), "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none")) {
         refuse("alterações locais ou arquivos não rastreados. Salve o trabalho");
       }
-      const index = git("ls-files", "-v", "--stage", "-z");
-      for (const entry of index.split("\0")) {
+      for (const entry of index) {
         remaining();
-        if (!/^(?:[a-zS] |. 160000 )/.test(entry)) continue;
+        if (!/^[a-zS] /.test(entry)) continue;
         const item = internal(dir, entry.slice(entry.indexOf("\t") + 1));
-        if (/^[a-zS] /.test(entry) && lstatSync(item, { throwIfNoEntry: false })) {
+        if (lstatSync(item, { throwIfNoEntry: false })) {
           refuse("alterações locais não verificáveis. Confira as marcas do índice");
         }
-        if (lstatSync(path.join(item, ".git"), { throwIfNoEntry: false })) gitlinks.set(item, entry.split(" ")[2]);
-      }
-      if (index.includes(" 160000 ") && git("diff-index", "--cached", "--raw", "--ignore-submodules=none", "HEAD", "--")) {
-        refuse("alterações no índice. Confira o commit do submódulo");
       }
     }
-    if (git("rev-list", "-1", "HEAD", "--branches", "--reflog", "--not", "--remotes", "--")) {
+    if (git("rev-list", "-1", ...(head ? [head] : []), "--branches", "--reflog", "--not", "--remotes", "--")) {
       refuse("commit sem referência remota. Publique o trabalho e confira as referências");
-    }
-    for (const module of modules) {
-      current = module;
-      inspect(module);
     }
   }
 
   try {
     for (const { dir, names } of walk(root, false)) {
-      if (dir === root) continue;
+      if (dir === root || submodules.has(dir)) continue;
       for (const name of names) {
         if (name.toLowerCase() === ".git") inspect(dir, name);
       }
       if (isBare(names)) inspect(dir);
     }
-    if (gitlinks.size) refuse(INVALID);
     remaining();
   } catch (error) {
     if (error.code === "p02_nested_repository") throw error;

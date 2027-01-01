@@ -42,7 +42,7 @@ function packagePath(root, file) {
 
 export function writeCompiled(outDir, files, check = false, projectRoot = null) {
   const root = outputRoot(path.resolve(outDir));
-  if (projectRoot && root !== path.join(outputRoot(projectRoot), "dist", "compiled-icm")) {
+  if (projectRoot && path.relative(path.join(outputRoot(projectRoot), "dist", "compiled-icm"), root)) {
     invalid("link dist/compiled-icm");
   }
   const names = Object.keys(files);

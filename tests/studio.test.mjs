@@ -5,7 +5,7 @@ import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmS
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { compileGraph, estimateTokens, validateGraph } from "../src/icm-core.mjs";
+import { compileGraph, conflictingOutputs, estimateTokens, validateGraph, validOutputPath } from "../src/icm-core.mjs";
 import { importFactoryGraph, loadPolicyTexts } from "../src/reverse-parser.mjs";
 import { buildStandaloneHtml } from "../src/build-html.mjs";
 import { verifyWithFactory } from "../src/cli.mjs";
@@ -48,6 +48,23 @@ test("saída ICM: validate aponta o nó e compile recusa nomes não portáveis",
   assert.throws(() => compileGraph(graph), /invalid_output_path/);
 });
 
+test("saída ICM: limite de 1024 bytes vale antes dos conflitos e nos caminhos derivados de diagrams", (t) => {
+  const { file, out, reject } = outputFixture(t);
+  const name = ("á".repeat(127) + "/").repeat(4) + "abcd";
+  assert.equal(Buffer.byteLength(name), 1024);
+  assert.equal(validOutputPath(name), true);
+  assert.equal(validOutputPath(name + "x"), false);
+  assert.deepEqual([...conflictingOutputs([name + "x"])], [0]);
+  for (const role of [name, "../fora"]) {
+    const graph = { kind: "multi_flowchart", diagrams: [{ nodes: [] }, { nodes: [{ id: "bloco", icm_binding: { role } }] }] };
+    const result = validateGraph(graph);
+    assert.ok(result.issues.some((i) => i.code === "invalid_output_path" && i.nodeId === "bloco"));
+    writeFileSync(file, JSON.stringify(graph));
+    reject("translate-jornada", "--graph", file, "--out", out);
+    assert.equal(existsSync(out), false);
+  }
+});
+
 test("saída ICM: conflitos entre nós e com destinos gerados aparecem antes da escrita", (t) => {
   const { graph, file, out, reject } = outputFixture(t);
   const [first, last] = graph.nodes.filter((n) => n.kind === "role");
@@ -86,6 +103,7 @@ test("saída ICM: raiz escolhida e link interno são válidos e --check não gra
   const project = path.join(dir, "projeto");
   const alias = path.join(dir, "atalho");
   mkdirSync(project);
+  if (process.platform === "win32") mkdirSync(path.join(project, "DIST", "Compiled-ICM"), { recursive: true });
   symlinkSync(project, alias, type);
   const server = startServer({ graphPath: path.join(alias, "graphs", "graph.json"), port: 0 });
   t.after(() => server.close());
