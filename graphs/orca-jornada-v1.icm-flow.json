@@ -256,7 +256,7 @@
             "why": "Aplicar tratamento {{owner_prefix}} somente para pular QA humano mantendo Tribunal 3/3."
           }
         ],
-        "process_step": "Eventos externos e Vigia (--precheck) só acordam o PO/Tech Lead quando há alerta real. Em falha crítica de produção, avise imediatamente o PM Global, que avisa o titular. Só sem PM Global configurado, acione o PO ou SRE para avisar o titular. O aviso não autoriza intervenções. §4 continua exigindo aval. A fila independente continua. Preserve o horário do alerta e confira o recibo antes de reenviar.",
+        "process_step": "Eventos externos e Vigia (--precheck) só acordam o PO/Tech Lead quando há alerta real. Em falha crítica de produção, avise o PM Global e o SRE imediatamente. O PM Global avisa o titular. Sem PM Global configurado, acione o PO ou SRE para avisar o titular. O aviso não autoriza intervenções. §4 continua exigindo aval. A fila independente continua. Preserve o horário do alerta e confira o recibo antes de reenviar.",
         "output_artifact": {
           "artifact": "Alerta deduplicado",
           "location": "Estado externo L4",
