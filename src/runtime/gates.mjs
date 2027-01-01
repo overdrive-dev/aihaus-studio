@@ -311,17 +311,18 @@ export function verifyBundle({ repo, baseRef, candidateRef = "HEAD", manifest } 
 const validPid = (pid) => Number.isSafeInteger(pid) && pid > 0 && pid <= 0x7fffffff;
 
 export const preferenceMs = 30 * 60_000;
+const clockSkewMs = 60_000;
 
 export function refreshPreference(state, now) {
   let changed = false;
-  if (state.last_test_end > now || (state.last_test_end !== undefined && !Number.isFinite(state.last_test_end))) {
+  if (state.last_test_end > now + clockSkewMs || (state.last_test_end !== undefined && !Number.isFinite(state.last_test_end))) {
     delete state.last_test_end;
     changed = true;
   }
   const window = state.worker_preference;
   if (window === undefined) return changed;
   if (!Number.isSafeInteger(window?.seq) || window.seq <= 0 || !Number.isSafeInteger(window.until) ||
-      window.until <= 0 || window.until > now + preferenceMs) {
+      window.until <= 0 || window.until > now + preferenceMs + clockSkewMs) {
     delete state.worker_preference;
     return true;
   }
@@ -342,17 +343,21 @@ export function refreshPreference(state, now) {
   return changed;
 }
 
-function cancelJob(state, job, reason, transfer = false) {
+export function recordTestEnd(state, job, now) {
+  if (job.lane === "heavy" && job.status === "running" && !job.small) state.last_test_end = now;
+}
+
+function cancelJob(state, job, reason, now, transfer = false) {
   // O SHA pode mudar entre a admissão e o início do auxiliar.
   const pending = job.status === "queued" || (job.status === "running" && !job.owner?.child_pid);
-  if (pending && job.status === "running" && reason === "superseded_sha" && job.returning) {
-    job.refused_sha = true;
+  if (pending && job.status === "running" && reason === "superseded_sha") {
+    job.refused_at = now;
     if (job.streak_before !== undefined) state.lanes[job.lane].dev_int_streak = job.streak_before;
-  }
+  } else recordTestEnd(state, job, now);
   if (!transfer && job.returning && job.position && pending) {
     const displaced = state.jobs.find((j) => j.seq === job.position && j.status === "queued" && !j.returning);
     if (displaced) {
-      if (job.refused_sha) {
+      if (job.refused_at !== undefined) {
         job.displaced_position = displaced.position;
         job.displaced_at = displaced.position_at;
       }
@@ -401,8 +406,7 @@ export function withQueueState({ stateFile, now = Date.now, isAlive = pidAlive, 
         if (nowMs - seen < 600_000) continue;
       }
       if (expired || (!alive && !child && local && validPid(owner.pid))) {
-        if (job.lane === "heavy" && job.status === "running") state.last_test_end = nowMs;
-        cancelJob(state, job, "owner_dead");
+        cancelJob(state, job, "owner_dead", nowMs);
         dirty = true;
       }
     }
@@ -457,7 +461,7 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
           if (!replaced && j.returning && input.priority === "card-return" && j.project === (input.project || cwd)) {
             replaced = j;
           }
-          cancelJob(state, j, "superseded_sha", j === replaced);
+          cancelJob(state, j, "superseded_sha", nowMs, j === replaced);
           cancelled.push(j.seq);
         }
       }
@@ -469,7 +473,8 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
         if (input.priority === "card-return") {
           job.returning = true;
           const last = state.jobs.findLast(sameRequest);
-          if (!replaced && last?.refused_sha && last.project === job.project && last.sha !== sha) {
+          if (!replaced && last?.returning && last.project === job.project && last.sha !== sha &&
+              last.refused_at <= nowMs && nowMs - last.refused_at <= 120 * 60_000) {
             replaced = last;
             // A recusa desfez a troca. Só o mesmo comum pode voltar a ceder.
             const common = state.jobs.find((j) => j.seq === last.position && j.status === "queued");
@@ -543,7 +548,7 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
       }
       if (operation === "claim" && picked) {
         picked.status = "running";
-        if (picked.returning) picked.streak_before = laneCfg.dev_int_streak;
+        if (lane === "heavy") picked.streak_before = laneCfg.dev_int_streak;
         if (picked.priority === "dev-int") laneCfg.dev_int_streak += 1;
         else if (picked.priority === "card-dev") laneCfg.dev_int_streak = 0;
         return save({ job: picked });
@@ -552,13 +557,12 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
     }
     if (operation === "complete" || operation === "cancel") {
       if (!job) throw new Error(`Job não encontrado: seq=${input.seq}`);
-      const running = lane === "heavy" && job.status === "running";
-      if (operation === "cancel") cancelJob(state, job, input.reason);
+      if (operation === "cancel") cancelJob(state, job, input.reason, nowMs);
       else {
+        recordTestEnd(state, job, nowMs);
         job.status = input.status || "completed";
         delete job.reserve;
       }
-      if (running && !job.refused_sha) state.last_test_end = nowMs;
       return save({ job });
     }
     throw new Error(`Operação inválida na fila de testes: ${operation}`);

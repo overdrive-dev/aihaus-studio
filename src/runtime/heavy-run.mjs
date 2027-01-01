@@ -85,7 +85,7 @@ export async function heavyRun(options) {
   if (memoryMb !== undefined && !(Number.isSafeInteger(memoryMb) && memoryMb > 0)) throw new Error("--memory-mb inválido.");
   const inferred = !container && /\b(?:docker|podman)\b/i.test(command);
   if (inferred) stderr.write(JSON.stringify({ warning: "container_inferred" }) + "\n");
-  if (waitMinutes < limits.worker_wait_minutes + preferenceMs / 60_000) {
+  if (waitMinutes <= limits.worker_wait_minutes + preferenceMs / 60_000) {
     stderr.write(JSON.stringify({ warning: "worker_preference_unreachable", wait_minutes: waitMinutes,
       worker_wait_minutes: limits.worker_wait_minutes }) + "\n");
   }
