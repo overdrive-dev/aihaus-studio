@@ -20,6 +20,7 @@ import {
   setSecret,
 } from "./vault.mjs";
 import { runDiffCheck } from "./runtime/diff-check.mjs";
+import { brief } from "./runtime/nested-repositories.mjs";
 import { checkSpec } from "./spec-check.mjs";
 import { resolveModel, validateModelHierarchy } from "./runtime/model-resolver.mjs";
 import { validateObservabilityConfig } from "./runtime/observability.mjs";
@@ -50,7 +51,7 @@ function parseArgs(argv) {
       continue;
     }
     if ((["diff-check", "p02"].includes(cmd) && token.startsWith("--config=")) ||
-        (cmd === "diff-check" && token.startsWith("--checks-green=")) ||
+        (cmd === "diff-check" && /^--(?:checks-green|repo|input|base|head)=/.test(token)) ||
         (cmd === "watchdog" && /^--(?:config|worktree|repo|profile|reserve|state-file|collect-input)=/.test(token)) ||
         (["heavy-run", "hold", "optimizer-report"].includes(cmd) && token.includes("="))) {
       const index = token.indexOf("=");
@@ -164,7 +165,7 @@ function reportDestination(out, inputs) {
 }
 
 function readSensitivePaths(file) {
-  if (file === undefined) return [];
+  if (file === undefined) return null;
   const paths = readProjectConfig(file)?.sensitive_paths;
   if (!Array.isArray(paths) || paths.some((p) => typeof p !== "string" || !p.trim() || /^substring:$/i.test(p.trim()))) {
     throw new Error("--config: sensitive_paths deve ser uma lista de padrões de texto não vazios.");
@@ -500,6 +501,7 @@ export async function main(argv) {
     }
 
     if (cmd === "diff-check") {
+      if (flags.repo !== undefined && flags.input !== undefined) throw new Error("Escolha --repo ou --input.");
       const snapshot = flags.input ? readGraph(flags.input) : null;
       const sensitivePaths = flags.sensitive ? String(flags.sensitive).split(",").map((s) => s.trim()).filter(Boolean) : [];
       const res = runDiffCheck({
@@ -840,7 +842,8 @@ export async function main(argv) {
         err.code === "EEXIST" ? "invalid_output" : "optimizer_report_error" });
       return 2;
     }
-    print({ ok: false, error: err?.message ?? String(err) });
+    const message = err?.message ?? String(err);
+    print({ ok: false, error: cmd === "diff-check" ? brief(message) : message });
     return 2;
   }
 }
