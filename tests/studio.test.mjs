@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { request } from "node:http";
 import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -28,6 +29,78 @@ function outputFixture(t) {
     assert.match(res.stdout, /invalid_output_path/);
   };
   return { dir, graph, file, out, reject };
+}
+
+async function localServer(t, file, mode) {
+  const server = startServer({ graphPath: file, mode, port: 0 });
+  t.after(() => server.close());
+  await once(server, "listening");
+  const { address, port } = server.address();
+  assert.equal(address, "127.0.0.1");
+  const send = async (route, headers, body) => {
+    const req = request({ host: address, port, path: route, method: body === undefined ? "GET" : "POST", headers });
+    req.end(body);
+    const [res] = await once(req, "response");
+    let text = "";
+    for await (const chunk of res.setEncoding("utf8")) text += chunk;
+    return { status: res.statusCode, headers: res.headers, text };
+  };
+  return { port, send };
+}
+
+test("servidor: confere Host em leituras e gravações e recusa antes de interpretar o corpo", async (t) => {
+  const { file, out, graph } = outputFixture(t);
+  writeFileSync(file, "{}");
+  const { port, send } = await localServer(t, file);
+  const json = { "Content-Type": "application/json" };
+  const body = JSON.stringify({ graph });
+  async function refuse(route, headers, data, status, reason) {
+    const res = await send(route, headers, data);
+    assert.equal(res.status, status, route + " " + JSON.stringify(headers));
+    assert.match(JSON.parse(res.text).error, reason);
+    assert.equal(res.headers["access-control-allow-origin"], undefined);
+    assert.equal(readFileSync(file, "utf8"), "{}");
+    assert.equal(existsSync(out), false);
+  }
+  for (const Host of ["example.invalid:" + port, "localhost:1", "127.0.0.1"]) {
+    await refuse("/api/graph", { Host }, undefined, 403, /Host/);
+    await refuse("/api/save", { Host, ...json }, body, 403, /Host/);
+  }
+  await refuse("/api/save", { ...json, "Sec-Fetch-Site": "same-site" }, body, 403, /Sec-Fetch-Site/);
+  for (const route of ["/api/save", "/api/compile", "/api/translate", "/api/verify"]) {
+    await refuse(route, { ...json, Origin: "null" }, "{", 403, /Origin/);
+    await refuse(route, { ...json, "Sec-Fetch-Site": "cross-site" }, "{", 403, /Sec-Fetch-Site/);
+    await refuse(route, {}, "{", 415, /Content-Type/);
+  }
+  for (const Origin of ["", "http://example.invalid", "http://localhost:" + port, "http://127.0.0.1:1"]) {
+    await refuse("/api/compile", { ...json, Origin }, body, 403, /Origin/);
+  }
+  for (const type of ["text/plain", "application/jsonp", "application/json; extra=value"]) {
+    await refuse("/api/save", { "Content-Type": type }, body, 415, /Content-Type/);
+  }
+});
+
+for (const [mode, route] of [["studio", "/api/compile"], ["flowchart", "/api/save"]]) {
+  test("servidor: salva JSON pela própria origem e pela linha de comando em " + mode, async (t) => {
+    const { file, graph, out } = outputFixture(t);
+    const model = mode === "studio" ? graph : JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/orca-workflow-v2.icm-flow.json")));
+    writeFileSync(file, JSON.stringify(model));
+    const { port, send } = await localServer(t, file, mode);
+    const page = await send("/");
+    assert.equal(page.status, 200);
+    assert.ok(page.text.includes('fetch("' + route + '"'));
+    for (const name of ["127.0.0.1", "localhost", "[::1]"]) {
+      const Host = name + ":" + port;
+      const headers = name === "[::1]" ? { Host, "Content-Type": "application/json; charset=utf-8" }
+        : { Host, Origin: "http://" + Host, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" };
+      writeFileSync(file, "{}");
+      const res = await send(route, headers, JSON.stringify({ graph: model }));
+      assert.equal(res.status, 200, res.text);
+      assert.equal(JSON.parse(res.text).ok, true);
+      assert.deepEqual(JSON.parse(readFileSync(file)), model);
+    }
+    if (mode === "studio") assert.ok(existsSync(path.join(out, "core", "CONTEXT.md")));
+  });
 }
 
 test("saída ICM: validate aponta o nó e compile recusa nomes não portáveis", (t) => {
@@ -105,12 +178,9 @@ test("saída ICM: raiz escolhida e link interno são válidos e --check não gra
   mkdirSync(project);
   if (process.platform === "win32") mkdirSync(path.join(project, "DIST", "Compiled-ICM"), { recursive: true });
   symlinkSync(project, alias, type);
-  const server = startServer({ graphPath: path.join(alias, "graphs", "graph.json"), port: 0 });
-  t.after(() => server.close());
-  await once(server, "listening");
-  const { address, port } = server.address();
-  const res = await fetch("http://" + address + ":" + port + "/api/compile", { method: "POST", body: JSON.stringify({ graph }) });
-  assert.equal(res.status, 200, await res.text());
+  const { send } = await localServer(t, path.join(alias, "graphs", "graph.json"));
+  const res = await send("/api/compile", { "Content-Type": "application/json" }, JSON.stringify({ graph }));
+  assert.equal(res.status, 200, res.text);
   assert.ok(existsSync(path.join(project, "dist", "compiled-icm", "core", "CONTEXT.md")));
 });
 
@@ -138,15 +208,12 @@ test("saída ICM: links em pastas e arquivos impedem gravação parcial na CLI e
   for (const flag of ["--force", "--check"]) reject("compile", "--graph", file, "--out", out, flag);
   reject("translate-jornada", "--graph", path.join(STUDIO_ROOT, "graphs/orca-workflow-v2.icm-flow.json"), "--out", out);
   writeFileSync(file, "{}");
-  const server = startServer({ graphPath: file, port: 0 });
-  t.after(() => server.close());
-  await once(server, "listening");
-  const { address, port } = server.address();
+  const { send } = await localServer(t, file);
   for (const endpoint of ["compile", "save"]) {
     if (endpoint === "save") graph.nodes.find((n) => n.kind === "role").icm.file = "../a.md";
-    const res = await fetch("http://" + address + ":" + port + "/api/" + endpoint, { method: "POST", body: JSON.stringify({ graph }) });
-    assert.equal(res.ok, false);
-    assert.match(await res.text(), endpoint === "compile" ? /invalid_output_path.*adapters\/orca/ : /invalid_output_path/);
+    const res = await send("/api/" + endpoint, { "Content-Type": "application/json" }, JSON.stringify({ graph }));
+    assert.equal(res.status, 422);
+    assert.match(res.text, endpoint === "compile" ? /invalid_output_path.*adapters\/orca/ : /invalid_output_path/);
     assert.equal(readFileSync(file, "utf8"), "{}");
   }
   assert.equal(existsSync(path.join(external, "blueprint.json")), false);

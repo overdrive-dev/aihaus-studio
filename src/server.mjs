@@ -49,9 +49,28 @@ export function startServer({ graphPath, factoryDir = null, port = 4173, mode = 
     return written.length;
   }
 
-  const server = http.createServer(async (req, res) => {
+  const server = http.createServer({ joinDuplicateHeaders: true }, async (req, res) => {
     try {
-      const url = new URL(req.url ?? "/", `http://127.0.0.1:${port}`);
+      const host = req.headers.host?.toLowerCase();
+      const localPort = req.socket.localPort;
+      if (!["127.0.0.1", "localhost", "[::1]"].some((name) =>
+        host === name + ":" + localPort || (localPort === 80 && host === name))) {
+        return sendJson(res, 403, { ok: false, error: "Host deve indicar o servidor local na porta em uso." });
+      }
+      const base = new URL("http://" + host);
+      if (req.method === "POST") {
+        const { origin, "sec-fetch-site": site, "content-type": type } = req.headers;
+        if (origin !== undefined && origin !== base.origin) {
+          return sendJson(res, 403, { ok: false, error: "Origin deve coincidir com a origem do servidor." });
+        }
+        if (origin === undefined && site !== undefined && !["same-origin", "none"].includes(site)) {
+          return sendJson(res, 403, { ok: false, error: "Sec-Fetch-Site indica outra origem." });
+        }
+        if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:[\w.-]+|"[\w.-]+"))?$/i.test(type ?? "")) {
+          return sendJson(res, 415, { ok: false, error: "Content-Type deve ser application/json, com ou sem charset." });
+        }
+      }
+      const url = new URL(req.url ?? "/", base);
       if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
         const graph = JSON.parse(readFileSync(graphPath, "utf8"));
         const html = mode === "flowchart"
@@ -125,7 +144,7 @@ export function startServer({ graphPath, factoryDir = null, port = 4173, mode = 
   server.listen(port, "127.0.0.1", () => {
     process.stdout.write(JSON.stringify({
       ok: true,
-      url: `http://127.0.0.1:${port}`,
+      url: `http://127.0.0.1:${server.address().port}`,
       graphPath,
       factoryDir,
       compiled_dir: outCompileDir,

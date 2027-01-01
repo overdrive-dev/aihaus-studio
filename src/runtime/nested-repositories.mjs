@@ -11,7 +11,7 @@ const CONFIG_KEYS = [
   /^submodule\.(active|[\w./-]+\.(active|url))$/,
 ];
 const INVALID = "repositório inválido ou incompleto. Confira os metadados do Git";
-const EXTERNAL = "destino externo ou link nos metadados. Preserve a pasta e confira os vínculos";
+const EXTERNAL = "destino externo ou link no caminho. Preserve a pasta e confira os vínculos";
 const CONFIG = "configuração não aceita. Preserve a pasta e revise a configuração local";
 const TIMEOUT = "prazo esgotado. Reduza a árvore a conferir e repita a simulação";
 const PERMISSION = "sem permissão. Confira o proprietário e o acesso à pasta";
@@ -77,15 +77,21 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
     const parts = name.replace(/^(?:\.\.?(?:[\\/]|$))+/, "").split(/[\\/]/);
     if (parts.includes("..") || parts.some((part) => /[. ]$/.test(part))) refuse(EXTERNAL);
     const target = path.resolve(base, name);
-    let cursor = allowModule && ownModule(base, target) ? worktreeGitDir : root;
+    checkLinks(allowModule && ownModule(base, target) ? worktreeGitDir : root, target);
+    return target;
+  }
+
+  function checkLinks(cursor, target) {
     const rel = path.relative(cursor, target);
     if (path.isAbsolute(rel) || rel.split(path.sep)[0] === "..") refuse(EXTERNAL);
+    let stat;
     for (const part of rel.split(path.sep)) {
       remaining();
       cursor = path.join(cursor, part);
-      if (lstatSync(cursor, { throwIfNoEntry: false })?.isSymbolicLink()) refuse(EXTERNAL);
+      stat = lstatSync(cursor, { throwIfNoEntry: false });
+      if (stat?.isSymbolicLink()) refuse(EXTERNAL);
     }
-    return target;
+    return stat;
   }
 
   function readLocal(file) {
@@ -152,6 +158,7 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
       gitDir = internal(dir, pointer.slice(8), true);
       if (ownModule(dir, gitDir)) {
         if (readLocal(path.join(gitDir, "commondir")) !== null) refuse(EXTERNAL);
+        if (checkLinks(gitDir, path.join(gitDir, "objects", "info", "alternates"))) refuse(CONFIG);
         checkConfig(gitDir, "config", dir);
         checkConfig(gitDir, "config.worktree", dir);
         return;
@@ -206,6 +213,11 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
   }
 
   try {
+    // A varredura por diretórios pode omitir uma junção ou entrar nela.
+    for (const dir of submodules) {
+      current = dir;
+      checkLinks(root, dir);
+    }
     for (const { dir, names } of walk(root, false)) {
       if (dir === root) continue;
       for (const name of names) {

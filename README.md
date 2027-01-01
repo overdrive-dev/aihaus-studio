@@ -105,6 +105,8 @@ Use caminhos relativos com `/` nos grafos, com até 1024 bytes UTF-8 no total e 
 
 O `compile --check` confere o destino sem gravar. Remova `--check` para gerar o pacote. A compilação, a tradução e o servidor local conferem todos os destinos antes de gravar, inclusive com `--force`. A raiz escolhida pode ser link ou junção. Dentro dela, o destino de cada link precisa existir e ficar na saída. Arquivos com outros vínculos físicos bloqueiam a gravação. Não altere links durante a operação, pois a conferência prévia não cobre trocas simultâneas. A importação lê o Factory sem aplicar a ele as restrições físicas da saída.
 
+O servidor local aceita `Host` com `127.0.0.1`, `localhost` ou `[::1]` na porta em uso e exige `Content-Type: application/json` (com ou sem `charset`) nos pedidos POST. O `Origin` do POST deve coincidir com a origem do servidor e, se estiver ausente, o servidor aceita `Sec-Fetch-Site` igual a `same-origin` ou `none`, ou ambos os cabeçalhos ausentes para uso pela linha de comando.
+
 Na [limpeza com `p02`](docs/ROUTINES-AND-GOVERNANCE.md#limpeza-por-rodada-com-p02), confira também os repositórios Git nas pastas ignoradas. A simulação e a execução indicam `p02_nested_repository` e o caminho relativo se houver trabalho local ou se a verificação ficar incompleta.
 
 Agende a [coleta do Vigia](docs/ROUTINES-AND-GOVERNANCE.md#coleta-do-vigia) uma vez por host. Ela mede o host e consulta o Orca local sem IA. Use `--dry-run` para inspecionar as fontes sem alterar os estados. O agente acordado lê `last_alerts`. Os Vigias de projeto continuam sem `--collect`.
