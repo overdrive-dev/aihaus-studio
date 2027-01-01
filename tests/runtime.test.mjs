@@ -1727,6 +1727,25 @@ test("p02: configuração própria é conferida antes da primeira consulta ao al
   assert.throws(() => clean(), /config\.worktree/);
 });
 
+for (const key of ["core.sparseCheckout", "core.sparseCheckoutCone", "index.sparse"]) {
+  test("p02: valida cada valor booleano de " + key + " antes de consultar o alvo", (t) => {
+    const { wt, git, clean, receiptOut } = p02Fixture(t);
+    git("config", "extensions.worktreeConfig", "true");
+    const file = path.join(git("-C", wt, "rev-parse", "--absolute-git-dir"), "config.worktree");
+    git("config", "--file", file, key, "reservado\n\u202eomitido");
+    git("config", "--file", file, "--add", key, "false");
+    for (const dryRun of [true, false]) assert.throws(() => clean({ dryRun }), (err) => {
+      assert.match(err.message, /config\.worktree/);
+      assert.ok(err.message.toLowerCase().includes(key.toLowerCase()));
+      assert.doesNotMatch(err.message, /reservado|omitido|[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+      return true;
+    });
+    assert.equal(existsSync(receiptOut), false);
+    git("config", "--file", file, "--replace-all", key, "yes");
+    assert.equal(clean({ dryRun: true }).ok, true);
+  });
+}
+
 test("p02: respeita a extensão de configuração da worktree e aceita core.bare falso", (t) => {
   const { wt, git, clean } = p02Fixture(t);
   const file = path.join(git("-C", wt, "rev-parse", "--absolute-git-dir"), "config.worktree");
@@ -1737,6 +1756,8 @@ test("p02: respeita a extensão de configuração da worktree e aceita core.bare
   git("config", "extensions.worktreeConfig", "true");
   assert.throws(() => clean(), /config\.worktree.*local\.chave/);
   writeFileSync(file, "[core]\n bare = true\n");
+  assert.throws(() => clean(), /config\.worktree.*core\.bare/);
+  appendFileSync(file, " bare = false\n");
   assert.throws(() => clean(), /config\.worktree.*core\.bare/);
   writeFileSync(file, "[core]\n bare = false\n");
   assert.equal(clean({ dryRun: true }).ok, true);
@@ -2179,6 +2200,22 @@ test("p02: raízes diretas e simbólicas aceitam letras, dígitos e hífens e di
   assert.equal(clean().worktree_removed, true);
 });
 
+for (const name of ["ORIG_HEAD", "BACKUP_HEAD"]) {
+  test("p02: formatos de raiz aceitos pelo Git em " + name, (t) => {
+    const { wt, git, clean, receiptOut } = p02Fixture(t);
+    const sha = git("commit-tree", "HEAD^{tree}", "-m", "local");
+    const dir = git("-C", wt, "rev-parse", "--absolute-git-dir");
+    git("update-ref", "refs/wip/local", sha);
+    for (const value of [sha + " texto", sha + "\ttexto", sha + "\ntexto", "ref:refs/wip/local"]) {
+      writeFileSync(path.join(dir, name), value + "\n");
+      assert.equal(git("-C", wt, "rev-parse", "--verify", name), sha);
+      for (const dryRun of [true, false]) assert.throws(() => clean({ dryRun }), (err) =>
+        err.message.includes("referência privada " + name + " ") && err.message.includes(sha));
+      assert.equal(existsSync(receiptOut), false);
+    }
+  });
+}
+
 test("p02: aceita metadados de rebase, merge, bisect, cherry-pick e revert concluídos", (t) => {
   const { wt, git, clean, record } = p02Fixture(t);
   const local = (...args) => git("-C", wt, ...args);
@@ -2337,7 +2374,19 @@ test("p02: referências de raiz vazias, inválidas ou sem objeto não impedem a 
   assert.equal(clean().worktree_removed, true);
 });
 
-test("p02: referência compartilhada quebrada não bloqueia a worktree", (t) => {
+for (const empty of [true, false]) {
+  test("p02: identifica branch compartilhada " + (empty ? "vazia" : "sem objeto"), (t) => {
+    const { repo, clean, receiptOut, record } = p02Fixture(t);
+    const ref = "refs/heads/grupo/re\u202evisao";
+    const file = path.join(repo, ".git", ref);
+    mkdirSync(path.dirname(file));
+    writeFileSync(file, empty ? "" : "a".repeat(record.head_sha.length) + "\n");
+    for (const dryRun of [true, false]) assert.throws(() => clean({ dryRun }), /refs\/heads\/grupo\/revisao/);
+    assert.equal(existsSync(receiptOut), false);
+  });
+}
+
+test("p02: referência compartilhada quebrada fora de branches e remotas não bloqueia a worktree", (t) => {
   const { repo, clean } = p02Fixture(t);
   writeFileSync(path.join(repo, ".git", "refs", "tags", "vazia"), "");
   writeFileSync(path.join(repo, ".git", "refs", "outro"), "inválida\n");
@@ -2367,6 +2416,25 @@ test("p02: falha ao conferir referências ou commits impede a remoção sem expo
     });
   }
   assert.equal(existsSync(receiptOut), false);
+});
+
+test("p02: erros das consultas e da remoção do Git não exibem controles", (t) => {
+  const { clean } = p02Fixture(t);
+  const original = childProcess.spawnSync;
+  let command;
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  t.mock.method(childProcess, "spawnSync", (cmd, args, opts) => {
+    if (args.includes(command)) return { status: 128, stderr: "aviso\n\u202edo\u2028Git" + "x".repeat(210) + "fim" };
+    return original(cmd, args, opts);
+  });
+  syncBuiltinESMExports();
+  for (command of ["list", "rev-parse", "ls-files", "status", "reflog", "remove"]) {
+    assert.throws(() => clean(), (err) => {
+      assert.match(err.message, /avisodoGit/);
+      assert.doesNotMatch(err.message, /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]|fim/u);
+      return true;
+    });
+  }
 });
 
 test("p02: nomes do índice e do status não exibem controles", (t) => {
@@ -2449,6 +2517,17 @@ test("p02: Windows detecta processo aberto e unifica caixa do estado, alvo e rec
     await once(child, "exit");
   }
   assert.equal(clean({ worktreePath }).worktree_path, realpathSync.native(path.dirname(wt)) + path.sep + "Revisor");
+});
+
+test("p02: worktree trancada interrompe a conferência antes do recibo", (t) => {
+  const { wt, git, clean, receiptOut } = p02Fixture(t);
+  for (const args of [[], ["--reason", "em uso"]]) {
+    git("worktree", "lock", ...args, wt);
+    for (const dryRun of [true, false]) assert.throws(() => clean({ dryRun }), /git worktree unlock/);
+    assert.equal(existsSync(receiptOut), false);
+    git("worktree", "unlock", wt);
+  }
+  assert.equal(clean().worktree_removed, true);
 });
 
 test("p02: ignora ambiente Git externo, repete a conferência e remove sem force", (t) => {
