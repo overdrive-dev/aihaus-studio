@@ -736,7 +736,7 @@ export function cleanupWorktreeP02({
     rmdirSync(wtDir);
   }
 
-  if (matched) git(repoDir, ["worktree", "remove", wtDir]);
+  if (matched) git(repoDir, ["-c", "core.longpaths=true", "worktree", "remove", wtDir]);
   if (lstatSync(wtDir, { throwIfNoEntry: false }) || lookup()) {
     throw new Error("Remoção incompleta. Confira o alvo e repita o p02 com o mesmo recibo.");
   }

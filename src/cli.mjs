@@ -310,7 +310,7 @@ export async function main(argv) {
         return 2;
       }
       const compiled = compileGraph(graph);
-      const written = writeCompiled(flags.out, compiled.files, flags.check);
+      const written = writeCompiled(flags.out, compiled.files, flags.check, null, { warn: true });
       if (flags.check) {
         print({ ok: true, mode: "check", files: written, summary: compiled.summary });
         return 0;
@@ -350,7 +350,7 @@ export async function main(argv) {
       const jornada = readGraph(flags.graph);
       const translated = translateJornadaToIcm(jornada);
       if (flags.out) {
-        const written = writeCompiled(flags.out, translated.files);
+        const written = writeCompiled(flags.out, translated.files, false, null, { warn: true });
         print({ ok: true, out: path.resolve(flags.out), written_count: written.length, written, stats: translated.stats, open_questions: translated.open_questions });
       } else {
         print({ ok: true, stats: translated.stats, open_questions: translated.open_questions, files: Object.keys(translated.files) });

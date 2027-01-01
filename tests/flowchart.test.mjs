@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 import { compileGraph, estimateTokens, headingKey } from "../src/icm-core.mjs";
 import { importFactoryGraph } from "../src/reverse-parser.mjs";
 import { translateJornadaToIcm } from "../src/jornada-to-icm.mjs";
@@ -867,6 +868,29 @@ test("translateJornadaToIcm gera L0, L1, L2, blueprint Orca e open_questions", (
   assert.ok(bp.needs_you_gates.some((g) => g.id === "n_needs_you"));
   assert.ok(bp.automations.some((a) => a.id === "n_trig_auto"));
   assert.ok(bp.transitions.length === j.edges.length);
+});
+
+test("fluxograma: Desfazer fecha o erro de tradução quando o modelo volta a ser válido", () => {
+  const template = readFileSync(path.join(STUDIO_ROOT, "ui/flowchart.template.html"), "utf8");
+  const refresh = template.slice(template.indexOf("function refreshTranslation()"), template.indexOf("function openIcmModal()"));
+  const undo = template.slice(template.indexOf('$("btn-undo").addEventListener'), template.indexOf('$("btn-toggle-insp").addEventListener'));
+  const classes = new Set();
+  let click;
+  const controls = {
+    "btn-undo": { addEventListener: (_, handler) => { click = handler; } },
+    "icm-modal": { classList: { add: (key) => classes.add(key), remove: (key) => classes.delete(key) } },
+    "m-file-list": { replaceChildren() {} },
+  };
+  runInNewContext(refresh + undo + "\nrefreshTranslation();", {
+    $: (id) => controls[id] ??= {}, model: {}, undoStack: ['{"valid":true}'],
+    JornadaIcm: { translateJornadaToIcm(model) { if (!model.valid) throw new Error("inválido"); return {}; } },
+    saveDraft() {}, renderAll() {}, toast() {},
+  });
+  assert.ok(classes.has("open"));
+  assert.equal(controls["btn-copy-icm"].disabled, true);
+  click();
+  assert.equal(classes.has("open"), false);
+  assert.equal(controls["btn-copy-icm"].disabled, false);
 });
 
 test("buildFlowchartHtml gera HTML offline <512KB, sem 100vh, com losangos e rótulos", () => {

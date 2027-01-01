@@ -1291,7 +1291,11 @@
     if (!undoStack.length) return;
     model = JSON.parse(undoStack.pop());
     $("btn-undo").disabled = undoStack.length === 0;
-    saveDraft(); renderAll(); if (refreshTranslation()) toast("Alteração desfeita");
+    saveDraft(); renderAll();
+    if (refreshTranslation()) {
+      $("icm-modal").classList.remove("open");
+      toast("Alteração desfeita");
+    }
   });
   $("btn-toggle-insp").addEventListener("click", () => { $("inspector").classList.toggle("collapsed"); setTimeout(fitView, 60); });
   $("btn-reset").addEventListener("click", () => {

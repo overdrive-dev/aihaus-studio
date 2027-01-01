@@ -9,20 +9,26 @@ import { renderFlowchartHtml } from "./build-flowchart-html.mjs";
 import { translateJornadaToIcm } from "./jornada-to-icm.mjs";
 import { verifyWithFactory } from "./cli.mjs";
 
+const MAX_BODY = 10 * 1024 * 1024;
+const TOO_LARGE = "Payload excede 10 MB.";
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
-    req.on("data", (chunk) => {
+    function collect(chunk) {
       total += chunk.length;
-      if (total > 10 * 1024 * 1024) {
-        reject(new Error("Payload excede 10 MB."));
-        req.destroy();
+      if (total > MAX_BODY) {
+        req.off("data", collect);
+        chunks.length = 0;
+        reject(new Error(TOO_LARGE));
         return;
       }
       chunks.push(chunk);
-    });
+    }
+    req.on("data", collect);
     req.on("end", () => {
+      if (total > MAX_BODY) return;
       try {
         resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
       } catch (err) {
@@ -34,8 +40,28 @@ function readBody(req) {
 }
 
 function sendJson(res, status, data) {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
-  res.end(JSON.stringify(data, null, 2));
+  const text = JSON.stringify(data, null, 2);
+  const headers = { "Content-Type": "application/json; charset=utf-8" };
+  const req = res.req;
+  if (status < 400 || req.readableEnded || req.complete) {
+    res.writeHead(status, headers);
+    return res.end(text);
+  }
+  // Entregue a resposta completa antes de encerrar um envio ainda em curso.
+  res.writeHead(status, { ...headers, "Content-Length": Buffer.byteLength(text), Connection: "close" });
+  res.write(text);
+  let discarded = 0;
+  const timer = setTimeout(finish, 2000);
+  function finish() {
+    clearTimeout(timer);
+    if (!res.writableEnded) res.end();
+  }
+  req.on("data", (chunk) => {
+    discarded += chunk.length;
+    if (discarded >= MAX_BODY) req.pause();
+  });
+  req.once("end", finish);
+  res.once("close", () => clearTimeout(timer));
 }
 
 export function startServer({ graphPath, factoryDir = null, port = 4173, mode = "studio" }) {
@@ -43,17 +69,17 @@ export function startServer({ graphPath, factoryDir = null, port = 4173, mode = 
   const outCompileDir = path.join(root, "dist/compiled-icm");
 
   function save(graph, files, check) {
-    const written = writeCompiled(outCompileDir, files, check, root);
+    const written = writeCompiled(outCompileDir, files, check, root, { warn: true });
     mkdirSync(path.dirname(graphPath), { recursive: true });
     writeFileSync(graphPath, JSON.stringify(graph, null, 2) + "\n", "utf8");
     return written.length;
   }
 
-  const server = http.createServer({ joinDuplicateHeaders: true }, async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     try {
       const host = req.headers.host?.toLowerCase();
       const localPort = req.socket.localPort;
-      if (!["127.0.0.1", "localhost", "[::1]"].some((name) =>
+      if (req.headersDistinct.host?.length !== 1 || !["127.0.0.1", "localhost", "[::1]"].some((name) =>
         host === name + ":" + localPort || (localPort === 80 && host === name))) {
         return sendJson(res, 403, { ok: false, error: "Host deve indicar o servidor local na porta em uso." });
       }
@@ -66,8 +92,12 @@ export function startServer({ graphPath, factoryDir = null, port = 4173, mode = 
         if (origin === undefined && site !== undefined && !["same-origin", "none"].includes(site)) {
           return sendJson(res, 403, { ok: false, error: "Sec-Fetch-Site indica outra origem." });
         }
-        if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:[\w.-]+|"[\w.-]+"))?$/i.test(type ?? "")) {
+        if (req.headersDistinct["content-type"]?.length !== 1 ||
+            !/^application\/json(?:\s*;\s*charset\s*=\s*(?:[\w.-]+|"[\w.-]+"))?$/i.test(type ?? "")) {
           return sendJson(res, 415, { ok: false, error: "Content-Type deve ser application/json, com ou sem charset." });
+        }
+        if (Number(req.headers["content-length"]) > MAX_BODY) {
+          return sendJson(res, 413, { ok: false, error: TOO_LARGE });
         }
       }
       const url = new URL(req.url ?? "/", base);
@@ -76,7 +106,7 @@ export function startServer({ graphPath, factoryDir = null, port = 4173, mode = 
         const html = mode === "flowchart"
           ? renderFlowchartHtml(graph, { serverMode: true })
           : renderStandaloneHtml(graph, { serverMode: true });
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "frame-ancestors 'none'" });
         res.end(html);
         return;
       }
@@ -137,7 +167,8 @@ export function startServer({ graphPath, factoryDir = null, port = 4173, mode = 
       }
       sendJson(res, 404, { ok: false, error: "not_found" });
     } catch (err) {
-      sendJson(res, err.message?.startsWith("invalid_output_path") ? 422 : 500, { ok: false, error: err?.message ?? String(err) });
+      const status = err.message === TOO_LARGE ? 413 : err.message?.startsWith("invalid_output_path") ? 422 : 500;
+      sendJson(res, status, { ok: false, error: err?.message ?? String(err) });
     }
   });
 
