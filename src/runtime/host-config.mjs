@@ -32,6 +32,7 @@ function fields(input, rules, defaults = {}, name = "host_limits") {
 export function hostLimits(profile = {}) {
   if (!profile || typeof profile !== "object" || Array.isArray(profile)) throw new Error("--profile inválido.");
   const limits = fields(profile.host_limits === undefined ? {} : profile.host_limits, schema.properties);
+  if (profile.host_limits?.reviewer_cost?.cpu === undefined) limits.reviewer_cost.cpu = limits.worker_cost.cpu;
   const command = limits.orca_command;
   if (command && /\.(?:bat|cmd)$/i.test(command.trim())) {
     throw new Error("host_limits.orca_command não aceita .cmd ou .bat. Informe o executável diretamente.");

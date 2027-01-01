@@ -146,15 +146,11 @@ function testHasPreference(state, now, limits, running) {
   return true;
 }
 
-function remainingRam(job, current) {
-  if (!job.small || !Number.isSafeInteger(job.memory_mb) || job.memory_mb <= 0) return 0;
-  const total = current.total_bytes;
+function declaredRam(job, total, limits) {
+  if (!job.small) return 0;
   if (!Number.isFinite(total) || total <= 0) return Infinity;
-  // Só uma leitura simultânea da árvore pode abater uso. O pico final e a variação do host não servem.
-  const measured = current.test_memory;
-  const used = measured && Number.isSafeInteger(job.seq) && measured.seq === job.seq && measured.at === current.at &&
-    Number.isSafeInteger(measured.bytes) && measured.bytes > 0 && measured.bytes <= total * current.ram / 100 ? measured.bytes : 0;
-  return 100 * Math.max(0, job.memory_mb * 1024 ** 2 - used) / total;
+  const mb = Number.isSafeInteger(job.memory_mb) && job.memory_mb > 0 ? job.memory_mb : limits.small_max_mb;
+  return 100 * mb * 1024 ** 2 / total;
 }
 
 export function admitHost(state, now, { limits, current, resources, kind = "heavy", reserve: request, small = false, working, recheck, repo, createCapacity }) {
@@ -182,12 +178,12 @@ export function admitHost(state, now, { limits, current, resources, kind = "heav
   if (blocking) return deny(["capacity_high", "count_limit"].includes(blocking.reason) ? blocking.reason : "hold",
     { id: blocking.id, hold_reason: blocking.reason, metric: blocking.resource.metric });
   if (!Number.isFinite(ram)) return deny("ram_unavailable", { metric: "ram" });
-  const reviewing = kind === "worker" && request === "reviewer" && running.length > 0;
+  const reviewer = kind === "worker" && request === "reviewer";
+  const reviewing = reviewer && running.length > 0;
   if (kind === "worker") {
     if (running.length && !reviewing) return deny("test_running");
     if (testHasPreference(state, now, limits, running.length)) return deny("test_waiting");
-    if (reviewing && (workers.some((w) => w.kind === "reviewer") ||
-      (current.at < state.last_reviewer_end && state.last_reviewer_end <= now))) return deny("reviewer_reserved");
+    if (reviewing && (workers.some((w) => w.kind === "reviewer") || current.at < state.last_reviewer_end)) return deny("reviewer_reserved");
   }
   const max = kind === "heavy" ? limits.max_heavy_tests : limits.max_workers;
   if (max !== null && counts[kind] >= max) return deny("count_limit");
@@ -196,16 +192,17 @@ export function admitHost(state, now, { limits, current, resources, kind = "heav
   const reserved = (key) => recent.reduce((sum, r) => sum + r[key], 0);
   if (cpu !== null && cpu + reserved("cpu") > limits.max_cpu_percent) return deny("capacity_high", { metric: "cpu" });
   const projected = ram + reserved("ram");
+  const cost = reviewer ? limits.reviewer_cost : limits[kind + "_cost"];
   if (reviewing) {
-    const growth = running.reduce((sum, job) => sum + remainingRam(job, current), 0);
-    if (!Number.isFinite(growth)) return deny("ram_unavailable", { metric: "ram" });
-    const projected_ram_percent = projected + limits.worker_cost.ram + growth;
+    const declared = running.reduce((sum, job) => sum + declaredRam(job, current.total_bytes, limits), 0);
+    if (!Number.isFinite(declared)) return deny("ram_unavailable", { metric: "ram" });
+    const projected_ram_percent = projected + cost.ram + declared;
     if (projected_ram_percent > limits.worker_ram_percent) return deny("ram_reservation", { metric: "ram", projected_ram_percent });
   }
   if (projected >= ramThresholds(limits)[type]) return deny("capacity_high", { metric: "ram" });
-  const duration = kind === "worker" && request === "reviewer" ? reviewerReserveMs : (limits.cpu_window_seconds + 30) * 1000;
+  const duration = reviewer ? reviewerReserveMs : (limits.cpu_window_seconds + 30) * 1000;
   const expires_at = new Date(now + duration).toISOString();
-  const reserve = { ...limits[kind + "_cost"], expires_at };
+  const reserve = { ...cost, expires_at };
   if (small) info.heavy_blocked = projected >= limits.max_ram_percent ||
     holds.some((h) => h.status === "active" && h.ram_since && Object.hasOwn(h.ram_since, "heavy"));
   return { ...info, ok: true, status: "clean", reserve };
