@@ -17,8 +17,10 @@ const TIMEOUT = "prazo esgotado. Reduza a árvore a conferir e repita a simulaç
 const LONG_PATH = "caminho longo demais. Encurte o caminho e repita a simulação";
 const PERMISSION = "sem permissão. Confira o proprietário e o acesso à pasta";
 const SUBMODULE = "repositório interno com submódulo. Preserve a pasta e revise o módulo separadamente";
-const MODULE_REMOVAL = "Preserve o trabalho e confira arquivos e commits de cada módulo, inclusive após deinit. " +
-  "O git worktree remove comum recusa essa pasta. Só --force permite removê-la e apaga o trabalho não publicado. " +
+const MODULE_REMOVAL = "A limpeza parou aqui e não conferiu o restante da worktree. Preserve o trabalho. " +
+  "Confira a worktree inteira e cada módulo, mesmo após deinit. Revise os arquivos, os ignorados (git status --ignored), " +
+  "os commits e outros repositórios. O git worktree remove comum recusa essa pasta. " +
+  "Só --force permite removê-la e apaga tudo o que estiver na pasta, inclusive o trabalho não publicado. " +
   "Depois de confirmar a cópia, use git worktree remove --force <worktree>";
 
 export function inspectNestedRepositories(root, submodules = new Set(), worktreeGitDir) {

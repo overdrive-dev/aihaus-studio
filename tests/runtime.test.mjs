@@ -1642,6 +1642,18 @@ test("p02: submódulo no índice ou só em HEAD impede o status do repositório 
   assert.equal(statuses, 0);
 });
 
+function moduleWarning(reason) {
+  return (err) => {
+    const [beforeForce] = err.message.split("--force");
+    assert.match(beforeForce, reason);
+    assert.match(beforeForce, /limpeza parou aqui e não conferiu o restante da worktree.*Preserve o trabalho/);
+    assert.match(beforeForce, /Confira a worktree inteira e cada módulo.*deinit.*arquivos.*ignorados.*git status --ignored.*commits e outros repositórios/);
+    assert.match(beforeForce, /git worktree remove comum recusa/);
+    assert.match(err.message, /Só --force.*apaga tudo o que estiver na pasta.*não publicado.*git worktree remove --force/);
+    return true;
+  };
+}
+
 test("p02: recusa módulo iniciado antes de qualquer status, inclusive com módulo aninhado", (t) => {
   const { repo, root, wt, git, clean, record, receiptOut } = p02Fixture(t);
   const parent = path.join(root, "pai");
@@ -1660,7 +1672,7 @@ test("p02: recusa módulo iniciado antes de qualquer status, inclusive com módu
       symlinkSync(repo, child, process.platform === "win32" ? "junction" : "dir");
     }
     for (const dryRun of [true, false]) {
-      assert.throws(() => clean({ dryRun }), /modulo .*submódulo iniciado.*preserve.*confira.*git worktree remove .*recusa.*--force.*apaga.*não publicado.*git worktree remove --force/i);
+      assert.throws(() => clean({ dryRun }), moduleWarning(/modulo .*submódulo iniciado/));
       assert.equal(existsSync(receiptOut), false);
     }
   }
@@ -1670,8 +1682,7 @@ test("p02: metadados restantes após desativar o módulo ainda impedem a remoç�
   const { wt, git, clean } = p02Fixture(t);
   mkdirSync(path.join(git("-C", wt, "rev-parse", "--absolute-git-dir"), "modules"));
   forbidStatus(t);
-  for (const dryRun of [true, false]) assert.throws(() => clean({ dryRun }),
-    /metadados de submódulos.*preserve.*confira.*deinit.*git worktree remove .*recusa.*--force.*apaga.*não publicado.*git worktree remove --force/i);
+  for (const dryRun of [true, false]) assert.throws(() => clean({ dryRun }), moduleWarning(/metadados de submódulos/));
 });
 
 test("p02: módulo registrado e nunca iniciado permite simulação e remoção", (t) => {

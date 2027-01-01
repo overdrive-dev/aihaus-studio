@@ -49,10 +49,23 @@ async function localServer(t, file, mode) {
   assert.equal(address, "127.0.0.1");
   const send = async (route, headers, body) => {
     const req = request({ host: address, port, path: route, method: body === undefined ? "GET" : "POST", headers });
+    // A resposta pode terminar enquanto o cliente ainda escreve o corpo.
+    const errors = [];
+    const closed = headers?.Connection === "close" && new Promise((resolve) => {
+      req.on("error", (err) => errors.push(err));
+      req.once("socket", (socket) => socket.once("close", resolve));
+    });
     req.end(body);
     const [res] = await once(req, "response");
     let text = "";
     for await (const chunk of res.setEncoding("utf8")) text += chunk;
+    if (closed) {
+      await closed;
+      assert.ok(res.complete);
+      for (const err of errors) {
+        if (res.statusCode < 400 || res.statusCode >= 500 || !["EPIPE", "ECONNRESET"].includes(err.code)) throw err;
+      }
+    }
     return { status: res.statusCode, headers: res.headers, text };
   };
   return { port, send, server };
