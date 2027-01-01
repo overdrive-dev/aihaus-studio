@@ -168,7 +168,7 @@ test("Vigia separa prazos de perfil e Docker durante 50 horas e remove históric
         profileError: { path: "profile", cause: h % 2 ? "json" : "missing" } });
       for (const alert of result.alerts) (times[alert.code] ??= []).push(h);
     }
-    assert.deepEqual(times, { missing: [0, 24, 48], json: [1, 25, 49],
+    assert.deepEqual(times, { missing: Array.from({ length: 25 }, (_, i) => 2 * i), json: Array.from({ length: 25 }, (_, i) => 2 * i + 1),
       ...(collect && { invalid_docker_host: [0, 24, 48], read_failed: [3, 27] }) });
     runWatchdog({ stateFile, now: iso(-73 * 60) });
     assert.deepEqual(readJson(stateFile).alert_history, {});
@@ -187,8 +187,143 @@ test("Vigia conserva o prazo ao migrar o histórico de causa única", (t) => {
   state.alert_history = Object.fromEntries(first.alerts.map(({ rule_id, target_id, fingerprint }) =>
     [rule_id + "/" + target_id, { fingerprint, emitted_at: first.checked_at }]));
   writeJsonAtomic(stateFile, state);
-  assert.equal(run(1439).suppressed_count, 2);
+  assert.equal(run(59).suppressed_count, 2);
+  assert.deepEqual(rules(run(60)), ["invalid_profile"]);
   assert.deepEqual(run(1440).alerts, first.alerts);
+});
+
+test("Vigia rearma perfil e Docker depois de leitura boa e respeita o prazo por causa", (t) => {
+  for (const collect of [false, true]) {
+    const { stateFile } = files(t);
+    const run = (min, cause) => {
+      const observed = collect ? observe(clean()) : null;
+      if (observed && cause) observed.sources.docker = { status: "error", code: "invalid_docker_host" };
+      return runWatchdog({ stateFile, observed, now: iso(-min), cooldownMinutes: 30,
+        profile: {}, profileError: cause && { path: "profile", cause } });
+    };
+    const first = run(0, "json");
+    assert.deepEqual(rules(run(5, "missing")), ["invalid_profile"]);
+    assert.deepEqual(rules(run(29, "json")), []);
+    assert.deepEqual(rules(run(30, "json")), ["invalid_profile"]);
+    assert.deepEqual(rules(run(31, "missing")), []);
+    run(32);
+    assert.deepEqual(readJson(stateFile).alert_history, {});
+    assert.deepEqual(run(33, "json").alerts, first.alerts);
+  }
+});
+
+test("Vigia separa causas de corrupção sem usar posição, ordem ou quantidade", (t) => {
+  const { stateFile, dir } = files(t);
+  const run = (targets) => runWatchdog({ snapshot: { flow_watch: { targets } }, now: iso(0) }).alerts[0];
+  const bad = { id: "x", free_since: {} };
+  const first = run([null, bad]);
+  const moved = run([bad, {}, null, null]);
+  assert.notDeepEqual(first.invalid_records, moved.invalid_records);
+  assert.equal(first.fingerprint, moved.fingerprint);
+  assert.notEqual(first.fingerprint, run([null]).fingerprint);
+  writeFileSync(stateFile, "{");
+  const corrupt = runWatchdog({ stateFile, dryRun: true, observed: observe(clean()) }).alerts[0];
+  assert.notEqual(corrupt.fingerprint, runWatchdog({ stateFile: dir }).alerts[0].fingerprint);
+});
+
+test("Vigia preserva a falha mesmo com campo auxiliar inválido no pipeline", () => {
+  for (const [field, value] of [["blocked_since", ""], ["free_since", {}], ["dependencies", false],
+    ["queue_items", [null]], ["auto_queue_assignees", 0]]) {
+    for (const observed of [null, observe(clean())]) {
+      const pipeline = { ...deployment, [field]: value };
+      const run = (pipe) => runWatchdog({ now: iso(0), observed, snapshot: { capacity_watch: { pipelines: [pipe] } } });
+      const expected = run(deployment).alerts[0];
+      const result = run(pipeline);
+      assert.deepEqual(result.alerts[0], expected);
+      assert.deepEqual(result.alerts[1].invalid_records, ["capacity_watch.pipelines[0]." + field]);
+    }
+  }
+});
+
+test("Vigia preserva sinais independentes dos contadores de fluxo e capacidade", () => {
+  const bad = { toString: "inválido" };
+  const target = { id: "x", status: "migration_waiting", blocked_since: iso(121), cycle: 4, principal_docs_count: 3 };
+  for (const field of ["cycle", "principal_docs_count", "max_cycles_alert"]) {
+    const flow_watch = field === "max_cycles_alert" ? { targets: [target], policy: { [field]: bad } } :
+      { targets: [{ ...target, [field]: bad }] };
+    const result = runWatchdog({ now: iso(0), snapshot: { flow_watch } });
+    assert.deepEqual(rules(result), ["queue_freeze", "review_limits", "state_corrupt"]);
+    assert.equal(result.alerts[1].cycle_excess, field !== "cycle");
+    assert.equal(result.alerts[1].document_excess, field !== "principal_docs_count");
+    assert.ok(result.alerts[2].invalid_records[0].endsWith("." + field));
+  }
+  const pool = { pool_id: "ok", free_since: iso(4), queue_size: 1 };
+  for (const key of ["min_active_fronts", "active_fronts"]) {
+    const capacity_watch = { pools: [{ ...pool, [key]: bad }, pool], pipelines: [deployment] };
+    assert.deepEqual(rules(runWatchdog({ snapshot: { capacity_watch }, now: iso(0) })),
+      ["pipeline_stage_failed", "state_corrupt", "free_slot_replenishment"]);
+  }
+});
+
+test("Vigia isola contador salvo inválido e não copia texto em consecutive_count", (t) => {
+  const { stateFile } = files(t);
+  const pools = [{ pool_id: "x", queue_size: 1, free_since: iso(5) }];
+  runWatchdog({ stateFile, now: iso(0), snapshot: { capacity_watch: { pools } } });
+  const state = readJson(stateFile);
+  state.capacity_watch.pipelines = [deployment];
+  for (const count of ["SENTINELA", { toString: "SENTINELA" }]) {
+    state.capacity_alert_history["free_slot_replenishment/x"].count = count;
+    const result = runWatchdog({ snapshot: state, now: iso(-11) });
+    assert.deepEqual(rules(result), ["pipeline_stage_failed", "state_corrupt", "free_slot_replenishment"]);
+    assert.equal(result.alerts.at(-1).consecutive_count, 1);
+    assert.doesNotMatch(JSON.stringify(result), /SENTINELA/);
+  }
+});
+
+test("Vigia ignora espera ilegível no cache de automações e filtra fontes herdadas", (t) => {
+  const { stateFile } = files(t);
+  const observed = observe(clean());
+  const item = { id: "i", bot: "b", since: ago(300), automation_refs: ["a".repeat(64)] };
+  observed.orca.waiting_items = [item];
+  observed.sources.automations = { status: "error", code: "read_failed" };
+  const source = { status: "ok", last_ok_at: iso(1), consecutive_failures: 0 };
+  observed.sources.cpu.extra = "SENTINELA";
+  observed.sources.SENTINELA = source;
+  const previous = { sources: { automations: source, reads: { ...source, code: "SENTINELA", extra: "SENTINELA" } },
+    orca: { waiting_items: [{ ...item, wakes_at: { toString: "inválido" } }] } };
+  delete observed.sources.reads;
+  const snapshot = { observed: previous, capacity_watch: { pipelines: [deployment] } };
+  const result = runWatchdog({ stateFile, snapshot, observed });
+  assert.deepEqual(rules(result), ["pipeline_stage_failed", "waiting_item", "state_corrupt"]);
+  assert.doesNotMatch(JSON.stringify([result, readJson(stateFile)]), /SENTINELA/);
+});
+
+test("Vigia ignora data de despertar inválida na amostra atual sem perder os outros itens", (t) => {
+  const { stateFile } = files(t);
+  const observed = observe(clean());
+  const item = { id: "a", bot: "b", since: ago(300) };
+  observed.orca.waiting_items = [{ ...item, wakes_at: { toString: "inválido" } }, { ...item, id: "c" }];
+  const result = runWatchdog({ stateFile, observed, snapshot: { capacity_watch: { pipelines: [deployment] } } });
+  assert.deepEqual(rules(result), ["pipeline_stage_failed", "waiting_item", "waiting_item", "state_corrupt"]);
+  assert.equal(readJson(stateFile).observed.orca.waiting_items[0].wakes_at, undefined);
+});
+
+test("Vigia preserva produção com identidade ilegível na migração do histórico", () => {
+  const pipeline = { ...deployment, pipeline_id: { toString: "inválido" } };
+  const snapshot = { capacity_watch: { pipelines: [pipeline, deployment] },
+    capacity_alert_history: { "pipeline_stage_failed/old": { fingerprint: "a".repeat(64), emitted_at: iso(1) } } };
+  const result = runWatchdog({ snapshot, now: iso(0) });
+  assert.deepEqual(rules(result), ["pipeline_stage_failed", "pipeline_stage_failed", "state_corrupt"]);
+  assert.equal(result.alerts[1].target_id, deployment.pipeline_id);
+});
+
+test("Vigia avalia produção sem sobrescrever estado profundo demais", (t) => {
+  const { stateFile } = files(t);
+  const deep = "[".repeat(15000) + "0" + "]".repeat(15000);
+  for (const row of [{ extra: "DEEP" }, { ...deployment, pipeline_id: "DEEP" }]) {
+    const raw = JSON.stringify({ capacity_watch: { pipelines: [deployment, row] } }).replace('"DEEP"', deep);
+    writeFileSync(stateFile, raw);
+    const result = runWatchdog({ stateFile, now: iso(0) });
+    assert.equal(result.alerts[0].target_id, deployment.pipeline_id);
+    assert.ok(rules(result).includes("state_corrupt"));
+    assert.equal(result.persisted, false);
+    assert.equal(readFileSync(stateFile, "utf8"), raw);
+  }
 });
 
 for (const [location, block] of [
@@ -209,10 +344,13 @@ for (const [location, block] of [
   }
 });
 
-for (const kind of ["pasta", "junção quebrada"]) test("Vigia sinaliza " + kind + " e ignora o estado com entrada em dry-run", (t) => {
-  const { stateFile, dir } = files(t);
-  if (kind === "pasta") mkdirSync(stateFile);
-  else symlinkSync(path.join(dir, "ausente"), stateFile, process.platform === "win32" ? "junction" : "dir");
+for (const kind of ["pasta", "junção quebrada", "laço", "pai quebrado", "pai arquivo"]) test("Vigia sinaliza " + kind + " e ignora o estado com entrada em dry-run",
+  { skip: kind === "junção quebrada" && process.platform !== "win32" }, (t) => {
+  const { stateFile: base, dir } = files(t);
+  const stateFile = kind.startsWith("pai") ? path.join(base, "watch.json") : base;
+  if (kind === "pasta") mkdirSync(base);
+  else if (kind === "pai arquivo") writeFileSync(base, "{}");
+  else symlinkSync(kind === "laço" ? base : path.join(dir, "ausente"), base, process.platform === "win32" ? "junction" : "dir");
   const profile = path.join(dir, "profile.json");
   const input = path.join(dir, "input.json");
   writeJsonAtomic(profile, {});
@@ -229,6 +367,37 @@ for (const kind of ["pasta", "junção quebrada"]) test("Vigia sinaliza " + kind
   assert.deepEqual(rules(dry), ["pipeline_stage_failed"]);
   assert.deepEqual(rules(runWatchdog({ stateFile, snapshot: readJson(input), dryRun: true })), ["pipeline_stage_failed"]);
   assert.equal(existsSync(stateFile + ".lock"), false);
+});
+
+test("Vigia grava como na main em link de arquivo sem destino", { skip: process.platform === "win32" }, (t) => {
+  const { stateFile, dir } = files(t);
+  const missing = path.join(dir, "ausente.json");
+  symlinkSync(missing, stateFile, "file");
+  const result = runWatchdog({ stateFile, now: iso(0) });
+  assert.equal(result.persisted, true);
+  assert.deepEqual(rules(result), []);
+  assert.equal(readJson(stateFile).last_checked_at, iso(0));
+  assert.equal(existsSync(missing), false);
+});
+
+test("Vigia ignora colisão do perfil com o estado ao usar dry-run e input", (t) => {
+  const { stateFile, host } = files(t);
+  writeJsonAtomic(stateFile, {});
+  writeJsonAtomic(host, { capacity_watch: { pipelines: [deployment] } });
+  const res = watchdogCli(3, "--profile", stateFile, "--state-file", stateFile, "--dry-run", "--input", host);
+  assert.deepEqual(rules(res), ["pipeline_stage_failed"]);
+  assert.equal(res.alerts[0].owner, "PO");
+});
+
+test("Vigia não expõe trechos do estado em erro de JSON", (t) => {
+  const { stateFile } = files(t);
+  writeFileSync(stateFile, "SENTINELA");
+  for (const args of [["--state-file", stateFile], ["--input", stateFile, "--dry-run"],
+    ["--state-file", stateFile, "--ack", "a".repeat(64), "--emitted-at", iso(0), "--by", "pm_global"]]) {
+    const result = watchdogCli(2, ...args);
+    assert.match(result.error, /JSON inválido/);
+    assert.doesNotMatch(result.error, /SENTINELA/);
+  }
 });
 
 function pipelineRounds(t, start = Date.now() - 60000) {
@@ -1989,14 +2158,32 @@ test("Vigia mantém nomes comuns de tarefas, worktrees e chats legíveis", (t) =
   }
 });
 
+test("Vigia limpa controles também ao confirmar e conserva nomes e referências comuns", (t) => {
+  const { stateFile, run, ack } = pipelineRounds(t);
+  const result = run(0, deployment);
+  const state = readJson(stateFile);
+  state.last_alerts.push({ rule_id: "ghost_doing", target_id: "a\u202eb", owner: "Ação\nnº 2", consecutive_count: "SENTINELA" });
+  writeJsonAtomic(stateFile, state);
+  ack(result);
+  const saved = readJson(stateFile).last_alerts.at(-1);
+  assert.deepEqual(saved, { rule_id: "ghost_doing", target_id: "ab", owner: "Açãonº 2" });
+});
+
+test("Vigia preserva os quatro rótulos de pipeline aceitos antes da revisão", () => {
+  const pipe = { ...deployment, pipeline_id: "/equipe/x", stage: "C:/fase", environment: "./teste", execution_id: "../grupo" };
+  const [alert] = runWatchdog({ snapshot: { capacity_watch: { pipelines: [pipe] } } }).alerts;
+  assert.deepEqual([alert.target_id, alert.stage, alert.environment, alert.execution_id],
+    [pipe.pipeline_id, pipe.stage, pipe.environment, pipe.execution_id]);
+});
+
 test("Vigia filtra textos na CLI e no histórico sem mudar as impressões digitais", (t) => {
   const { stateFile, dir } = files(t);
   const profile = path.join(dir, "profile.json");
   writeJsonAtomic(profile, {});
-  const target = { id: "<SENTINELA>", owner: "SENTINELA\n", blocked_since: iso(121), status: "migration_waiting" };
+  const target = { id: "A? !%@= [*] \"👩‍💻\"\u2066", owner: "Ação nº 2\n", blocked_since: iso(121), status: "migration_waiting" };
   const snapshot = { flow_watch: { targets: [target], destination_head: "C:/SENTINELA/x" },
     hygiene_watch: { worktrees: [{ run_id: "run:1", run_status: "done", exists: true, path: "/SENTINELA\n" }] },
-    capacity_watch: { pools: [{ pool_id: "/SENTINELA", queue_size: 1, free_since: iso(5) }] } };
+    capacity_watch: { pools: [{ pool_id: "fila\r\n!", queue_size: 1, free_since: iso(5) }] } };
   for (const collect of [[], ["--collect", "--collect-input", path.join(fixtures, "clean.json")]]) {
     writeJsonAtomic(stateFile, snapshot);
     const args = ["--state-file", stateFile, "--profile", profile, "--now", iso(0), ...collect];
@@ -2006,6 +2193,9 @@ test("Vigia filtra textos na CLI e no histórico sem mudar as impressões digita
     const saved = readJson(stateFile);
     assert.doesNotMatch(JSON.stringify([dry, first, next, saved.last_alerts]), /SENTINELA/);
     assert.deepEqual(dry.alerts, first.alerts);
+    assert.equal(first.alerts[0].target_id, target.id.slice(0, -1));
+    assert.equal(first.alerts[0].owner, "Ação nº 2");
+    assert.equal(first.alerts[2].target_id, "fila!");
     assert.equal(first.alerts[0].fingerprint, createHash("sha256").update(JSON.stringify(
       ["queue_freeze", target.id, target.status, target.blocked_since])).digest("hex"));
     assert.equal(next.suppressed[0].fingerprint, first.alerts[0].fingerprint);
@@ -2016,8 +2206,8 @@ test("Vigia filtra textos na CLI e no histórico sem mudar as impressões digita
 
 test("Vigia filtra responsável e destino também nos alertas suprimidos em dry-run", (t) => {
   const { stateFile } = files(t);
-  const target = { id: "a", owner: "SENTINELA\n", blocked_since: iso(121), status: "migration_waiting" };
-  const flow_watch = { targets: [target], destination_head: "<SENTINELA>" };
+  const target = { id: "a", owner: "equipe\n", blocked_since: iso(121), status: "migration_waiting" };
+  const flow_watch = { targets: [target], destination_head: "/SENTINELA" };
   writeJsonAtomic(stateFile, { flow_watch });
   const dry = () => watchdogCli(3, "--state-file", stateFile, "--dry-run", "--now", iso(0));
   const first = dry();
@@ -2028,21 +2218,23 @@ test("Vigia filtra responsável e destino também nos alertas suprimidos em dry-
   assert.equal(next.suppressed_count, 1);
   assert.doesNotMatch(JSON.stringify(next), /SENTINELA/);
   target.owner = "team:lead-1";
-  flow_watch.destination_head = "a".repeat(40);
-  writeJsonAtomic(stateFile, { flow_watch });
-  const [valid] = dry().alerts;
-  assert.equal(valid.owner, target.owner);
-  assert.equal(valid.reanchor_head, flow_watch.destination_head);
-  assert.equal(valid.fingerprint, first.alerts[0].fingerprint);
+  for (const head of ["a".repeat(40), "origin/main", "feature/x"]) {
+    flow_watch.destination_head = head;
+    writeJsonAtomic(stateFile, { flow_watch });
+    const [valid] = dry().alerts;
+    assert.equal(valid.owner, target.owner);
+    assert.equal(valid.reanchor_head, head);
+    assert.equal(valid.fingerprint, first.alerts[0].fingerprint);
+  }
 });
 
-test("last_alerts preserva papéis fixos e IDs de responsável, sem texto livre", (t) => {
+test("last_alerts preserva papéis e nomes de responsável", (t) => {
   const { stateFile } = files(t);
   const tasks = [undefined, "team:lead-1", "texto livre", "a/b", "x".repeat(257)]
     .map((owner, i) => ({ id: "t" + i, owner, status: "doing" }));
   writeJsonAtomic(stateFile, { hygiene_watch: { tasks } });
   runWatchdog({ stateFile, now: iso(0) });
-  assert.deepEqual(readJson(stateFile).last_alerts.map((a) => a.owner), ["Scrum Master", "team:lead-1", undefined, undefined, undefined]);
+  assert.deepEqual(readJson(stateFile).last_alerts.map((a) => a.owner), ["Scrum Master", ...tasks.slice(1).map((a) => a.owner)]);
 });
 
 test("sem coleta, alerta manual resolvido pode reaparecer dentro do cooldown", (t) => {
@@ -3072,9 +3264,16 @@ test("Otimizador mantém os gargalos e aponta o campo do perfil inválido", (t) 
   assert.deepEqual(report.bottlenecks, [
     { rule_id: "pipeline_stage_failed", target_id: "deploy" },
     { rule_id: "idle_worktrees", target_id: "host" },
-    { rule_id: "invalid_profile", target_id: "organizations[0].needs_you_spoc" },
+    { rule_id: "invalid_profile", target_id: "organizations[0].needs_you_spoc", code: "spoc_scope" },
   ]);
   assert.deepEqual(readJson(stateFile), state);
+  const other = optimizerReport({ profile: { needsYouSpoc: "SENTINELA", autonomyPolicy: "SENTINELA" },
+    watchdogFile: stateFile, now: () => ms, collect: () => null });
+  assert.deepEqual(other.bottlenecks.filter((a) => a.rule_id === "invalid_profile"), [
+    { rule_id: "invalid_profile", target_id: "profile", code: "spoc_name" },
+    { rule_id: "invalid_profile", target_id: "profile", code: "policy_name" },
+  ]);
+  assert.doesNotMatch(JSON.stringify(other), /SENTINELA/);
 });
 
 test("Otimizador inclui idle_worktrees logo após o aviso sem consumir o histórico", (t) => {

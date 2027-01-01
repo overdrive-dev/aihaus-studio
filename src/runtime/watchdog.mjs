@@ -124,13 +124,15 @@ function evaluateFlow(flow, nowMs) {
         fingerprint: sha256(["queue_deadlock", t.id, reason, t.blocked_since]),
       });
     }
-    if ((t.principal_docs_count ?? 0) > 2 || (t.cycle ?? 0) > maxCycles) {
+    const docs = scalar(t.principal_docs_count) ? t.principal_docs_count ?? 0 : 0;
+    const cycle = scalar(t.cycle) ? t.cycle ?? 0 : 0;
+    if (docs > 2 || cycle > maxCycles) {
       alerts.push({
         domain: "flow",
         rule_id: "review_limits",
         target_id: t.id,
-        document_excess: (t.principal_docs_count ?? 0) > 2,
-        cycle_excess: (t.cycle ?? 0) > maxCycles,
+        document_excess: docs > 2,
+        cycle_excess: cycle > maxCycles,
         autonomy_action: "notify_po_sm",
         owner: t.owner ?? "Tech Lead",
         fingerprint: sha256(["review_limits", t.id, t.principal_docs_count ?? 0, t.cycle ?? 0, maxCycles]),
@@ -193,7 +195,7 @@ const directInterval = 14 * 60_000;
 // O filtro só muda a exibição. O prazo e o recibo usam a identidade original.
 function pipelineLabel(value, fallback) {
   if (Number.isSafeInteger(value) || (typeof value === "string" && value.trim() &&
-      !/^(?:[a-z]:|\.{0,2})\//i.test(value.trim()) && /^[\p{L}\p{M}\p{N} ._:/#-]{1,128}$/u.test(value))) return value;
+      /^[\p{L}\p{M}\p{N} ._:/#-]{1,128}$/u.test(value))) return value;
   return fallback ?? (value == null ? null : sha256(value));
 }
 
@@ -317,7 +319,7 @@ function evaluateCapacity(cap, nowMs, prevHistory, productionRoute, lastAlerts) 
         a.rule_id === "pipeline_stage_failed" && pipelineKey(a.target_id) === key && a.fingerprint === entry.fingerprint);
       if (prior) entry.legacy = { environment: prior.environment, execution_id: prior.execution_id ?? "" };
       for (const pipe of pipelines) {
-        if (pipelineKey(pipe.pipeline_id) !== key) continue;
+        if (!scalar(pipe.pipeline_id) || pipelineKey(pipe.pipeline_id) !== key) continue;
         const env = production(pipe.environment) ? "prod" : pipe.environment;
         const before = entry.legacy?.environment;
         if (before && (production(before) ? "prod" : before) !== env) continue;
@@ -419,6 +421,21 @@ function profileField(field) {
 
 const scalar = (value) => value === null || typeof value !== "object";
 
+// JSON.parse aceita profundidades que JSON.stringify não consegue percorrer.
+// Copie só os ramos afetados e nunca grave a cópia reduzida sobre o original.
+function boundedState(value, depth = 0) {
+  if (scalar(value)) return value;
+  if (depth === 256) return null;
+  let copy = value;
+  for (const key of Object.keys(value)) {
+    const child = boundedState(value[key], depth + 1);
+    if (child === value[key]) continue;
+    if (copy === value) copy = Array.isArray(value) ? [...value] : { ...value };
+    copy[key] = child;
+  }
+  return copy;
+}
+
 function fields(entry, keys) {
   return Object.fromEntries(keys.filter((key) => Object.hasOwn(entry, key)).map((key) => [key, entry[key]]));
 }
@@ -451,22 +468,37 @@ function checkedState(data, invalid, now, observed) {
           return false;
         }
         if (key === "targets") {
-          const bad = ["id", "cycle", "principal_docs_count"].find((field) => !scalar(item[field]));
-          if (bad || (item.blocked_since && !timestamp(item.blocked_since))) {
-            invalid(location, bad ?? "blocked_since");
+          if (!scalar(item.id) || (item.blocked_since && !timestamp(item.blocked_since))) {
+            invalid(location, !scalar(item.id) ? "id" : "blocked_since");
             return false;
+          }
+          for (const field of ["cycle", "principal_docs_count"]) {
+            if (!scalar(item[field])) invalid(location + "." + field);
           }
           const deps = item.dependencies != null && !Array.isArray(item.dependencies);
           const free = item.free_since != null && !timestamp(item.free_since);
           if (deps || free) invalid(location, [deps, free]);
           return true;
         }
-        const bad = (key === "pools" && ["pool_id", "queue_size", "min_active_fronts", "active_fronts"].find((field) => !scalar(item[field]))) ||
-          ["blocked_since", "free_since"].find((field) => item[field] != null && !timestamp(item[field])) ||
-          ["dependencies", "auto_queue_assignees", "queue_items"].find((field) => item[field] != null && !Array.isArray(item[field])) ||
-          (item.queue_items && !item.queue_items.every(record) && "queue_items");
-        if (bad) invalid(location, bad);
-        return !bad;
+        const bad = [];
+        for (const field of ["blocked_since", "free_since"]) {
+          if (item[field] != null && !timestamp(item[field])) bad.push(field);
+        }
+        for (const field of ["dependencies", "auto_queue_assignees", "queue_items"]) {
+          if (item[field] != null && !Array.isArray(item[field])) bad.push(field);
+        }
+        if (Array.isArray(item.queue_items) && !item.queue_items.every(record)) bad.push("queue_items");
+        if (key === "pipelines") {
+          // O pipeline não depende dos campos de fila, mesmo se estiverem ilegíveis.
+          if (!scalar(item.pipeline_id) && typeof item.pipeline_id.toString !== "function") bad.push("pipeline_id");
+          for (const field of bad) invalid(location + "." + field);
+          return true;
+        }
+        for (const field of ["pool_id", "queue_size", "min_active_fronts", "active_fronts"]) {
+          if (!scalar(item[field])) bad.push(field);
+        }
+        if (bad.length) invalid(location, bad);
+        return !bad.length;
       });
     }
   }
@@ -477,7 +509,8 @@ function checkedState(data, invalid, now, observed) {
       ["emitted_at", "fingerprint", "scope", "count", "last_failed_at", "pending_since", "direct_notice",
         "direct_notice_at", "emissions", "acknowledgement", "legacy"];
     copy[key] = Object.fromEntries(Object.entries(data[key]).filter(([, entry]) => {
-      const valid = isoInstant(entry?.emitted_at) && Date.parse(entry.emitted_at) <= now + clockSkewMs && fingerprintOf(entry?.fingerprint);
+      const valid = isoInstant(entry?.emitted_at) && Date.parse(entry.emitted_at) <= now + clockSkewMs && fingerprintOf(entry?.fingerprint) &&
+        (key !== "capacity_alert_history" || entry.count == null || (Number.isSafeInteger(entry.count) && entry.count >= 0));
       if (!valid) invalid(key, "entry");
       return valid;
     }).map(([name, entry]) => [name, fields(entry, keys)]));
@@ -517,6 +550,25 @@ function checkedState(data, invalid, now, observed) {
   return copy;
 }
 
+export const sourceNames = ["cpu", "ram", "processes", "docker", "queue", "disk", "orca", "worktrees", "workers", "bots", "items", "automations", "reads"];
+const sourceCodes = new Set(["ETIMEDOUT", "ENOENT", "offline", "not_configured", "invalid_json", "read_failed",
+  "incomplete", "scope", "cursor", "bot_failed", "read_limit", "invalid_project", "container_limit", "inspect_failed", "remote",
+  "invalid_docker_host"]);
+
+export function safeSource(source) {
+  if (!record(source)) return undefined;
+  const safe = { status: ["ok", "partial", "timeout", "error", "unavailable"].includes(source.status) ? source.status : "unavailable" };
+  if (source.code === null || sourceCodes.has(source.code)) safe.code = source.code;
+  if (typeof source.consulted === "boolean") safe.consulted = source.consulted;
+  if (source.last_ok_at === null || isoInstant(source.last_ok_at)) safe.last_ok_at = source.last_ok_at;
+  for (const key of ["consecutive_failures", "limit_failures", "inspection_failures"]) {
+    if (Number.isSafeInteger(source[key]) && source[key] >= 0) safe[key] = source[key];
+  }
+  if (Array.isArray(source.rejected)) safe.rejected = source.rejected.filter((id) =>
+    typeof id === "string" && /^(?:organizations|org-\d+(?:-project-\d+)?)$/.test(id));
+  return safe;
+}
+
 export function sourceDegraded(name, source) {
   return source.status !== "ok" &&
     !(name === "docker" && source.status === "unavailable" && ["ENOENT", "offline", "remote"].includes(source.code)) &&
@@ -544,6 +596,10 @@ const itemKey = (bot, id) => JSON.stringify([bot, id]);
 
 function observedAlerts(observed, previous, now, invalid, idleHistory, recurring) {
   const { host, orca, limits, sources } = observed;
+  for (const [name, source] of Object.entries(sources)) {
+    if (!sourceNames.includes(name) || !record(source)) delete sources[name];
+    else sources[name] = safeSource(source);
+  }
   const alerts = [];
   function alert(rule_id, target_id, extra = {}, identity = []) {
     alerts.push({ domain: "observed", rule_id, target_id, autonomy_action: "notify_po_sm",
@@ -557,6 +613,7 @@ function observedAlerts(observed, previous, now, invalid, idleHistory, recurring
       invalid("observed.sources", "entry");
       last = undefined;
     }
+    if (last) last = safeSource(last);
     const source = sources[name];
     if (!source) {
       if (last) sources[name] = { ...last, consulted: false };
@@ -664,19 +721,27 @@ function observedAlerts(observed, previous, now, invalid, idleHistory, recurring
   const cached = new Map();
   if (automations?.status !== "ok" && expires > now && expires <= now + 3600000 + clockSkewMs &&
       Array.isArray(previous?.orca?.waiting_items)) {
-    for (const row of previous.orca.waiting_items) {
+    for (const [index, row] of previous.orca.waiting_items.entries()) {
+      if (row?.wakes_at != null && !Number.isSafeInteger(row.wakes_at)) {
+        invalid(`observed.orca.waiting_items[${index}].wakes_at`);
+        continue;
+      }
       if (!row?.wakes_at && !row?.recurring) continue;
       const bot = botIdentity(row.bot);
       cached.set(itemKey(orca[botAliases]?.get(bot) ?? bot, row.id), row);
     }
   }
-  for (const item of orca.waiting_items ?? []) {
+  for (const [index, item] of (orca.waiting_items ?? []).entries()) {
+    if (item.wakes_at != null && !Number.isSafeInteger(item.wakes_at)) {
+      invalid(`observed.orca.waiting_items[${index}].wakes_at`);
+      delete item.wakes_at;
+    }
     const key = itemKey(item.bot, item.id);
     const prior = cached.get(key);
     if (prior && Array.isArray(item.automation_refs) && item.automation_refs.length &&
         (prior.automation_refs === undefined || (Array.isArray(prior.automation_refs) && prior.automation_refs.length &&
           prior.automation_refs.every((ref) => fingerprintOf(ref) && item.automation_refs.includes(ref))))) {
-      const until = Math.max(prior.wakes_at ?? 0, prior.recurring ? recurring[key] + 86400000 : 0);
+      const until = Math.max(prior.wakes_at ?? 0, prior.recurring && Number.isSafeInteger(recurring[key]) ? recurring[key] + dayMs : 0);
       if (until > now) item.wakes_at = Math.max(item.wakes_at ?? 0, Math.min(until, expires));
     }
     if (item.recurring) {
@@ -715,21 +780,20 @@ function historyKey(a) {
 }
 const dailyDocker = (key) => key.startsWith("collector_degraded/docker/") || key === "containers_stopped/docker" ||
   key.startsWith("container_restart/") || key.startsWith("container_unlimited/") || key.startsWith("container_risk/");
-const owners = new Set(["PM Global", "Tech Lead", "Scrum Master", "PO + Scrum Master", "Scrum Master + PO", "Tech Lead + PO"]);
+const cleanText = (value) => value.replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, "");
 
 function filterAlert(a) {
-  if (!owners.has(a.owner) && !(typeof a.owner === "string" && /^[\w:.-]{1,256}$/.test(a.owner))) delete a.owner;
+  if (typeof a.owner === "string") a.owner = cleanText(a.owner);
+  else delete a.owner;
   if (a.rule_id === "invalid_profile") a.target_id = profileField(a.target_id);
   else if (a.rule_id === "pipeline_stage_failed") a.target_id = pipelineLabel(a.target_id);
-  else if (a.target_id != null && !identifier(a.target_id)) {
-    const project = a.rule_id === "disk_low" && typeof a.target_id === "string" &&
-      /^[\p{L}\p{M}\d_. ()&+-][\p{L}\p{M}\d_./ ()&+-]*$/u.test(a.target_id) && !/(^|\/)\.{1,2}\//.test(a.target_id);
-    const hold = ["hold_expired", "hold_recovered"].includes(a.rule_id) && /^[\w:.-]+\/[\w:.-]+$/.test(a.target_id);
-    const name = a.domain !== "observed" && typeof a.target_id === "string" && a.target_id.trim() &&
-      !/^(?:[a-z]:|\.{0,2})\//i.test(a.target_id.trim()) && /^[\p{L}\p{M}\p{N}\p{Pd} ._:/#()&+',]{1,256}$/u.test(a.target_id);
-    if (!project && !hold && !name) a.target_id = a.domain === "observed" ? null : sha256(a.target_id);
-  }
-  if (a.reanchor_head != null && !identifier(a.reanchor_head)) delete a.reanchor_head;
+  else if (typeof a.target_id === "string") a.target_id = cleanText(a.target_id);
+  else if (a.target_id != null && !Number.isSafeInteger(a.target_id)) a.target_id = null;
+  if (typeof a.reanchor_head === "string") {
+    a.reanchor_head = cleanText(a.reanchor_head);
+    if (path.win32.isAbsolute(a.reanchor_head.trim())) delete a.reanchor_head;
+  } else if (a.reanchor_head != null && !identifier(a.reanchor_head)) delete a.reanchor_head;
+  if (!Number.isSafeInteger(a.consecutive_count)) delete a.consecutive_count;
   // Nunca ofereça ao p02 um caminho truncado ou alterado pelo filtro.
   if (Object.hasOwn(a, "path") && (typeof a.path !== "string" || a.path.length > 4096 ||
       /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(a.path))) a.path = null;
@@ -798,13 +862,26 @@ function compact({ collected_at, host, orca }) {
     queue_wait_minutes, heavy_observed, containers_running, workers_active: orca.workers_active };
 }
 
+function unavailableState(file) {
+  try {
+    const info = statSync(file, { throwIfNoEntry: false });
+    if (info) return info.isDirectory();
+    // No POSIX a troca atômica pode substituir um link de arquivo sem destino.
+    if (process.platform === "win32" && lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) return true;
+    for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
+      const parent = statSync(dir, { throwIfNoEntry: false });
+      if (parent) return !parent.isDirectory();
+      if (dir === path.dirname(dir) || lstatSync(dir, { throwIfNoEntry: false })) return true;
+    }
+  } catch { return true; }
+}
+
 export function runWatchdog({
   stateFile = null, snapshot = null, observed = null, profile, profileError, cooldownMinutes = 60,
   now = observed?.collected_at ?? new Date().toISOString(), dryRun = false, stateConflict = false,
 } = {}) {
   const absState = stateFile && !(dryRun && snapshot != null) ? path.resolve(stateFile) : null;
-  const info = absState && statSync(absState, { throwIfNoEntry: false });
-  const directory = Boolean(absState && (info ? info.isDirectory() : lstatSync(absState, { throwIfNoEntry: false })?.isSymbolicLink()));
+  const directory = Boolean(absState && unavailableState(absState));
   dryRun ||= stateConflict || directory;
   const nowMs = parseMs(now);
   const issues = new Map();
@@ -819,7 +896,7 @@ export function runWatchdog({
   const productionRoute = profile !== undefined && !issues.size && !Object.hasOwn(profile, "needs_you_spoc")
     ? { owner: "PO", autonomy_action: "notify_po" }
     : { owner: "PM Global", autonomy_action: "notify_pm_global", recipients: ["PM Global", "SRE"] };
-  const persist = !dryRun && absState !== null;
+  let persist = !dryRun && absState !== null;
   const evaluate = () => {
     let data;
     let corrupt = directory;
@@ -834,14 +911,20 @@ export function runWatchdog({
     }
     const invalidRecords = [];
     let invalidCount = 0;
-    const corruption = createHash("sha256").update(JSON.stringify(["state_corrupt", directory]));
+    const corruption = new Set();
     const invalid = (location, cause) => {
       corrupt = true;
-      corruption.update(JSON.stringify([location, cause]));
+      corruption.add(JSON.stringify([location.replace(/\[\d+\]/g, "[]"), cause]));
       invalidCount++;
       if (invalidRecords.length < invalidRecordLimit) invalidRecords.push(location);
     };
-    const state = checkedState(data, invalid, nowMs, observed);
+    const bounded = boundedState(data);
+    if (bounded !== data) {
+      invalid("state", "depth");
+      persist = false;
+      dryRun = true;
+    }
+    const state = checkedState(bounded, invalid, nowMs, observed);
     const idleHistory = observed && idleWorktreeHistory(state.idle_worktree_history, observed, nowMs, invalid);
     const recurring = { ...state.recurring_waits };
     const rawAlerts = [
@@ -859,7 +942,7 @@ export function runWatchdog({
     if (corrupt) rawAlerts.push({ domain: "watchdog", rule_id: "state_corrupt", target_id: "watchdog",
       ...(directory && { code: "state_is_directory" }),
       ...(invalidCount && { invalid_records: invalidRecords, count: invalidCount }),
-      autonomy_action: "notify_po_sm", fingerprint: corruption.digest("hex") });
+      autonomy_action: "notify_po_sm", fingerprint: sha256(["state_corrupt", directory, [...corruption].sort()]) });
 
     const alerts = [];
     const suppressed = [];
@@ -868,7 +951,7 @@ export function runWatchdog({
       const key = causeKey(oldKey, prev.fingerprint);
       const rule = key.split("/", 1)[0];
       if (rule === "invalid_profile") {
-        if (nowMs - Date.parse(prev.emitted_at) < dayMs) nextHistory[key] = prev;
+        if ((profile === undefined || issues.size) && nowMs - Date.parse(prev.emitted_at) < cooldownMinutes * 60000) nextHistory[key] = prev;
       } else if (dailyDocker(key)) {
         // Só uma leitura completa pode confirmar que a condição do Docker desapareceu.
         const id = key.slice(rule.length + 1);
