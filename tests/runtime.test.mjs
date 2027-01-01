@@ -784,7 +784,7 @@ test("watchdog: fluxo, higiene, capacidade/pipeline e cooldown em dry-run", () =
     writeFileSync(stateFile, JSON.stringify(legacy));
     const agency = path.join(dir, "agency.json");
     writeFileSync(agency, JSON.stringify(profile));
-    runCli(2, "watchdog", "--profile", agency, "--state-file", agency);
+    assert.equal(runCli(3, "watchdog", "--profile", agency, "--state-file", agency).alerts[0].rule_id, "invalid_profile");
     const args = ["watchdog", "--profile", agency, "--state-file", stateFile, "--now", "2026-12-30T12:06:00Z"];
     runCli(0, ...args);
     const migrated = JSON.parse(readFileSync(stateFile, "utf8"));
