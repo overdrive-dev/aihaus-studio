@@ -24,7 +24,7 @@ import { checkSpec } from "./spec-check.mjs";
 import { resolveModel, validateModelHierarchy } from "./runtime/model-resolver.mjs";
 import { validateObservabilityConfig } from "./runtime/observability.mjs";
 import { scanMemory } from "./runtime/memory-prune.mjs";
-import { checkWorktreeCapacity, runWatchdog } from "./runtime/watchdog.mjs";
+import { acknowledgeProduction, checkWorktreeCapacity, runWatchdog } from "./runtime/watchdog.mjs";
 import { collectTelemetry, profileProjects } from "./runtime/telemetry.mjs";
 import { optimizerReport } from "./runtime/optimizer-report.mjs";
 import { checkHostCapacity, hostLimits } from "./runtime/host-limits.mjs";
@@ -104,6 +104,25 @@ function hostOptions(flags, profile = readProjectConfig(flags.profile, "--profil
   const stateFile = path.resolve(path.dirname(flags.profile), limits.state_file);
   if (stateFile === path.resolve(flags.profile)) throw new Error("state_file deve ser separado do perfil.");
   return { stateFile, limits, projects: profileProjects(profile).projects };
+}
+
+// Só o Vigia periódico pode prosseguir sem perfil. As guardas continuam estritas.
+function watchdogProfile(file, watchdogFile) {
+  if (typeof file !== "string" || !file.trim()) throw new Error("Uso: --profile <perfil.json>");
+  let profile;
+  try { profile = readGraph(file); } catch { /* sinalize sem expor o arquivo */ }
+  if (!profile || typeof profile !== "object" || Array.isArray(profile)) return { profile: {}, profileError: "profile" };
+  try {
+    const limits = hostLimits(profile);
+    if (profile.host_limits?.state_file !== undefined) {
+      const queue = path.resolve(path.dirname(file), limits.state_file);
+      if ([file, watchdogFile].some((target) => path.relative(queue, target) === "")) throw new Error();
+    }
+  } catch {
+    delete profile.host_limits;
+    return { profile, profileError: "host_limits" };
+  }
+  return { profile };
 }
 
 function reportDestination(out, inputs) {
@@ -576,30 +595,40 @@ export async function main(argv) {
     }
 
     if (cmd === "watchdog") {
+      if (flags.ack !== undefined) {
+        if (subcmd || Object.keys(flags).some((key) => !["ack", "emitted-at", "by", "state-file"].includes(key))) {
+          throw new Error("Use --ack separadamente da rodada do Vigia.");
+        }
+        print(acknowledgeProduction(flags["state-file"], flags.ack, flags["emitted-at"], flags.by));
+        return 0;
+      }
       const options = ["worktree", "repo", "config", "profile", "reserve", "precheck", "input", "state-file", "cooldown-minutes", "now", "dry-run", "hygiene", "collect", "collect-input"];
       const unknown = Object.keys(flags).find((key) => !options.includes(key));
       if (subcmd || unknown !== undefined) throw new Error(`Opção desconhecida do watchdog: ${subcmd ?? "--" + unknown}`);
-      let observed, profile;
+      let observed, profile, profileError;
       if (flags["collect-input"] !== undefined && !flags.collect) throw new Error("--collect-input exige --collect.");
       if (flags.collect) {
         if (["worktree", "repo", "config", "reserve", "input", "hygiene"].some((key) => flags[key] !== undefined) ||
             typeof flags["state-file"] !== "string" || !flags["state-file"].trim()) {
           throw new Error("Uso: watchdog --collect --profile <perfil.json> --state-file <estado.json> [--collect-input <bruto.json>]");
         }
-        profile = readProjectConfig(flags.profile, "--profile");
-        const { stateFile } = hostOptions(flags, profile);
+        ({ profile, profileError } = watchdogProfile(flags.profile, flags["state-file"]));
+        const fallback = profileError && path.resolve(path.dirname(flags.profile), hostLimits().state_file);
+        const stateFile = fallback && [flags.profile, flags["state-file"]].some((file) => path.relative(fallback, file) === "")
+          ? null : hostOptions(flags, profile).stateFile;
         const input = flags["collect-input"] === undefined ? undefined : readProjectConfig(flags["collect-input"], "--collect-input");
         if (input !== undefined && (!input || typeof input !== "object" || Array.isArray(input))) throw new Error("--collect-input inválido.");
         const files = [flags.profile, stateFile, flags["state-file"], flags["collect-input"]].filter(Boolean)
           .map((file) => process.platform === "win32" ? path.resolve(file).toLowerCase() : path.resolve(file));
         if (new Set(files).size !== files.length) throw new Error("Use arquivos separados para perfil, estados e coleta.");
         if (flags.now && !Number.isFinite(Date.parse(flags.now))) throw new Error("--now inválido.");
-        observed = collectTelemetry({ profile, stateFile, watchdogFile: flags["state-file"], input, dryRun: Boolean(flags["dry-run"]),
+        // Uma fila encontrada pelo caminho padrão pode pertencer a outro perfil.
+        observed = collectTelemetry({ profile, stateFile, watchdogFile: flags["state-file"], input, dryRun: Boolean(flags["dry-run"] || profileError),
           now: flags.now ? () => Date.parse(flags.now) : Date.now });
       } else if (flags.profile !== undefined && typeof flags["state-file"] === "string" &&
                  ["worktree", "repo", "config", "reserve"].every((key) => flags[key] === undefined)) {
         // O Vigia do projeto usa o perfil só para encaminhamento, sem coletar o host.
-        profile = readProjectConfig(flags.profile, "--profile");
+        ({ profile, profileError } = watchdogProfile(flags.profile, flags["state-file"]));
         if (!flags["state-file"].trim() || path.relative(flags.profile, flags["state-file"]) === "") {
           throw new Error("Use arquivos separados para perfil e estado do Vigia.");
         }
@@ -622,7 +651,7 @@ export async function main(argv) {
       const snapshot = flags.input ? readGraph(flags.input) : null;
       const res = runWatchdog({
         stateFile: flags["state-file"] || null,
-        snapshot, observed, profile,
+        snapshot, observed, profile, profileError,
         cooldownMinutes: flags["cooldown-minutes"] ? Number(flags["cooldown-minutes"]) : 60,
         now: flags.now || observed?.collected_at || new Date().toISOString(),
         dryRun: Boolean(flags["dry-run"]),
@@ -763,6 +792,7 @@ export async function main(argv) {
         "optimizer-report --profile <perfil.json> --state-file <estado.json> [--spec-dir <dir>] [--out <novo.json>] [--summary]",
         "watchdog (--state-file <file.json> [--profile <perfil.json>] | --input <snapshot.json>) [--dry-run] [--cooldown-minutes 60] [--precheck]",
         "watchdog --collect --profile <perfil.json> --state-file <estado.json> [--collect-input <bruto.json>] [--dry-run] [--precheck]",
+        "watchdog --ack <fingerprint> --emitted-at <ISO> --by pm_global --state-file <estado.json>",
         "watchdog --worktree <diretório existente> [--repo <repo>] [--config <project-config.json>] [--profile <perfil.json> [--reserve worker]]",
         "heavy-run --profile <perfil.json> --command <comando> [--config <ficha>] [--wait-minutes 120] [--priority card-dev|card-return|dev-int|staging|prod] [--memory-mb 1024] [--container]",
         "hold --profile <perfil.json> --operation <set|wait|recheck|release|status> [--reason <motivo>] [--id <id>] [--session <sessão>] [--task <tarefa>] [--expires-minutes 120] [--kind heavy|small|worker] [--scope all|heavy|worker] [--metric cpu|ram] [--worktree <dir>] [--repo <repo>] [--config <ficha>]",

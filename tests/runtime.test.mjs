@@ -771,6 +771,7 @@ test("watchdog: fluxo, higiene, capacidade/pipeline e cooldown em dry-run", () =
     const legacy = JSON.parse(readFileSync(stateFile, "utf8"));
     const old = legacy.last_alerts.find((a) => a.rule_id === "pipeline_stage_failed");
     delete old.environment;
+    delete old.recipients;
     old.owner = "Titular (Needs you)";
     old.autonomy_action = "escalate_needs_you";
     writeFileSync(stateFile, JSON.stringify(legacy), "utf8");
@@ -789,12 +790,13 @@ test("watchdog: fluxo, higiene, capacidade/pipeline e cooldown em dry-run", () =
     const migrated = JSON.parse(readFileSync(stateFile, "utf8"));
     assert.equal(migrated.observed, undefined);
     assert.deepEqual(migrated.last_alerts.find((a) => a.rule_id === "pipeline_stage_failed"),
-      { ...old, environment: "prod", owner: "PM Global", autonomy_action: "notify_pm_global" });
+      { ...old, environment: "prod", owner: "PM Global", autonomy_action: "notify_pm_global", recipients: ["PM Global", "SRE"] });
     for (const [config, owner, autonomy_action] of [[{}, "PO", "notify_po"], [profile, "PM Global", "notify_pm_global"]]) {
       writeFileSync(agency, JSON.stringify(config));
       runCli(0, ...args);
       const pending = JSON.parse(readFileSync(stateFile, "utf8")).last_alerts.filter((a) => a.rule_id === "pipeline_stage_failed");
-      assert.deepEqual(pending, [{ ...old, environment: "prod", owner, autonomy_action }]);
+      assert.deepEqual(pending, [{ ...old, environment: "prod", owner, autonomy_action,
+        ...(owner === "PM Global" && { recipients: ["PM Global", "SRE"] }) }]);
     }
     writeFileSync(stateFile, JSON.stringify(snap));
     const result = runCli(0, ...args, "--precheck");
@@ -837,7 +839,7 @@ test("watchdog: precheck acorda com perfil inválido e mantém produção visív
   writeFileSync(state, JSON.stringify({ capacity_watch: { pipelines: [pipeline] } }));
   const host = runCli(0, "watchdog", "--collect", "--profile", agency, "--state-file", state, "--precheck",
     "--collect-input", path.join(STUDIO_ROOT, "tests/fixtures/orca/clean.json"));
-  assert.deepEqual(host.alerts.map((a) => a.rule_id), ["invalid_profile", "pipeline_stage_failed"]);
+  assert.deepEqual(host.alerts.map((a) => a.rule_id), ["pipeline_stage_failed", "invalid_profile"]);
 });
 
 for (const reviewLevel of ["quick_path", "single_reviewer", "tribunal_3_3"]) {

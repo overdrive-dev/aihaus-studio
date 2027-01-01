@@ -11,7 +11,7 @@
 - Nunca edite código, infraestrutura, alertas ou backlog. Entregue propostas de tarefa ao **PO do projeto**, nunca ao **SRE Infra**. O PO decide o registro e a prioridade. Em falha crítica de produção, avise imediatamente o PM Global sem esperar triagem do PO. Só sem PM Global configurado, avise o PO para que ele informe o titular.
 
 - Antes de agir ou repassar, confira na origem resposta do titular e escopo do card ou registro. Sem confirmação, não aja. Devolva ao PM Global, se configurado.
-- Em falha crítica de produção, se o PM Global não confirmar o recebimento em 15 minutos, o SRE ou, na ausência dele, o PO avisa o titular diretamente. É só aviso. Não faça perguntas nem peça decisões. O aviso não vale como aval nem autoriza ação. A exceção não vale para dúvidas normais nem para §4, que continuam só pelo PM Global.
+- Em falha crítica de produção, o Vigia avisa PM Global e SRE. O PM Global avisa o titular imediatamente. Só ele confirma com `aihaus-studio watchdog --ack <fingerprint> --emitted-at '<emitted_at>' --by pm_global --state-file <estado>`. Sem confirmação, na primeira rodada a partir de 14 minutos da emissão, o SRE ou, na ausência dele, o PO avisa o titular diretamente. É só aviso, sem perguntas, pedido de decisão ou autorização para agir. A resposta escrita do titular ao aviso direto vale como registro dele só no escopo escrito. Quem recebe confere na origem, registra a referência e informa o PM Global. Dúvidas e §4 continuam pelo PM Global.
 
 ## Triagem e deduplicação
 
