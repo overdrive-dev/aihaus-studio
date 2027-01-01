@@ -41,7 +41,10 @@ async function localServer(t, file, mode) {
     return true;
   });
   const server = startServer({ graphPath: file, mode, port: 0 });
-  t.after(() => server.close());
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
   await once(server, "listening");
   output.mock.restore();
   const { address, port } = server.address();
@@ -128,6 +131,20 @@ test("servidor: recusa Host e Content-Type repetidos, mesmo quando o primeiro é
     assert.equal(res.status, status, res.text);
     assert.equal(existsSync(file), false);
   }
+});
+
+test("servidor: fim do teste encerra conexão com requisição pendente", { timeout: 10000 }, async (t) => {
+  let socket;
+  await t.test("requisição incompleta", async (sub) => {
+    const { server, port } = await localServer(sub, outputFixture(sub).file);
+    const client = connect(port, "127.0.0.1");
+    t.after(() => client.destroy());
+    const pending = once(server, "request");
+    client.write("POST /api/save HTTP/1.1\r\nHost: localhost:" + port + "\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{");
+    const [req] = await pending;
+    socket = req.socket;
+  });
+  assert.ok(socket.destroyed);
 });
 
 test("servidor: entrega a recusa com corpo grande mesmo com Connection close", { timeout: 10000 }, async (t) => {
