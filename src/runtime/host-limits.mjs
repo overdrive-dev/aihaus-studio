@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { preferenceMs, refreshPreference, testQueue, withQueueState } from "./gates.mjs";
+import { preferenceMs, refreshPreference, refreshReservations, reviewerReserveMs, testQueue, withQueueState } from "./gates.mjs";
 import { checkResources, ramThresholds, recheckHolds, refreshHolds, trackRam } from "./holds.mjs";
 import { readJson } from "./state-file.mjs";
 import { checkWorktreeCapacity } from "./watchdog.mjs";
@@ -17,20 +17,22 @@ function availableMac(run) {
 }
 
 export function sampleHost({ system = os, platform = process.platform, run = execFileSync, now = Date.now } = {}) {
-  let ram = null;
+  const at = now();
+  let ram = null, total_bytes;
   let cpu = null;
   try {
     const total = system.totalmem();
     const free = platform === "darwin" ? availableMac(run) : system.freemem();
     if (Number.isFinite(total) && total > 0 && Number.isFinite(free) && free >= 0 && free <= total) {
       ram = 100 * (total - free) / total;
+      total_bytes = total;
     }
   } catch { /* RAM indisponível */ }
   try {
     const counters = system.cpus().map(({ times: t }) => [t.user, t.nice, t.sys, t.idle, t.irq]);
     if (counters.length && counters.every((row) => row.every((n) => Number.isFinite(n) && n >= 0))) cpu = counters;
   } catch { /* CPU indisponível */ }
-  return { at: now(), cpu, ram };
+  return { at, cpu, ram, total_bytes };
 }
 
 export function cpuDelta(first, last) {
@@ -128,7 +130,8 @@ function testHasPreference(state, now, limits, running) {
   const until = state.worker_preference?.until ?? -Infinity;
   if (now < until) return true;
   // Não gaste a única janela de um pedido enquanto a vaga está ocupada.
-  if (running) return false;
+  if (running) return state.jobs.some((j) => j.lane === "heavy" && j.status === "queued" && !j.small &&
+    (j.deadline === undefined || j.deadline >= now));
   if (now < Math.max(until, state.last_test_end ?? -Infinity) + preferenceMs) return false;
   let oldest;
   for (const job of state.jobs) {
@@ -143,7 +146,19 @@ function testHasPreference(state, now, limits, running) {
   return true;
 }
 
+function remainingRam(job, current) {
+  if (!job.small || !Number.isSafeInteger(job.memory_mb) || job.memory_mb <= 0) return 0;
+  const total = current.total_bytes;
+  if (!Number.isFinite(total) || total <= 0) return Infinity;
+  // Só uma leitura simultânea da árvore pode abater uso. O pico final e a variação do host não servem.
+  const measured = current.test_memory;
+  const used = measured && Number.isSafeInteger(job.seq) && measured.seq === job.seq && measured.at === current.at &&
+    Number.isSafeInteger(measured.bytes) && measured.bytes > 0 && measured.bytes <= total * current.ram / 100 ? measured.bytes : 0;
+  return 100 * Math.max(0, job.memory_mb * 1024 ** 2 - used) / total;
+}
+
 export function admitHost(state, now, { limits, current, resources, kind = "heavy", reserve: request, small = false, working, recheck, repo, createCapacity }) {
+  refreshReservations(state, now);
   const running = state.jobs.filter((j) => j.lane === "heavy" && j.status === "running");
   const workers = state.workers ?? [];
   const counts = { heavy: running.length, worker: workers.length };
@@ -171,20 +186,25 @@ export function admitHost(state, now, { limits, current, resources, kind = "heav
   if (kind === "worker") {
     if (running.length && !reviewing) return deny("test_running");
     if (testHasPreference(state, now, limits, running.length)) return deny("test_waiting");
-    if (reviewing && workers.some((w) => w.kind === "reviewer")) return deny("reviewer_reserved");
+    if (reviewing && (workers.some((w) => w.kind === "reviewer") ||
+      (current.at < state.last_reviewer_end && state.last_reviewer_end <= now))) return deny("reviewer_reserved");
   }
   const max = kind === "heavy" ? limits.max_heavy_tests : limits.max_workers;
   if (max !== null && counts[kind] >= max) return deny("count_limit");
   if (capacity === "unmeasured" && running.length + workers.length) return deny("unmeasured_serial");
-  const recent = [...running, ...workers].map((j) => j.reserve).filter((r) => r && Date.parse(r.expires_at) > now);
+  const recent = [...running, ...workers].map((j) => j.reserve).filter(Boolean);
   const reserved = (key) => recent.reduce((sum, r) => sum + r[key], 0);
   if (cpu !== null && cpu + reserved("cpu") > limits.max_cpu_percent) return deny("capacity_high", { metric: "cpu" });
   const projected = ram + reserved("ram");
-  if (reviewing && projected + limits.worker_cost.ram > limits.worker_ram_percent) {
-    return deny("ram_reservation", { metric: "ram", projected_ram_percent: projected + limits.worker_cost.ram });
+  if (reviewing) {
+    const growth = running.reduce((sum, job) => sum + remainingRam(job, current), 0);
+    if (!Number.isFinite(growth)) return deny("ram_unavailable", { metric: "ram" });
+    const projected_ram_percent = projected + limits.worker_cost.ram + growth;
+    if (projected_ram_percent > limits.worker_ram_percent) return deny("ram_reservation", { metric: "ram", projected_ram_percent });
   }
   if (projected >= ramThresholds(limits)[type]) return deny("capacity_high", { metric: "ram" });
-  const expires_at = new Date(now + (limits.cpu_window_seconds + 30) * 1000).toISOString();
+  const duration = kind === "worker" && request === "reviewer" ? reviewerReserveMs : (limits.cpu_window_seconds + 30) * 1000;
+  const expires_at = new Date(now + duration).toISOString();
   const reserve = { ...limits[kind + "_cost"], expires_at };
   if (small) info.heavy_blocked = projected >= limits.max_ram_percent ||
     holds.some((h) => h.status === "active" && h.ram_since && Object.hasOwn(h.ram_since, "heavy"));

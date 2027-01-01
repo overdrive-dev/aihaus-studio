@@ -575,7 +575,8 @@ function assertContainerCleanup(text) {
   assert.match(text, /Preserve .*outras frentes.*outros cards.*origem incerta.*Nunca inicie, pare ou reinicie o daemon compartilhado/);
 }
 
-const workerWindow = "Trabalho leve começa abaixo de 90% de RAM. Com teste em execução, só entra revisor em modo somente leitura, com uma reserva vigente por vez no host. A RAM medida mais as reservas vigentes e o custo do revisor (4 pontos) não pode passar de 90%. Sem teste em execução, a guarda dá preferência ao pedido mais antigo que espera há pelo menos 30 min, ainda não teve janela e dispõe de mais 30 min de prazo ou não tem prazo registrado. A janela impede novos despachos, inclusive de revisores, por 30 min a partir da concessão e termina antes se o pedido sair da fila. A próxima concessão espera pelo menos 30 min após o fim da janela ou do último teste pesado, o que ocorrer por último. O fim de um teste pequeno não reinicia esse intervalo.";
+const reviewLoad = "Simulação, prova de corrida ou script de medição acima de 1 min ou 200 MB exige `heavy-run`. Senão, um processo por vez.";
+const workerWindow = "Trabalho leve começa abaixo de 90% de RAM. Com teste em execução, só entra revisor em modo somente leitura, com uma reserva de 240 s por vez no host e nova leitura após o vencimento. Se houver pesado com prazo vigente ou sem prazo na fila, o revisor aguarda imediatamente, sem consumir a janela de preferência. A RAM medida mais as reservas vigentes, o custo do revisor (4 pontos) e o crescimento possível do teste pequeno não pode passar de 90%. Conte toda a memória declarada do pequeno, descontando só o uso medido da árvore na mesma amostra. Sem teste em execução, a guarda dá preferência ao pedido mais antigo que espera há pelo menos 30 min, ainda não teve janela e dispõe de mais 30 min de prazo ou não tem prazo registrado. A janela impede novos despachos, inclusive de revisores, por 30 min a partir da concessão e termina antes se o pedido sair da fila. A próxima concessão espera pelo menos 30 min após o fim da janela ou do último teste pesado, o que ocorrer por último. O fim de um teste pequeno não reinicia esse intervalo.";
 const frozenWorktree = "Não altere a worktree com teste na fila ou em execução. O Dev não puxa outro card por conta própria. Enquanto um card espera, o PO, o Scrum Master ou o Tech Lead despacha o próximo card liberado em outra worktree, com reserva própria, para adiantar código e revisão estática até ficar pronto para teste. Respeite a ordem de merge e nunca pule testes nem revisão independente. O PO define a ordem dos cards. Quem despacha registra o worker no card antes de iniciá-lo.";
 const safeCleanup = "Antes do `p02`, confirme que cada commit da worktree está em branch local ou referência remota. Em repositórios Git dentro de pastas ignoradas, exija todos os commits publicados, árvore limpa e nenhum stash. Sem confirmação, preserve a pasta.";
 const returnPriority = "Reserve a prioridade máxima de correção e `--priority card-return` só para cards devolvidos por teste ou revisão, com a referência da devolução. Corrija em paralelo com quem já edita código. Na fila de testes, o retorno pode trocar de posição uma vez com o `card-dev` comum elegível mais antigo do mesmo projeto, respeitando as prioridades de integração e produção. Repita o ciclo até zerar as filas.";
@@ -674,6 +675,13 @@ for (const [version, compile] of [
     assert.match(policy, /heavy-run .*Aguarde em segundo plano, com o turno aberto\. A espera padrão na fila é de 120 min\./);
     assert.ok(policy.includes('Use `--reserve reviewer` só para revisão somente leitura e `--reserve worker` nos demais casos.'));
     assert.ok(policy.includes("Se o revisor precisar testar, use a fila `heavy-run`."));
+    assert.ok(policy.includes(reviewLoad));
+    for (const role of ["reviewer", "qa", "cybersec", "auditor_infra"]) {
+      const contract = files[`core/roles/${role}.md`];
+      if (!contract && version !== "v8" && role !== "reviewer") continue;
+      assert.ok(contract.includes(reviewLoad), role);
+      assert.ok(estimateTokens(contract) <= 500, role);
+    }
     assert.match(files["core/workflows/worktree.md"], /--reserve reviewer` só para revisão somente leitura.*heavy-run/);
     for (const text of [pipeline, files["core/workflows/p02.md"]]) {
       assert.match(text, /Logo após cada merge e cada rodada encerrada de revisores/);
@@ -744,7 +752,8 @@ test("pipeline: o guia mantém as etapas e a limpeza segura", () => {
   assert.match(flow, /Rode builds, suítes e containers um por vez.*heavy-run/);
   assert.ok(flow.includes(frozenWorktree));
   assert.ok(guide.includes('Use `--reserve reviewer` só para revisão somente leitura e `--reserve worker` nos demais casos.'));
-  assert.match(guide, /reviewer_reserved.*ram_reservation.*test_waiting/);
+  assert.ok(guide.includes(reviewLoad));
+  assert.match(guide, /reviewer_reserved.*240 s.*ram_reservation.*test_waiting/);
   assert.ok(guide.includes("Para instalar dependências, rodar build ou executar qualquer teste, confira a própria worktree antes de cada operação, omitindo `--repo` para testar só o disco."));
   assert.ok(flow.includes(returnPriority));
   assert.match(flow, /Logo após cada merge e cada rodada encerrada de revisores.*limpeza com p02/);
@@ -756,6 +765,7 @@ test("pipeline: PO e SRE reservam cada despacho e protegem os repositórios igno
     const template = readFileSync(path.join(STUDIO_ROOT, `setup/templates/souls/${name}.example.md`), "utf8");
     assert.ok(template.includes('Use `--reserve reviewer` só para revisão somente leitura e `--reserve worker` nos demais casos.'));
     assert.match(template, /--profile .*--reserve worker.*heavy-run.*--container/);
+    if (name === "sre-infra") assert.ok(template.includes("Para auditoria somente leitura sem testes, despache o Auditor com `--reserve reviewer`."));
     assert.match(template, /cada merge e rodada encerrada de revisores/);
     assert.ok(template.includes(safeCleanup));
     if (name === "po") assert.ok(template.includes("Use `--priority card-return` só para cards devolvidos por teste ou revisão, com a referência da devolução."));
