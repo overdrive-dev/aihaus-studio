@@ -284,8 +284,9 @@ function evaluateCapacity(cap, nowMs, prevHistory, productionRoute, lastAlerts) 
   const pipelines = cap?.pipelines ?? [];
   const scopeOf = (p) => sha256([p.pipeline_id, production(p.environment) ? "prod" : p.environment, p.stage]);
   const succeeded = new Set(pipelines.filter((p) => p.status === "Succeeded").map(scopeOf));
+  const current = new Set(pipelines.filter((p) => p.status === "Failed").map(scopeOf));
+  for (const scope of current) succeeded.delete(scope);
   const pending = new Map();
-  const current = new Set();
   const history = {};
   for (const [oldKey, saved] of Object.entries(prevHistory)) {
     if (!oldKey.startsWith(pipelineKey(""))) continue;
@@ -326,7 +327,6 @@ function evaluateCapacity(cap, nowMs, prevHistory, productionRoute, lastAlerts) 
       const prod = production(pipe.environment);
       const env = prod ? "prod" : pipe.environment;
       const scope = scopeOf(pipe);
-      current.add(scope);
       const identity = [pipe.pipeline_id, pipe.stage, pipe.execution_id ?? ""];
       // Preserve as impressões de produção já enviadas ao PM Global.
       const fp = sha256(prod ? identity : [...identity, env]);
@@ -399,7 +399,7 @@ function checkedState(data, invalid, now, observed) {
   for (const [block, keys] of Object.entries({
     flow_watch: ["targets"], hygiene_watch: ["tasks", "worktrees", "chats"], capacity_watch: ["pools", "pipelines"],
   })) {
-    if (!observed || data[block] === undefined) continue;
+    if (data[block] === undefined || (!observed && block !== "capacity_watch")) continue;
     if (!record(data[block])) { invalid(); delete copy[block]; continue; }
     copy[block] = { ...data[block] };
     for (const key of keys) {
@@ -494,14 +494,15 @@ function observedAlerts(observed, previous, now, invalid, idleHistory, recurring
       source.last_ok_at = ok && source.status !== "unavailable" ? observed.collected_at : last?.last_ok_at ?? null;
       source.consecutive_failures = ok ? 0 : (last?.consecutive_failures ?? 0) + 1;
       if (name === "docker") {
-        // Uma leitura parcial por outra causa não comprova recuperação.
+        // Com apenas o teto excedido, todo o lote selecionado foi inspecionado.
         const count = (key, active, wasActive) => {
           const previousCount = Number.isSafeInteger(last?.[key]) && last[key] >= 0 ? last[key] :
             wasActive ? last?.consecutive_failures ?? 0 : 0;
           return source.status === "ok" ? 0 : previousCount + Number(active);
         };
         source.limit_failures = count("limit_failures", limit, last?.code === "container_limit");
-        source.inspection_failures = count("inspection_failures", failed, last?.code !== "container_limit");
+        source.inspection_failures = source.code === "container_limit" ? 0 :
+          count("inspection_failures", failed, last?.code !== "container_limit");
         source.consecutive_failures = failed ? source.inspection_failures : limit ? source.limit_failures : 0;
       }
     }
@@ -606,8 +607,12 @@ function observedAlerts(observed, previous, now, invalid, idleHistory, recurring
 
 const once = (rule) => rule === "agent_failed" || rule === "decision_candidate";
 const containerRule = (rule) => ["container_restart", "container_unlimited", "container_risk"].includes(rule);
-// Conte separadamente reinício, CPU e memória. Uma melhora não rearma o aviso.
-const severity = (a) => (a.reasons ?? [a]).reduce((n, reason) => n + (reason.code === "memory_cpu" ? 2 : 1), 0);
+function containerReasons(a) {
+  return (Array.isArray(a.reasons) ? a.reasons : [a]).flatMap((reason) => {
+    if (reason?.code === "memory_cpu") return ["memory", "cpu"];
+    return ["always", "unless-stopped", "memory", "cpu"].includes(reason?.code) ? [reason.code] : [];
+  });
+}
 function historyKey(a) {
   if (containerRule(a.rule_id)) return "container_risk/" + a.target_id;
   const key = a.rule_id + "/" + a.target_id;
@@ -715,8 +720,13 @@ export function runWatchdog({
         const target = containerRule(rule) ? "container_risk/" + id : key;
         if (nowMs - Date.parse(prev?.emitted_at) < dayMs && (observed?.sources.docker?.status !== "ok" ||
             rawAlerts.some((a) => historyKey(a) === target))) {
-          nextHistory[target] = containerRule(rule) ? { ...prev, fingerprint: sha256(["container_risk", id]),
-            severity: prev.severity ?? (rule === "container_risk" ? 2 : 1) } : prev;
+          if (containerRule(rule)) {
+            // O histórico antigo só contava motivos. Recupere os avisos ainda disponíveis.
+            const notified = Array.isArray(prev.notified) ? prev.notified :
+              (Array.isArray(state.last_alerts) ? state.last_alerts : [])
+                .filter((a) => a?.target_id === id && containerRule(a.rule_id)).flatMap(containerReasons);
+            nextHistory[target] = { emitted_at: prev.emitted_at, fingerprint: sha256(["container_risk", id]), notified };
+          } else nextHistory[target] = prev;
         }
       } else if (once(rule) || ((observed || rule === "state_corrupt" || rule === "waiting_item") &&
           nowMs - Date.parse(prev?.emitted_at) < cooldownMinutes * 60000)) {
@@ -726,15 +736,17 @@ export function runWatchdog({
     for (const a of rawAlerts) {
       const key = historyKey(a);
       const prev = observed ? nextHistory[key] : state.alert_history?.[key];
-      const level = containerRule(a.rule_id) ? severity(a) : 0;
+      const reasons = containerRule(a.rule_id) ? containerReasons(a) : [];
+      const notified = prev?.notified ?? [];
       // As ociosas já foram filtradas por pasta. O cooldown do host ocultaria novas ocorrências.
-      if (a.rule_id !== "idle_worktrees" && prev?.fingerprint === a.fingerprint && (!level || level <= prev.severity) &&
+      if (a.rule_id !== "idle_worktrees" && prev?.fingerprint === a.fingerprint && reasons.every((reason) => notified.includes(reason)) &&
           (observed || nowMs - parseMs(prev.emitted_at) < cooldownMinutes * 60000)) {
         suppressed.push({ ...a, suppressed_by_cooldown: true });
         nextHistory[key] = prev;
       } else {
         alerts.push(a);
-        nextHistory[key] = { fingerprint: a.fingerprint, emitted_at: new Date(nowMs).toISOString(), ...(level && { severity: level }) };
+        nextHistory[key] = { fingerprint: a.fingerprint, emitted_at: new Date(nowMs).toISOString(),
+          ...(reasons.length && { notified: [...new Set([...notified, ...reasons])] }) };
       }
     }
     const capRes = evaluateCapacity(state.capacity_watch, nowMs, state.capacity_alert_history ?? {}, productionRoute, state.last_alerts);

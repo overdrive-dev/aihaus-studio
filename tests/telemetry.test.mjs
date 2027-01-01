@@ -111,6 +111,41 @@ function pipelineRounds(t, start = Date.now() - 60000) {
   return { stateFile, run, ack };
 }
 
+test("Vigia mantém a falha junto de sucesso da mesma etapa nas duas ordens a cada 5 ou 15 min", (t) => {
+  const success = { ...deployment, environment: "PRODUCTION", execution_id: "two", status: "Succeeded" };
+  for (const interval of [5, 15]) {
+    for (const list of [[deployment, success], [success, deployment]]) {
+      const { run } = pipelineRounds(t);
+      for (let min = 0; min <= 30; min += interval) {
+        const { alerts } = run(min, ...list);
+        assert.equal(alerts.length, Number(min % 15 === 0), String(min));
+        if (alerts.length) {
+          assert.equal(alerts[0].execution_id, deployment.execution_id);
+          assert.equal(Boolean(alerts[0].direct_notice), min > 0);
+        }
+      }
+      assert.equal(run(35, success).alert_count, 0);
+      assert.equal(run(40, deployment).alerts[0].direct_notice, undefined);
+    }
+  }
+  const { run } = pipelineRounds(t);
+  run(0, deployment);
+  run(5, success, { ...deployment, stage: "publish" }, { ...deployment, environment: "staging" });
+  assert.equal(run(15, deployment).alerts[0].direct_notice, undefined);
+});
+
+test("Vigia descarta pipelines fora de lista e itens nulos sem perder a falha válida", (t) => {
+  for (const collect of [false, true]) {
+    const { stateFile } = files(t);
+    const run = (min, pipelines) => runWatchdog({ stateFile, profile: pmProfile, now: iso(-min),
+      observed: collect ? observe(clean()) : undefined,
+      snapshot: { ...readJson(stateFile, {}), capacity_watch: { pipelines } } });
+    assert.deepEqual(rules(run(0, [null, deployment])), ["pipeline_stage_failed", "state_corrupt"]);
+    assert.equal(run(5, {}).alerts.some((a) => a.rule_id === "pipeline_stage_failed"), false);
+    assert.ok(run(15, [deployment, null]).alerts[0].direct_notice);
+  }
+});
+
 test("Vigia conserva o prazo por 105 min entre tentativas, lacunas e falhas", (t) => {
   const { run, stateFile } = pipelineRounds(t);
   for (let min = 0; min <= 105; min += 15) {
@@ -1591,7 +1626,7 @@ test("Vigia prioriza disco, agrupa por container e distingue teto de falha do Do
     ["disk_low", "pipeline_stage_failed", "worker_silent", "container_risk", "container_risk"]);
 });
 
-test("Vigia soma teto e inspeção em 20 rodadas alternadas ou com falha a cada três", (t) => {
+test("Vigia não soma falhas de inspeção isoladas em 20 rodadas com teto", (t) => {
   for (const interval of [2, 3]) {
     const { stateFile } = files(t);
     runWatchdog({ stateFile, observed: observe(clean()) });
@@ -1601,7 +1636,7 @@ test("Vigia soma teto e inspeção em 20 rodadas alternadas ou com falha a cada 
       observed.sources.docker = { status: "partial", code: i % interval ? "container_limit" : "inspect_failed" };
       for (const a of runWatchdog({ stateFile, observed }).alerts) alerts.push([i, a.code]);
     }
-    assert.deepEqual(alerts, [[interval === 2 ? 5 : 4, "container_limit"], [3 * interval, "inspect_failed"]]);
+    assert.deepEqual(alerts, [[interval === 2 ? 5 : 4, "container_limit"]]);
     runWatchdog({ stateFile, observed: collectTelemetry({ input: clean(), now: () => ago(-315) }) });
     const observed = collectTelemetry({ input: clean(), now: () => ago(-330) });
     observed.sources.docker = { status: "partial", code: "inspect_failed" };
@@ -1616,14 +1651,47 @@ test("Vigia conta o teto mesmo quando a terceira inspeção de 129 containers fa
   const input = dockerInput(Array(129).fill({}));
   const rows = input.docker_inspect.split("\n").reverse();
   const alerts = [];
-  for (let i = 1; i <= 9; i++) {
-    input.docker_inspect = rows.slice(0, i % 3 ? 128 : 127).join("\n");
+  for (let i = 1; i <= 12; i++) {
+    input.docker_inspect = rows.slice(0, i < 10 && i % 3 ? 128 : 127).join("\n");
     const observed = collectTelemetry({ input, now: () => ago(-15 * i) });
     for (const a of runWatchdog({ stateFile, observed }).alerts) alerts.push([i, a.code]);
+    if (i === 4) assert.equal(observed.sources.docker.inspection_failures, 0);
   }
-  assert.deepEqual(alerts, [[3, "container_limit"], [9, "inspect_failed"]]);
+  assert.deepEqual(alerts, [[3, "container_limit"], [11, "inspect_failed"]]);
   const { docker } = readJson(stateFile).observed.sources;
-  assert.deepEqual([docker.limit_failures, docker.inspection_failures], [9, 3]);
+  assert.deepEqual([docker.limit_failures, docker.inspection_failures], [12, 4]);
+});
+
+test("Vigia avisa motivo novo do mesmo container sem aumento da contagem", (t) => {
+  const { stateFile } = files(t);
+  const run = (min, row) => runWatchdog({ stateFile,
+    observed: collectTelemetry({ input: dockerInput([row]), now: () => ago(-min) }) });
+  const cpu = { marked: 1, cpus: 0 };
+  const memory = { marked: 1, memory: 0 };
+  const first = run(0, cpu).alerts[0];
+  const next = run(15, memory).alerts[0];
+  assert.equal(next.code, "memory");
+  assert.equal(next.fingerprint, first.fingerprint);
+  assert.equal(run(30, cpu).alert_count, 0);
+  assert.equal(run(45, { ...cpu, ...memory }).alert_count, 0);
+  assert.equal(run(60, { ...risky, cpus: 1 }).alerts[0].fingerprint, first.fingerprint);
+  for (let min = 75; min < 1500; min += 15) assert.equal(run(min, min % 30 ? risky : memory).alert_count, 0);
+  assert.equal(run(1500, memory).alert_count, 1);
+});
+
+test("Vigia recupera os motivos do último aviso de container gravado sem a lista de motivos no histórico", (t) => {
+  const { stateFile } = files(t);
+  const run = (min, row) => runWatchdog({ stateFile,
+    observed: collectTelemetry({ input: dockerInput([row]), now: () => ago(-min) }) });
+  run(0, risky);
+  const state = readJson(stateFile);
+  const [entry] = Object.values(state.alert_history);
+  delete entry.notified;
+  entry.severity = 2;
+  writeJsonAtomic(stateFile, state);
+  assert.equal(run(15, { marked: 1, cpus: 0 }).alert_count, 0);
+  assert.equal(run(30, { marked: 1, memory: 0 }).alerts[0].code, "memory");
+  assert.equal(run(45, risky).alert_count, 0);
 });
 
 test("Vigia mantém a identidade do container e avisa cada agravamento só uma vez", (t) => {

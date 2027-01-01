@@ -330,6 +330,10 @@ test("falha crítica: só o aviso direto é permitido após 14 minutos sem confi
   assert.match(guide, /14 minutos.*direct_notice/);
   assert.ok(guide.includes(".ToString('o')"));
   assert.match(guide, /Sem `execution_id`.*confirmação anterior.*2 h/);
+  assert.match(guide, /`capacity_watch\.pipelines`.*só a execução mais recente de cada etapa e ambiente/);
+  assert.match(guide, /`status` igual a `Failed` para falha e `Succeeded` para sucesso/);
+  assert.match(guide, /qualquer `Failed` conta como falha atual.*ordem/i);
+  assert.match(guide, /`Succeeded` só encerra a pendência.*mesma etapa e ambiente.*sem `Failed`/);
   assert.match(guide, /emissão conhecida.*mesma falha/);
   assert.match(guide, /[Rr]enova.*2 h/);
   for (const file of ["docs/ROUTINES-AND-GOVERNANCE.md", "setup/SETUP-WITH-LLM.md",
