@@ -302,6 +302,8 @@ A inspeção mantém a checagem de proprietário e não usa rede, hooks, prompts
 
 O comando preserva a branch e exige que uma branch local ou referência remota alcance cada commit de HEAD, do reflog de HEAD e das referências privadas da worktree. Se uma branch local ou referência remota estiver quebrada, confira a referência indicada pelo Git antes de repetir a simulação. A conferência inclui referências de raiz diretas e simbólicas, como `ORIG_HEAD` e `BACKUP_HEAD`, e as referências em `refs/worktree/*`, `refs/bisect/*` e `refs/rewritten/*`. Além do reflog de HEAD, o `p02` confere apenas os reflogs das referências dessas três pastas. A consulta aos reflogs cobre commits. Preserve separadamente tags anotadas e blobs que existam apenas no reflog. No formato `reftable`, a conferência de referências de raiz se limita às que o Git enumera. Uma referência privada nessas três pastas que esteja vazia ou aponte para um blob ou uma árvore também impede a limpeza. Funciona sem remoto, inclusive para revisor em HEAD solto no candidato de uma branch local. Alterações locais, arquivos não rastreados, merge ou rebase em andamento e arquivos presentes com `skip-worktree` ou `assume-unchanged` também bloqueiam.
 
+Uma referência simbólica só comprova a preservação se continuar válida sem a worktree. Os arquivos de mensagem do Git GUI e do Lazygit ficam fora da conferência de referências. O campo `path` nas recusas de repositório interno é abreviado para exibição. Confira o caminho na árvore antes de agir.
+
 Confira autorização, caminho e SHA do run. Atualize o estado imediatamente antes da execução e substitua `--dry-run` por `--execute --receipt-out "<novo-recibo.json>"`. A simulação não grava recibo. Escolha um caminho novo em L4 fora da worktree. Se houver remoção parcial, elimine a causa e repita o mesmo comando com o recibo pendente. Sem registro Git, a retomada só remove a mesma pasta vazia. O `p02` nunca força a remoção. Guarde cada recibo e confira `worktree_removed: true`, que exige a ausência da pasta e do registro. Só dê baixa no card após a limpeza final.
 
 ## Os 3 níveis de revisão
@@ -315,6 +317,8 @@ Confira autorização, caminho e SHA do run. Atualize o estado imediatamente ant
 Após build e testes verdes, rode `diff-check --base <branch de destino> --config <ficha> --checks-green` com `--repo <worktree>`. Em todos os níveis, o `verify-gate` exige `diffReport` verde no SHA candidato, `devActor` e um parecer independente por papel no mesmo SHA. Respeite o nível mínimo do diff. Bloqueie reprovações, salvo P1 fora de §4 com waiver do PO no mesmo SHA a partir da 3ª rodada. O waiver nunca libera P0 nem falta de parecer.
 
 Para o merge autônomo, o próprio PO roda `diff-check` no repositório e sempre usa `verify-gate --repo <worktree> --input <gate.json>`. Com `--repo`, declarar `--checks-green` exige árvore limpa e `--base` explícita. Use a branch de destino para incluir todos os commits. O portão exige `base_sha` completo e diferente do candidato e o devolve no resultado.
+
+No `diff-check`, escolha `--repo` ou `--input`. Com `--checks-green`, o valor de `--head` deve identificar o HEAD atual do repositório. Para conferir o primeiro commit, use como `--base` o SHA da árvore vazia, obtido com `git hash-object -t tree --stdin` com entrada vazia. Identifique o Dev e os revisores sem caracteres invisíveis ou de controle.
 
 Sem declaração explícita de sucesso, `checks_green` fica falso. Na prévia sem `--base`, a comparação começa em `HEAD~1`. Com alterações locais, `--working-tree` produz apenas uma prévia (`dirty: true`, `head_sha: null`). Faça commit e repita as verificações no candidato. Com `--input`, o snapshot pode declarar `checks_green: true` e deve identificar os dois SHAs para a revisão.
 
@@ -338,6 +342,8 @@ Informe `cycle` como número inteiro na raiz do JSON. A partir do ciclo 3, o PO 
 - Nos globs, `*` aceita qualquer sequência, inclusive separadores, `?` aceita um caractere e `**/` aceita zero ou mais diretórios. O prefixo `substring:` procura um trecho literal. As regras ignoram maiúsculas e aceitam ambas as barras.
 - Remoções e renomes também contam. Basta a origem ou o destino corresponder para acionar o Tribunal 3/3. Cada renome conta como um arquivo, com o destino em `files` e os caminhos sensíveis em `triggers`.
 - A opção `--config` é facultativa. Quando usada, exige JSON legível com `sensitive_paths` como lista de textos não vazios. Uma lista vazia não acrescenta regras. Erros de configuração retornam JSON com `ok: false` e saída 2.
+- O relatório lista as regras aplicadas em `sensitive_paths` e as da ficha em `config_sensitive_paths`. Sem ficha, este último campo vale `null` e `warnings` inclui `missing_config`.
+- A comparação inclui mudanças de revisão dos submódulos. Se o Git indicar conteúdo binário, o comando tenta contar as linhas sem os atributos do projeto. Contagem indisponível exige Tribunal como mudança grande.
 
 ## Atualização, pausa e cancelamento de tarefas
 - **Durante Fazendo / Em Revisão:** ajuste pequeno vai ao mesmo Dev (revalida testes e revisão); mudança grande pausa o Dev na hora e volta para PO, análise prévia e 2 Peneiras.

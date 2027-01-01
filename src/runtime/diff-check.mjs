@@ -78,16 +78,28 @@ function hasLocalChanges(repo) {
   return !!runGit(repo, ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]);
 }
 
-export function inspectGitDiff(repoDir, { baseRef = "HEAD~1", headRef = "HEAD", includeWorkingTree = false } = {}) {
+export function inspectGitDiff(repoDir, { baseRef = "HEAD~1", headRef = "HEAD", includeWorkingTree = false, checksGreen = false } = {}) {
   const repo = path.resolve(repoDir);
   const filesMap = new Map();
 
   const resolve = (ref) => runGit(repo, ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`]).trim();
-  const baseSha = resolve(baseRef);
+  const emptyTree = () => runGit(repo, ["hash-object", "-t", "tree", "--stdin"]).trim();
+  const baseSha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(baseRef) && baseRef.toLowerCase() === emptyTree()
+    ? baseRef.toLowerCase() : resolve(baseRef);
   const dirty = includeWorkingTree && hasLocalChanges(repo);
-  const headSha = dirty ? null : resolve(includeWorkingTree ? "HEAD" : headRef);
+  const headSha = dirty ? null : resolve(includeWorkingTree && !checksGreen ? "HEAD" : headRef);
+  if (checksGreen && headRef !== "HEAD" && headSha !== resolve("HEAD")) {
+    throw new Error("Com --checks-green, --head deve identificar o HEAD atual.");
+  }
   const refs = dirty ? [baseSha] : [baseSha, headSha];
-  const records = runGit(repo, ["diff", "--numstat", "-z", "-M", ...refs, "--"]).split("\0");
+  const args = ["diff", "--numstat", "-z", "-M", "--ignore-submodules=none", ...refs, "--"];
+  let stats = runGit(repo, args);
+  if (/(?:^|\0)-\t-\t/.test(stats)) {
+    // O Git pode classificar texto como binário pelos atributos da árvore de trabalho.
+    try { stats = runGit(repo, ["--attr-source=" + emptyTree(), ...args]); }
+    catch { /* Sem suporte à opção, mantenha a contagem desconhecida para o Tribunal. */ }
+  }
+  const records = stats.split("\0");
   for (let i = 0; i < records.length - 1; i++) {
     const [insRaw, delRaw, ...rest] = records[i].split("\t");
     // With -z a rename has an empty name followed by two NUL-delimited paths.
@@ -145,7 +157,7 @@ export function evaluateReviewLevel({
   if (structuralHits.length) {
     triggers.push({ code: "structural_api_or_infra", files: structuralHits });
   }
-  if (normalizedFiles.length > maxSingleFiles || lineTotal > maxSingleLines) {
+  if (normalizedFiles.length > maxSingleFiles || lineTotal > maxSingleLines || normalizedFiles.some((f) => f.binary)) {
     triggers.push({ code: "large_change", file_count: normalizedFiles.length, total_lines: lineTotal });
   }
   if (isComplexBundle) {
@@ -205,7 +217,7 @@ export function runDiffCheck({
   includeWorkingTree = false,
   snapshot = null,
   sensitivePaths = [],
-  configPaths = [],
+  configPaths = null,
   initialLevel = null,
   isComplexBundle = false,
   ownerRequestedTribunal = false,
@@ -214,8 +226,10 @@ export function runDiffCheck({
   maxSingleFiles = 10,
   maxSingleLines = 300,
 } = {}) {
+  if (repo && snapshot !== null) throw new Error("Escolha --repo ou --input.");
   const patterns = snapshot?.sensitive_paths ?? sensitivePaths;
   if (!Array.isArray(patterns)) throw new Error("sensitive_paths deve ser uma lista.");
+  const effectivePaths = [...new Set([...patterns, ...(configPaths ?? [])])];
   const green = checksGreen !== false && (snapshot?.checks_green ?? checksGreen) === true;
   if (repo && green && (typeof baseRef !== "string" || !baseRef.trim())) {
     throw new Error("Com --checks-green, informe --base <branch de destino> para conferir todos os commits.");
@@ -223,14 +237,14 @@ export function runDiffCheck({
   if (green && (snapshot?.dirty || (repo && hasLocalChanges(repo)))) {
     throw new Error("Há alterações locais. Limpe a árvore e repita build e testes no candidato antes de usar --checks-green.");
   }
-  const diff = snapshot ?? inspectGitDiff(repo, { baseRef, headRef, includeWorkingTree });
+  const diff = snapshot ?? inspectGitDiff(repo, { baseRef, headRef, includeWorkingTree, checksGreen: green });
   const files = diff.files ?? [];
 
   return {
     ...evaluateReviewLevel({
       files,
       totalLines: diff.total_lines ?? diff.totalLines,
-      sensitivePaths: [...patterns, ...configPaths],
+      sensitivePaths: effectivePaths,
       initialLevel: snapshot?.initial_level ?? initialLevel,
       isComplexBundle: snapshot?.is_complex_bundle ?? isComplexBundle,
       ownerRequestedTribunal: snapshot?.owner_requested_tribunal ?? ownerRequestedTribunal,
@@ -239,6 +253,9 @@ export function runDiffCheck({
       maxSingleFiles,
       maxSingleLines,
     }),
+    sensitive_paths: effectivePaths,
+    config_sensitive_paths: configPaths,
+    warnings: configPaths === null ? ["missing_config"] : [],
     head_sha: diff.dirty ? null : diff.head_sha ?? null,
     base_sha: diff.base_sha ?? null,
     dirty: diff.dirty === true,
