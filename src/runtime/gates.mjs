@@ -29,7 +29,10 @@ function git(repo, args, opts = {}) {
     encoding: opts.binary ? null : "utf8", env, input: opts.input, maxBuffer: 32 * 1024 * 1024,
   });
   if (res.status !== 0 && opts.check !== false) {
-    throw new Error(`git ${args.join(" ")} falhou: ${String(res.stderr || res.stdout || "").trim()}`);
+    const command = args.join(" ");
+    const detail = String(res.stderr || res.stdout || "").trim();
+    if (opts.cleanup) throw new Error(`git ${brief(command)} falhou: ${brief(detail)}`);
+    throw new Error(`git ${command} falhou: ${detail}`);
   }
   return res;
 }
@@ -632,6 +635,7 @@ function inventory(repo, includePrunable = false) {
       path: canonicalPath(root.slice("worktree ".length)),
       branch: fields.find((f) => f.startsWith("branch "))?.slice(7) ?? null,
       head: fields.find((f) => f.startsWith("HEAD "))?.slice(5),
+      locked: fields.some((f) => f === "locked" || f.startsWith("locked ")),
     });
   }
   return linked;
@@ -689,14 +693,16 @@ function checkWorktreeConfig(repo, gitDir) {
   if (keys.status !== 0 || keys.stderr) throw new Error(invalid);
   const names = new Set(keys.stdout.split("\0").filter(Boolean));
   for (const key of names) {
-    if (key === "core.bare") {
-      const bare = worktreeGit(repo, ["config", "--file", "-", "--no-includes", "--type=bool", "--get-all", key],
-        { input, check: false });
-      if (bare.status !== 0 || bare.stderr || !/^(false\n)+$/.test(bare.stdout)) {
-        throw new Error("Recusado: config.worktree só aceita false para core.bare");
-      }
-    } else if (!["core.sparsecheckout", "core.sparsecheckoutcone", "index.sparse"].includes(key)) {
+    if (!["core.bare", "core.sparsecheckout", "core.sparsecheckoutcone", "index.sparse"].includes(key)) {
       throw new Error("Recusado: chave não aceita em config.worktree — " + brief(key.replace(/\..*\./s, ".*.")));
+    }
+    const values = worktreeGit(repo, ["config", "--file", "-", "--no-includes", "--type=bool", "--get-all", key],
+      { input, check: false });
+    if (values.status !== 0 || values.stderr) {
+      throw new Error("Recusado: config.worktree exige valor booleano para " + key);
+    }
+    if (key === "core.bare" && !/^(false\n)+$/.test(values.stdout)) {
+      throw new Error("Recusado: config.worktree só aceita false para core.bare");
     }
   }
 }
@@ -714,7 +720,7 @@ function rootRefs(gitDir) {
     const fd = openSync(file, "r");
     try {
       const value = header.toString("utf8", 0, readSync(fd, header));
-      return value.startsWith("ref: ") || /^(?:[a-f0-9]{40}|[a-f0-9]{64})\s*$/i.test(value);
+      return value.startsWith("ref:") || /^(?:[a-f0-9]{40}|[a-f0-9]{64})(?:\s|$)/i.test(value);
     } finally { closeSync(fd); }
   });
 }
@@ -800,8 +806,14 @@ function inspectWorktree(dir, gitDir, allowed, head) {
   const history = worktreeGit(dir, ["reflog", "show", "--format=%H %gD", "HEAD",
     ...PRIVATE_REFS.map((ref) => "--glob=" + ref + "*")]).stdout.split("\n").filter(Boolean);
   const input = [...history.map((line) => line.split(" ", 1)[0]), ...commits.keys()].join("\n");
-  const result = worktreeGit(dir, ["rev-list", "-1", "HEAD", "--not", "--branches", "--remotes", "--stdin"], { input, check: false });
-  if (result.status !== 0) throw new Error("Recusado: não foi possível conferir os commits da worktree.");
+  // Os padrões mantêm o nome completo da referência no diagnóstico do Git.
+  const result = worktreeGit(dir, ["rev-list", "-1", "HEAD", "--not", "--glob=refs/heads/*", "--glob=refs/remotes/*", "--stdin"],
+    { input, check: false });
+  if (result.status !== 0) {
+    const broken = result.stderr?.match(/refs\/(?:heads|remotes)\/[^\s]+/)?.[0];
+    if (broken) throw new Error("Recusado: referência compartilhada inválida — " + brief(broken));
+    throw new Error("Recusado: não foi possível conferir os commits da worktree.");
+  }
   const sha = result.stdout.trim();
   if (commits.has(sha)) {
     const retained = sha === head || history.some((line) => line.startsWith(sha + " "));
@@ -851,7 +863,11 @@ export function cleanupWorktreeP02({
   }
 
   const sameTarget = (file) => typeof file === "string" && path.relative(wtDir, file) === "";
-  const lookup = () => inventory(repoDir, true).find((wt) => sameTarget(wt.path));
+  function lookup() {
+    const target = inventory(repoDir, true).find((wt) => sameTarget(wt.path));
+    if (target?.locked) throw new Error("Recusado: worktree trancada. Confira o motivo antes de usar git worktree unlock <pasta>.");
+    return target;
+  }
   const out = receiptOut && path.resolve(receiptOut);
   let pending;
   if (!dryRun && out && lstatSync(out, { throwIfNoEntry: false })) {
