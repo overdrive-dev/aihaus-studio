@@ -100,12 +100,13 @@ function memoryReport({ projects, rejected }, now, sources) {
 const silent = new Set(["queue_deadlock", "queue_freeze", "ghost_doing", "idle_chat_no_outcome", "worker_silent",
   "worker_exited", "decision_candidate", "waiting_item", "hold_expired", "hold_recovered"]);
 
-function finding({ rule_id, target_id, elapsed_minutes, since, updated_at, failed_at, count, code, autonomy_action }, projects) {
+function finding({ rule_id, target_id, elapsed_minutes, since, updated_at, failed_at, count, code, reasons, autonomy_action }, projects) {
   if (rule_id === "invalid_profile" && /^[\w.\[\]$-]+$/.test(target_id)) return { rule_id, target_id };
   const pattern = rule_id === "hold_recovered" || rule_id === "hold_expired" ? /^[\w:.-]+\/[\w:.-]+$/ : /^[\w:.-]+$/;
   const id = rule_id === "disk_low" ? projectId(target_id) ?? projects.find((p) => p.id === target_id)?.report_id ?? null :
     typeof target_id === "string" && pattern.test(target_id) ? target_id : null;
   const result = { rule_id, target_id: id };
+  if (rule_id === "container_risk") Object.assign(result, { reasons, autonomy_action });
   if (rule_id === "containers_stopped" || rule_id === "container_restart" || rule_id === "container_unlimited") {
     Object.assign(result, { code, autonomy_action });
     if (count !== undefined) result.count = count;

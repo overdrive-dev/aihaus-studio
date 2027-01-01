@@ -107,12 +107,18 @@ function hostOptions(flags, profile = readProjectConfig(flags.profile, "--profil
 }
 
 // Só o Vigia periódico pode prosseguir sem perfil. As guardas continuam estritas.
-function watchdogProfile(file) {
+function watchdogProfile(file, watchdogFile) {
   if (typeof file !== "string" || !file.trim()) throw new Error("Uso: --profile <perfil.json>");
   let profile;
   try { profile = readGraph(file); } catch { /* sinalize sem expor o arquivo */ }
   if (!profile || typeof profile !== "object" || Array.isArray(profile)) return { profile: {}, profileError: "profile" };
-  try { hostLimits(profile); } catch {
+  try {
+    const limits = hostLimits(profile);
+    if (profile.host_limits?.state_file !== undefined) {
+      const queue = path.resolve(path.dirname(file), limits.state_file);
+      if ([file, watchdogFile].some((target) => path.relative(queue, target) === "")) throw new Error();
+    }
+  } catch {
     delete profile.host_limits;
     return { profile, profileError: "host_limits" };
   }
@@ -606,8 +612,10 @@ export async function main(argv) {
             typeof flags["state-file"] !== "string" || !flags["state-file"].trim()) {
           throw new Error("Uso: watchdog --collect --profile <perfil.json> --state-file <estado.json> [--collect-input <bruto.json>]");
         }
-        ({ profile, profileError } = watchdogProfile(flags.profile));
-        const { stateFile } = hostOptions(flags, profile);
+        ({ profile, profileError } = watchdogProfile(flags.profile, flags["state-file"]));
+        const fallback = profileError && path.resolve(path.dirname(flags.profile), hostLimits().state_file);
+        const stateFile = fallback && [flags.profile, flags["state-file"]].some((file) => path.relative(fallback, file) === "")
+          ? null : hostOptions(flags, profile).stateFile;
         const input = flags["collect-input"] === undefined ? undefined : readProjectConfig(flags["collect-input"], "--collect-input");
         if (input !== undefined && (!input || typeof input !== "object" || Array.isArray(input))) throw new Error("--collect-input inválido.");
         const files = [flags.profile, stateFile, flags["state-file"], flags["collect-input"]].filter(Boolean)
@@ -620,7 +628,7 @@ export async function main(argv) {
       } else if (flags.profile !== undefined && typeof flags["state-file"] === "string" &&
                  ["worktree", "repo", "config", "reserve"].every((key) => flags[key] === undefined)) {
         // O Vigia do projeto usa o perfil só para encaminhamento, sem coletar o host.
-        ({ profile, profileError } = watchdogProfile(flags.profile));
+        ({ profile, profileError } = watchdogProfile(flags.profile, flags["state-file"]));
         if (!flags["state-file"].trim() || path.relative(flags.profile, flags["state-file"]) === "") {
           throw new Error("Use arquivos separados para perfil e estado do Vigia.");
         }

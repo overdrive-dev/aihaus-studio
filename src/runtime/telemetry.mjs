@@ -294,6 +294,7 @@ function collectOrca({ input, read, command, sources, now, projects, limits, pen
         for (const link of Array.isArray(item.links) ? item.links : []) {
           if (link?.kind === "automation" && link.active === true && id(link.ref) && id(bot.id)) {
             reminders.push({ row, botId: bot.id, ref: link.ref });
+            (row.automation_refs ??= []).push(createHash("sha256").update(JSON.stringify([bot.id, link.ref])).digest("hex"));
           }
         }
       }
@@ -349,6 +350,7 @@ function collectHost({ input, projects, stateFile, dryRun, limits, sources, orca
     .map((a) => [a.id, a.state_started_at]));
   const stopped = new Set((orca.agents ?? []).filter((a) => a.state === "done").map((a) => a.id));
   try {
+    if (!input && stateFile === null) failed();
     const readings = [first, current];
     const remaining = limits.cpu_window_seconds * 1000 - (current.at - first.at);
     const cpu = cpuDelta(first, current);

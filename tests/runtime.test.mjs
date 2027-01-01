@@ -771,6 +771,7 @@ test("watchdog: fluxo, higiene, capacidade/pipeline e cooldown em dry-run", () =
     const legacy = JSON.parse(readFileSync(stateFile, "utf8"));
     const old = legacy.last_alerts.find((a) => a.rule_id === "pipeline_stage_failed");
     delete old.environment;
+    delete old.recipients;
     old.owner = "Titular (Needs you)";
     old.autonomy_action = "escalate_needs_you";
     writeFileSync(stateFile, JSON.stringify(legacy), "utf8");
@@ -838,7 +839,7 @@ test("watchdog: precheck acorda com perfil inválido e mantém produção visív
   writeFileSync(state, JSON.stringify({ capacity_watch: { pipelines: [pipeline] } }));
   const host = runCli(0, "watchdog", "--collect", "--profile", agency, "--state-file", state, "--precheck",
     "--collect-input", path.join(STUDIO_ROOT, "tests/fixtures/orca/clean.json"));
-  assert.deepEqual(host.alerts.map((a) => a.rule_id), ["invalid_profile", "pipeline_stage_failed"]);
+  assert.deepEqual(host.alerts.map((a) => a.rule_id), ["pipeline_stage_failed", "invalid_profile"]);
 });
 
 for (const reviewLevel of ["quick_path", "single_reviewer", "tribunal_3_3"]) {

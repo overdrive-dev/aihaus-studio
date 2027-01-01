@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { hostLimits } from "../src/runtime/host-limits.mjs";
 import { scanMemory } from "../src/runtime/memory-prune.mjs";
 import { optimizerReport } from "../src/runtime/optimizer-report.mjs";
-import { readJson, writeJsonAtomic } from "../src/runtime/state-file.mjs";
+import { readJson, withFileLock, writeJsonAtomic } from "../src/runtime/state-file.mjs";
 import { collectTelemetry, countHeavy } from "../src/runtime/telemetry.mjs";
 import { runWatchdog } from "../src/runtime/watchdog.mjs";
 
@@ -39,7 +39,7 @@ function watchdogCli(status, ...args) {
   return JSON.parse(result.stdout);
 }
 
-test("Vigia exige confirmação da emissão de produção e avisa a partir de 15 min", (t) => {
+test("Vigia exige confirmação da emissão de produção e avisa a partir de 14 min", (t) => {
   const profile = { needs_you_spoc: "pm_global" };
   const { stateFile } = files(t);
   for (const environment of ["prod", "Production", "PROD", "production"]) {
@@ -48,8 +48,8 @@ test("Vigia exige confirmação da emissão de produção e avisa a partir de 15
     const run = (min, config = profile) => runWatchdog({ stateFile, profile: config, observed: observe(clean()), now: iso(-min) });
     const first = run(0).alerts[0];
     assert.deepEqual(first.recipients, ["PM Global", "SRE"]);
-    assert.equal(run(14.99).alert_count, 0);
-    const [notice] = run(15).alerts;
+    assert.equal(run(14 - 1 / 60).alert_count, 0);
+    const [notice] = run(14).alerts;
     assert.match(notice.direct_notice, /SRE.*PO.*titular.*só aviso/);
     assert.equal(readJson(stateFile).last_alerts[1].direct_notice, notice.direct_notice);
     assert.equal(run(16).alert_count, 0);
@@ -77,7 +77,7 @@ test("Vigia confirma pela CLI só o par fingerprint e emitted_at vigente sob a t
   const receipt = watchdogCli(0, ...ack).acknowledgement;
   assert.deepEqual(receipt, { fingerprint: first.fingerprint, emitted_at: checked_at, by: "pm_global", at: receipt.at });
   assert.ok(Date.parse(receipt.at) >= start && Date.parse(receipt.at) <= Date.now());
-  assert.deepEqual(readJson(stateFile).capacity_alert_history["pipeline_stage_failed/p"].acknowledgement, receipt);
+  assert.deepEqual(Object.values(readJson(stateFile).capacity_alert_history)[0].acknowledgement, receipt);
   assert.deepEqual(readJson(stateFile).last_alerts[0].acknowledgement, receipt);
   assert.deepEqual(watchdogCli(0, ...ack).acknowledgement, receipt);
   assert.equal(run(15).alert_count, 0);
@@ -87,7 +87,127 @@ test("Vigia confirma pela CLI só o par fingerprint e emitted_at vigente sob a t
   assert.equal(repeated.alerts[0].direct_notice, undefined);
   assert.deepEqual(readJson(stateFile).last_alerts[0].acknowledgement, receipt);
   watchdogCli(2, ...ack);
-  assert.ok(run(35).alerts[0].direct_notice);
+  assert.equal(run(35).alert_count, 0);
+  for (const min of [40, 60, 80, 100]) {
+    const [alert] = run(min).alerts;
+    assert.deepEqual(alert.recipients, ["PM Global", "SRE"]);
+    assert.equal(alert.direct_notice, undefined);
+  }
+  const expiry = Date.parse(receipt.at) + 7200000;
+  assert.equal(runWatchdog({ stateFile, profile, now: new Date(expiry - 1).toISOString(), dryRun: true }).alerts[0].direct_notice, undefined);
+  assert.ok(runWatchdog({ stateFile, profile, now: new Date(expiry).toISOString() }).alerts[0].direct_notice);
+});
+
+const deployment = { pipeline_id: "p", stage: "build", execution_id: "one", status: "Failed", environment: "prod" };
+const pmProfile = { needs_you_spoc: "pm_global" };
+
+test("Vigia separa ambientes, etapas e execuções simultâneas e confirma por instante", (t) => {
+  const { stateFile } = files(t);
+  const pipelines = [deployment, { ...deployment, stage: "publish" }, { ...deployment, execution_id: "two" },
+    { ...deployment, environment: "staging" }];
+  writeJsonAtomic(stateFile, { capacity_watch: { pipelines } });
+  const start = Date.now() - 1000;
+  const run = (seconds) => runWatchdog({ stateFile, profile: pmProfile, now: new Date(start + seconds * 1000).toISOString() });
+  const { alerts, checked_at } = run(0);
+  assert.equal(new Set(alerts.map((a) => a.fingerprint)).size, 4);
+  assert.equal(run(30).alert_count, 0);
+  for (const alert of alerts) {
+    const prod = alert.environment === "prod";
+    const result = watchdogCli(prod ? 0 : 2, "--state-file", stateFile, "--ack", alert.fingerprint,
+      "--by", "pm_global", "--emitted-at", checked_at.replace("Z", "0000+00:00"));
+    if (prod) assert.equal(result.acknowledgement.emitted_at, checked_at);
+  }
+  assert.equal(run(869).alert_count, 0);
+  assert.equal(run(1200).alert_count, 4);
+});
+
+test("Vigia confirma o histórico antigo por pipeline e migra o recibo sem renovar o prazo", (t) => {
+  const { stateFile } = files(t);
+  const now = Date.now() - 1000;
+  const { checked_at, alerts } = runWatchdog({ stateFile, profile: pmProfile, now: new Date(now).toISOString(),
+    snapshot: { capacity_watch: { pipelines: [deployment] } } });
+  const state = readJson(stateFile);
+  const { fingerprint } = alerts[0];
+  state.capacity_alert_history = { "pipeline_stage_failed/p": { fingerprint, emitted_at: checked_at, count: 1 } };
+  const replacement = { ...state, capacity_watch: { pipelines: [
+    { ...deployment, execution_id: "two" }, { ...deployment, stage: "publish" }, { ...deployment, environment: "staging" },
+  ] } };
+  const result = runWatchdog({ profile: pmProfile, snapshot: replacement, now: new Date(now + 857000).toISOString() });
+  assert.deepEqual(result.alerts.map((a) => Boolean(a.direct_notice)), [true, false, false]);
+  writeJsonAtomic(stateFile, state);
+  const { acknowledgement } = watchdogCli(0, "--state-file", stateFile, "--ack", fingerprint, "--by", "pm_global", "--emitted-at", checked_at);
+  assert.equal(runWatchdog({ stateFile, profile: pmProfile, now: new Date(now + 857000).toISOString() }).alert_count, 0);
+  const migrated = readJson(stateFile);
+  assert.deepEqual(Object.values(migrated.capacity_alert_history)[0].acknowledgement, acknowledgement);
+  migrated.capacity_watch.pipelines[0].execution_id = "new";
+  const after = new Date(Date.parse(acknowledgement.at) + 7200000).toISOString();
+  const [fresh] = runWatchdog({ stateFile, profile: pmProfile, snapshot: migrated, now: after }).alerts;
+  assert.equal(fresh.direct_notice, undefined);
+});
+
+test("Vigia mantém o primeiro prazo ao trocar de execução e reinicia após confirmação", (t) => {
+  const { stateFile } = files(t);
+  const start = Date.now() - 900000;
+  const run = (seconds, execution_id) => {
+    const pipelines = [{ ...deployment, execution_id }, { ...deployment, stage: "publish" }];
+    writeJsonAtomic(stateFile, { ...readJson(stateFile, {}), capacity_watch: { pipelines } });
+    return runWatchdog({ stateFile, profile: pmProfile, now: new Date(start + seconds * 1000).toISOString() });
+  };
+  const initial = run(0, "a");
+  watchdogCli(0, "--state-file", stateFile, "--ack", initial.alerts[1].fingerprint, "--by", "pm_global",
+    "--emitted-at", initial.checked_at);
+  assert.equal(run(430, "b").alerts[0].direct_notice, undefined);
+  const next = run(857, "c");
+  assert.deepEqual(next.alerts.map((a) => a.stage), ["build"]);
+  assert.ok(next.alerts[0].direct_notice);
+  watchdogCli(0, "--state-file", stateFile, "--ack", next.alerts[0].fingerprint, "--by", "pm_global",
+    "--emitted-at", next.checked_at);
+  assert.equal(run(1737, "d").alerts[0].direct_notice, undefined);
+  assert.ok(run(2604, "e").alerts[0].direct_notice);
+});
+
+test("Vigia rejeita confirmação enquanto a trava do estado está ocupada", (t) => {
+  const { stateFile } = files(t);
+  const { checked_at, alerts } = runWatchdog({ stateFile, profile: pmProfile, snapshot: { capacity_watch: { pipelines: [deployment] } } });
+  const original = readFileSync(stateFile);
+  withFileLock(stateFile + ".lock", () => {
+    const res = watchdogCli(2, "--state-file", stateFile, "--ack", alerts[0].fingerprint, "--by", "pm_global", "--emitted-at", checked_at);
+    assert.match(res.error, /Lock ocupado/);
+  });
+  assert.deepEqual(readFileSync(stateFile), original);
+});
+
+test("Vigia preserva produção pendente e prazo com perfil quebrado", (t) => {
+  const { dir, stateFile } = files(t);
+  const profile = path.join(dir, "profile.json");
+  writeJsonAtomic(profile, pmProfile);
+  writeJsonAtomic(stateFile, { capacity_watch: { pipelines: [deployment] } });
+  const run = (sec, code) => watchdogCli(code, "--collect", "--precheck", "--profile", profile, "--state-file", stateFile,
+    "--now", iso(-sec / 60), "--collect-input", path.join(fixtures, "clean.json"));
+  run(0, 0);
+  writeFileSync(profile, "{");
+  assert.deepEqual(rules(run(855, 0)), ["pipeline_stage_failed", "invalid_profile"]);
+  run(865, 1);
+  const pending = readJson(stateFile).last_alerts;
+  assert.deepEqual(pending.slice(0, 2).map((a) => a.recipients), [["PM Global", "SRE"], ["PM Global", "SRE"]]);
+  assert.ok(pending[1].direct_notice);
+  writeJsonAtomic(profile, {});
+  run(870, 1);
+  assert.ok(readJson(stateFile).last_alerts.slice(0, 2).every((a) => a.owner === "PO" && !a.direct_notice && !a.recipients));
+});
+
+test("Vigia tolera recuo de um minuto, descarta só o aviso malformado e rejeita futuro sem coleta", (t) => {
+  const { stateFile } = files(t);
+  const hygiene_watch = { tasks: [{ id: "a", status: "doing" }, { id: "b", status: "doing" }] };
+  writeJsonAtomic(stateFile, { hygiene_watch });
+  runWatchdog({ stateFile, now: iso(0) });
+  const state = readJson(stateFile);
+  state.last_alerts.push({ ...state.last_alerts[0], target_id: { toString: "inválido" } });
+  state.alert_history["ghost_doing/b"].emitted_at = iso(-0.1);
+  writeJsonAtomic(stateFile, state);
+  const res = runWatchdog({ stateFile, now: iso(1) });
+  assert.deepEqual(res.alerts.filter((a) => a.rule_id === "ghost_doing").map((a) => a.target_id), ["b"]);
+  assert.deepEqual(readJson(stateFile).last_alerts.slice(0, 2), state.last_alerts.slice(0, 2));
 });
 
 test("Vigia continua com padrões e campos conhecidos quando o perfil falha", (t) => {
@@ -99,7 +219,7 @@ test("Vigia continua com padrões e campos conhecidos quando o perfil falha", (t
     writeJsonAtomic(stateFile, { capacity_watch: { pipelines: [{ pipeline_id: "p", environment: "prod", status: "Failed" }] } });
     const res = watchdogCli(0, "--collect", "--precheck", "--profile", file, "--state-file", stateFile,
       "--collect-input", path.join(fixtures, "clean.json"));
-    assert.deepEqual(rules(res), ["invalid_profile", "pipeline_stage_failed"]);
+    assert.deepEqual(rules(res), ["pipeline_stage_failed", "invalid_profile"]);
     assert.equal(res.observed.limits.source, "default");
     assert.equal(res.alerts[0].owner, "PM Global");
     assert.equal(res.alerts[1].owner, "PM Global");
@@ -114,6 +234,40 @@ test("Vigia continua com padrões e campos conhecidos quando o perfil falha", (t
   assert.deepEqual(result.alerts[0].recipients, ["PM Global", "PO", "Scrum Master"]);
   assert.equal(result.alerts[0].target_id, "host_limits");
   assert.doesNotMatch(JSON.stringify(result), /SENTINELA/);
+});
+
+test("Vigia recusa fila sobre perfil ou estado e não grava a fila padrão ao perder o perfil", (t) => {
+  const { dir, stateFile, host } = files(t);
+  const profile = path.join(dir, "profile.json");
+  writeFileSync(path.join(dir, "local.mjs"), [
+    'import cp from "node:child_process"',
+    'import { syncBuiltinESMExports } from "node:module"',
+    'cp.execFileSync = () => { throw Object.assign(new Error(), { code: "ENOENT" }) }',
+    'syncBuiltinESMExports()',
+  ].join("\n"));
+  writeJsonAtomic(host, { jobs: [], marker: true });
+  const queue = readFileSync(host);
+  for (const value of ["{", JSON.stringify({ host_limits: { state_file: "profile.json" } }),
+    JSON.stringify({ host_limits: { state_file: "watch.json" } })]) {
+    writeFileSync(profile, value);
+    writeJsonAtomic(stateFile, { marker: true });
+    const r = spawnSync(process.execPath, ["--import", "./local.mjs", path.resolve(import.meta.dirname, "../bin/aihaus-studio.mjs"),
+      "watchdog", "--collect", "--precheck", "--profile", profile, "--state-file", stateFile],
+    { cwd: dir, encoding: "utf8", timeout: 20000 });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const res = JSON.parse(r.stdout);
+    assert.deepEqual(rules(res), ["invalid_profile"]);
+    assert.equal(res.observed.limits.source, "default");
+    assert.equal(res.observed.sources.queue.status, "ok");
+    assert.equal(readJson(stateFile).marker, true);
+    assert.equal(readFileSync(profile, "utf8"), value);
+    assert.deepEqual(readFileSync(host), queue);
+  }
+  writeJsonAtomic(profile, { host_limits: { state_file: path.basename(host) } });
+  const result = watchdogCli(0, "--collect", "--precheck", "--profile", profile, "--state-file", host,
+    "--collect-input", path.join(fixtures, "clean.json"));
+  assert.deepEqual(rules(result), ["invalid_profile"]);
+  assert.equal(readJson(host).marker, true);
 });
 
 function liveCollection(t, { seconds = 60, duration = 12000, platform = "linux", ram = 40, held = true } = {}) {
@@ -480,11 +634,11 @@ test("idle_worktrees preserva a mesma atividade durante um turno de agente", (t)
   assert.deepEqual(notified(30), []);
 });
 
-test("idle_worktrees tolera recuo de até 10 s e rejeita emissão além dessa margem", (t) => {
+test("idle_worktrees tolera recuo de até 60 s e rejeita emissão além dessa margem", (t) => {
   const { run } = idleRounds(t);
   assert.deepEqual(rules(run(0)), ["idle_worktrees"]);
-  for (const seconds of [1, 10]) assert.deepEqual(rules(run(-seconds / 60)), []);
-  assert.deepEqual(rules(run(-11 / 60)), ["idle_worktrees", "state_corrupt"]);
+  for (const seconds of [1, 10, 60]) assert.deepEqual(rules(run(-seconds / 60)), []);
+  assert.deepEqual(rules(run(-61 / 60)), ["idle_worktrees", "state_corrupt"]);
 });
 
 test("idle_worktrees preserva histórico em falha ou leitura parcial e remove saídas e atividade confirmadas", (t) => {
@@ -607,14 +761,41 @@ test("Vigia vincula automação ao bot e ao item, usa once.by e respeita enabled
   assert.equal(run(1900).alert_count, 2);
 });
 
+test("Vigia mantém só vínculos ativos por até uma hora da última leitura boa de automações", (t) => {
+  for (const once of [undefined, { by: ago(-180) }]) {
+    const { stateFile } = files(t);
+    const input = clean();
+    const other = { ...waitingItem, uid: "other", links: [reminder] };
+    bot(input, "sample", [], [{ ...waitingItem, links: [reminder] }, other]);
+    automation(input, once);
+    const run = (seconds) => runWatchdog({ stateFile, observed: collectTelemetry({ input, now: () => ms + seconds * 1000 }) });
+    assert.equal(run(0).alert_count, 0);
+    delete input.automations;
+    other.links = [{ ...reminder, active: false }];
+    assert.deepEqual(run(857).alerts.map((a) => a.target_id), ["other"]);
+    assert.equal(run(1773).alert_count, 0);
+    assert.deepEqual(run(2658).alerts.map((a) => a.target_id), ["automations"]);
+    assert.equal(run(3599).alert_count, 0);
+    assert.deepEqual(run(3600).alerts.map((a) => a.target_id), ["item"]);
+  }
+});
+
+test("Vigia respeita o vencimento e o vínculo inativo mesmo com automação habilitada", () => {
+  const input = clean();
+  bot(input, "sample", [], [{ ...waitingItem, links: [{ ...reminder, active: false }] }]);
+  automation(input, { by: ago(-180) });
+  assert.deepEqual(rules(check(input)), ["waiting_item"]);
+});
+
 test("Vigia limita recorrência a 24 h por aviso sem renovar com o próximo horário", (t) => {
   const { stateFile } = files(t);
   const input = clean();
   const item = { ...waitingItem };
   bot(input, "sample", [], [item]);
   const entry = automation(input, undefined);
+  writeJsonAtomic(stateFile, { recurring_waits: { [JSON.stringify(["sample", item.uid])]: ago(-3000) } });
   for (const min of [0, 15, 720, 1439, 1440, 1455, 2879, 2880]) {
-    entry.nextRunAt = ago(-min + (min % 2 ? -60 : 1));
+    entry.nextRunAt = ago(-min + (min === 1440 || min % 2 ? -60 : 1));
     item.links = [{ ...reminder, wakesAt: entry.nextRunAt }];
     const observed = collectTelemetry({ input, now: () => ago(-min) });
     assert.deepEqual(rules(runWatchdog({ stateFile, observed })), min && min % 1440 === 0 ? ["waiting_item"] : [], String(min));
@@ -714,9 +895,9 @@ test("deduplicação preserva o destino de produção sem redirecionar waiting_i
     writeJsonAtomic(stateFile, { capacity_watch: { pipelines: [pipeline] } });
     const run = (elapsed) => runWatchdog({ stateFile, profile,
       observed: collectTelemetry({ input, profile, now: () => ago(-elapsed) }) });
-    assert.deepEqual(rules(run(0)), ["idle_worktrees", "waiting_item", "pipeline_stage_failed"]);
+    assert.deepEqual(rules(run(0)), ["pipeline_stage_failed", "idle_worktrees", "waiting_item"]);
     const saved = readJson(stateFile);
-    const [idle, waiting, prod] = saved.last_alerts;
+    const [prod, idle, waiting] = saved.last_alerts;
     assert.deepEqual([idle.owner, idle.autonomy_action], ["Tech Lead", "p02"]);
     assert.deepEqual([waiting.bot, waiting.autonomy_action], ["sample", "notify_po_sm"]);
     assert.deepEqual([prod.owner, prod.autonomy_action], [owner, autonomy_action]);
@@ -728,7 +909,7 @@ test("deduplicação preserva o destino de produção sem redirecionar waiting_i
     automation(input, { by: ago(-65) });
     assert.deepEqual(rules(run(5)), []);
     const pending = readJson(stateFile);
-    assert.deepEqual(pending.last_alerts, [idle, prod]);
+    assert.deepEqual(pending.last_alerts, [prod, idle]);
     pending.capacity_watch.pipelines[0].status = "Succeeded";
     writeJsonAtomic(stateFile, pending);
     assert.deepEqual(rules(run(60)), []);
@@ -1238,7 +1419,7 @@ const risky = { marked: 1, policy: "unless-stopped", cpus: 0 };
 
 test("Vigia descarta só emissões além de um minuto no futuro, inclusive Docker e pipeline", (t) => {
   const { stateFile } = files(t);
-  const input = dockerInput([risky]);
+  const input = dockerInput([risky, { marked: 1, cpus: 0 }]);
   bot(input, "sample", [agent("late", 30), agent("other", 30)]);
   writeJsonAtomic(stateFile, { capacity_watch: { pipelines: [{ pipeline_id: "p", status: "Failed" }] } });
   const run = () => runWatchdog({ stateFile, observed: observe(input) });
@@ -1251,7 +1432,7 @@ test("Vigia descarta só emissões além de um minuto no futuro, inclusive Docke
   }
   writeJsonAtomic(stateFile, state);
   const result = run();
-  assert.deepEqual(rules(result), ["container_restart", "worker_silent", "state_corrupt", "pipeline_stage_failed"]);
+  assert.deepEqual(rules(result), ["container_risk", "worker_silent", "state_corrupt", "pipeline_stage_failed"]);
   assert.deepEqual(result.suppressed.map((a) => a.rule_id), ["container_unlimited", "worker_silent"]);
 });
 
@@ -1278,8 +1459,18 @@ test("Vigia prioriza disco, agrupa por container e distingue teto de falha do Do
   const { stateFile } = files(t);
   const profile = { organizations: [{ projects: [{ id: "p", repo_path: "." }] }] };
   const input = { ...dockerInput([risky, risky]), disks: { p: 1 } };
-  const result = check(input, profile);
-  assert.deepEqual(result.alerts.map((a) => a.target_id), ["p", "000000000001", "000000000001", "000000000002", "000000000002"]);
+  writeJsonAtomic(stateFile, { capacity_watch: { pipelines: [deployment] },
+    last_alerts: [{ rule_id: "worker_silent", target_id: "old", emitted_at: iso(2) }] });
+  const result = runWatchdog({ stateFile, observed: observe(input, profile) });
+  assert.deepEqual(result.alerts.map((a) => a.target_id), ["p", "p", "000000000001", "000000000002"]);
+  assert.deepEqual(rules(result), ["disk_low", "pipeline_stage_failed", "container_risk", "container_risk"]);
+  assert.deepEqual(result.alerts[2].reasons, [{ key: "restart", code: "unless-stopped" }, { key: "unlimited", code: "cpu" }]);
+  assert.deepEqual(readJson(stateFile).last_alerts.map((a) => a.rule_id),
+    ["disk_low", "pipeline_stage_failed", "worker_silent", "container_risk", "container_risk"]);
+});
+
+test("Vigia separa os contadores consecutivos do teto e da falha de inspeção", (t) => {
+  const { stateFile } = files(t);
   const run = (code) => {
     const observed = observe(clean());
     if (code) observed.sources.docker = { status: "partial", code };
@@ -1289,10 +1480,14 @@ test("Vigia prioriza disco, agrupa por container e distingue teto de falha do Do
   run("container_limit");
   run("container_limit");
   const first = run("container_limit").alerts[0];
+  assert.equal(run("inspect_failed").alert_count, 0);
+  assert.equal(run("inspect_failed").alert_count, 0);
   const second = run("inspect_failed").alerts[0];
   assert.equal(second.code, "inspect_failed");
   assert.notEqual(first.fingerprint, second.fingerprint);
   assert.equal(run("container_limit").alert_count, 0);
+  assert.equal(run("container_limit").alert_count, 0);
+  assert.equal(run("container_limit").suppressed_count, 1);
 });
 
 test("Vigia corta o docker ps após priorizar ativos e ordenar cada grupo por idade", (t) => {
@@ -1309,7 +1504,7 @@ test("Vigia corta o docker ps após priorizar ativos e ordenar cada grupo por id
   assert.deepEqual(selected, [ids[128], ids[1], ids[129], ...ids.slice(3, 128).reverse()]);
 });
 
-test("Docker mantém os três avisos com o Tech Lead quando o destino de produção muda", (t) => {
+test("Docker mantém os avisos com o Tech Lead quando o destino de produção muda", (t) => {
   const { stateFile } = files(t);
   const input = dockerInput([risky, ...Array(5).fill(stopped)]);
   const pipeline = { pipeline_id: "deploy", stage: "deploy", status: "Failed", environment: "prod" };
@@ -1318,8 +1513,7 @@ test("Docker mantém os três avisos com o Tech Lead quando o destino de produç
     observed: collectTelemetry({ input, profile, now: () => ago(-elapsed) }) });
   const expected = [
     ["containers_stopped", "Tech Lead", "p02"],
-    ["container_restart", "Tech Lead", "p02"],
-    ["container_unlimited", "Tech Lead", "p02"],
+    ["container_risk", "Tech Lead", "p02"],
   ];
   const destinations = (alerts) => alerts.map((a) => [a.rule_id, a.owner, a.autonomy_action]);
   const pm = { needs_you_spoc: "pm_global" };
@@ -1330,7 +1524,7 @@ test("Docker mantém os três avisos com o Tech Lead quando o destino de produç
     [1445, pm, "PM Global", "notify_pm_global"],
   ]) {
     const result = run(elapsed, profile);
-    const all = [...expected, ["pipeline_stage_failed", owner, action]];
+    const all = [["pipeline_stage_failed", owner, action], ...expected];
     assert.deepEqual(destinations(result.alerts), elapsed % 1440 === 0 ? all : []);
     assert.deepEqual(destinations(readJson(stateFile).last_alerts), all);
   }
@@ -1362,11 +1556,11 @@ test("Docker só acusa reinício e falta de teto nos marcados e aceita quota pos
   const report = optimizerReport({ profile: {}, watchdogFile: stateFile, now: () => ago(-20) });
   assert.equal(report.status, "attention");
   assert.deepEqual(report.containers, { running: 5, inspected: 7, marked: 6, skipped: 0, stopped_over_24h: 0 });
-  assert.deepEqual(report.bottlenecks, result.alerts.map(({ rule_id, target_id, code, autonomy_action }) =>
-    ({ rule_id, target_id, code, autonomy_action })));
+  assert.deepEqual(report.bottlenecks, result.alerts.map(({ rule_id, target_id, code, reasons, autonomy_action }) =>
+    ({ rule_id, target_id, ...(reasons ? { reasons } : { code }), autonomy_action })));
   assert.deepEqual(result.alerts.map((a) => [a.rule_id, a.target_id, a.code]), [
-    ["container_restart", "000000000002", "always"], ["container_restart", "000000000003", "unless-stopped"],
-    ["container_unlimited", "000000000003", "cpu"], ["container_unlimited", "000000000004", "memory"],
+    ["container_restart", "000000000002", "always"], ["container_risk", "000000000003", undefined],
+    ["container_unlimited", "000000000004", "memory"],
     ["container_unlimited", "000000000006", "memory_cpu"],
   ]);
   assert.deepEqual(readFileSync(stateFile), before);
@@ -1379,11 +1573,11 @@ test("Docker usa 24 h por condição, mantém o aviso em lacuna e rearma após r
   const { stateFile } = files(t);
   const input = dockerInput([risky, ...Array(5).fill(stopped)]);
   const run = (min, data = input) => runWatchdog({ stateFile, observed: collectTelemetry({ input: data, now: () => ago(-min) }) });
-  const expected = ["containers_stopped", "container_restart", "container_unlimited"];
+  const expected = ["containers_stopped", "container_risk"];
   assert.deepEqual(rules(run(0)), expected);
   assert.equal(run(30, { ...input, docker_inspect: "" }).status, "degraded");
   assert.equal(runWatchdog({ stateFile, now: iso(-45) }).alert_count, 0);
-  for (const minute of [60, 1439]) assert.equal(run(minute).suppressed_count, 3);
+  for (const minute of [60, 1439]) assert.equal(run(minute).suppressed_count, 2);
   const report = optimizerReport({ profile: {}, watchdogFile: stateFile, now: () => ago(-1439) });
   assert.equal(report.bottlenecks[0].count, 5);
   assert.deepEqual(rules(run(1440)), expected);
@@ -1395,7 +1589,7 @@ test("Docker e idle_worktrees renovam avisos em horários independentes e o Otim
   const { stateFile, input, trees, run } = idleRounds(t);
   const { docker, docker_inspect } = dockerInput([risky, ...Array(5).fill(stopped)]);
   Object.assign(input, { docker, docker_inspect });
-  const containers = ["containers_stopped", "container_restart", "container_unlimited"];
+  const containers = ["containers_stopped", "container_risk"];
   const both = [...containers, "idle_worktrees"];
   assert.deepEqual(rules(run(0)), both);
   for (const tree of trees) tree.lastActivityAt++;
@@ -1415,7 +1609,7 @@ test("Docker preserva a contagem e os achados se faltar uma linha ou uma data co
   const rows = input.docker_inspect.split("\n");
   for (const last of ["", rows[2].replace(iso(stopped.age), "0001-01-01T00:00:00Z"), rows[2].replace(iso(stopped.age), "1")]) {
     const result = check({ ...input, docker_inspect: [rows[0], rows[1], last].join("\n") });
-    assert.deepEqual(rules(result), ["container_restart", "container_unlimited"]);
+    assert.deepEqual(rules(result), ["container_risk"]);
     assert.equal(result.observed.sources.docker.status, "partial");
     assert.equal(result.observed.host.containers_running, 2);
     assert.equal(result.observed.host.containers.skipped, 1);
@@ -1828,9 +2022,9 @@ test("Otimizador mantém os gargalos e aponta o campo do perfil inválido", (t) 
   const profile = { organizations: [{ needs_you_spoc: "pm_global" }] };
   const report = optimizerReport({ profile, watchdogFile: stateFile, now: () => ms, collect: () => null });
   assert.deepEqual(report.bottlenecks, [
+    { rule_id: "pipeline_stage_failed", target_id: "deploy" },
     { rule_id: "idle_worktrees", target_id: "host" },
     { rule_id: "invalid_profile", target_id: "organizations[0].needs_you_spoc" },
-    { rule_id: "pipeline_stage_failed", target_id: "deploy" },
   ]);
   assert.deepEqual(readJson(stateFile), state);
 });

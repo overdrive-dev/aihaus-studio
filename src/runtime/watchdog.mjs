@@ -181,6 +181,8 @@ function evaluateHygiene(hygiene) {
 }
 
 const production = (env) => typeof env === "string" && /^(prod|production)$/i.test(env);
+const pipelineKey = (id) => "pipeline_stage_failed/" + id;
+const clockSkewMs = 60_000;
 
 export function acknowledgeProduction(file, fingerprint, emitted_at, by) {
   if (typeof file !== "string" || !file.trim() || !/^[a-f0-9]{64}$/.test(fingerprint) ||
@@ -190,14 +192,17 @@ export function acknowledgeProduction(file, fingerprint, emitted_at, by) {
   const stateFile = path.resolve(file);
   return withFileLock(stateFile + ".lock", () => {
     const state = readJson(stateFile);
-    const alert = state.last_alerts?.find((a) => a?.rule_id === "pipeline_stage_failed" && production(a.environment) &&
-      a.owner === "PM Global" && a.fingerprint === fingerprint && a.emitted_at === emitted_at);
-    const entry = alert && state.capacity_alert_history?.["pipeline_stage_failed/" + alert.target_id];
-    if (!entry || entry.fingerprint !== fingerprint || entry.emitted_at !== emitted_at || Date.parse(emitted_at) > Date.now()) {
+    const instant = Date.parse(emitted_at);
+    const alert = state.last_alerts?.find((a) => validAlert(a) && a.rule_id === "pipeline_stage_failed" && production(a.environment) &&
+      a.owner === "PM Global" && a.fingerprint === fingerprint && Date.parse(a.emitted_at) === instant);
+    const history = state.capacity_alert_history;
+    const entry = alert && (history?.[pipelineKey(fingerprint)] ?? history?.[pipelineKey(alert.target_id)]);
+    if (!entry || entry.fingerprint !== fingerprint || Date.parse(entry.emitted_at) !== instant || instant > Date.now() + clockSkewMs) {
       throw new Error("Emissão de produção não encontrada ou substituída.");
     }
     if (confirmed(entry, Date.now())) return { ok: true, acknowledgement: entry.acknowledgement };
-    entry.acknowledgement = { fingerprint, emitted_at, by, at: new Date().toISOString() };
+    entry.acknowledgement = { fingerprint, emitted_at: entry.emitted_at, by, at: new Date().toISOString() };
+    delete entry.pending_since;
     alert.acknowledgement = entry.acknowledgement;
     writeJsonAtomic(stateFile, state);
     return { ok: true, acknowledgement: entry.acknowledgement };
@@ -206,11 +211,17 @@ export function acknowledgeProduction(file, fingerprint, emitted_at, by) {
 
 function confirmed(entry, now) {
   const ack = entry?.acknowledgement;
-  return ack?.by === "pm_global" && ack.fingerprint === entry.fingerprint && ack.emitted_at === entry.emitted_at &&
-    timestamp(ack.at) && Date.parse(ack.at) >= Date.parse(entry.emitted_at) && Date.parse(ack.at) <= now + 60000;
+  return ack?.by === "pm_global" && ack.fingerprint === entry.fingerprint && timestamp(ack.at) &&
+    timestamp(ack.emitted_at) && Date.parse(ack.at) >= Date.parse(ack.emitted_at) - clockSkewMs &&
+    Date.parse(ack.at) <= now + clockSkewMs && now - Date.parse(ack.at) < 2 * 3600000;
 }
 
-function evaluateCapacity(cap, nowMs, prevHistory, productionRoute) {
+function pendingSince(entry) {
+  const emitted = Date.parse(entry.emitted_at);
+  return timestamp(entry.pending_since) ? Math.min(Date.parse(entry.pending_since), emitted) : emitted;
+}
+
+function evaluateCapacity(cap, nowMs, prevHistory, productionRoute, lastAlerts) {
   if (!cap) return { alerts: [], nextHistory: {} };
   const alerts = [];
   const nextHistory = {};
@@ -251,17 +262,39 @@ function evaluateCapacity(cap, nowMs, prevHistory, productionRoute) {
     }
   }
 
+  // Uma execução nova pode substituir a anterior antes da rodada de aviso direto.
+  const pending = new Map();
+  for (const entry of Object.values(prevHistory)) {
+    if (!entry.scope || entry.acknowledgement) continue;
+    pending.set(entry.scope, Math.min(pending.get(entry.scope) ?? Infinity, pendingSince(entry)));
+  }
   for (const pipe of cap.pipelines ?? []) {
     if (pipe.status === "Failed") {
-      const key = `pipeline_stage_failed/${pipe.pipeline_id}`;
-      const fp = sha256([pipe.pipeline_id, pipe.stage, pipe.execution_id ?? ""]);
-      const prev = prevHistory[key];
       const prod = production(pipe.environment);
-      const elapsed = prev?.fingerprint === fp ? nowMs - parseMs(prev.emitted_at) : null;
-      const overdue = prod && productionRoute.recipients && elapsed >= 15 * 60_000 && !confirmed(prev, nowMs);
-      const inCooldown = elapsed !== null && elapsed < 20 * 60_000 && !overdue;
+      const env = prod ? "prod" : pipe.environment;
+      const scope = sha256([pipe.pipeline_id, env, pipe.stage]);
+      const identity = [pipe.pipeline_id, pipe.stage, pipe.execution_id ?? ""];
+      // Preserve as impressões de produção já enviadas ao PM Global.
+      const fp = sha256(prod ? identity : [...identity, env]);
+      const key = pipelineKey(fp);
+      if (nextHistory[key]) continue;
+      // No estado antigo a etapa só está na impressão e o ambiente, no aviso.
+      const legacy = prevHistory[pipelineKey(pipe.pipeline_id)];
+      const prior = legacy && Array.isArray(lastAlerts) && lastAlerts.findLast((a) => validAlert(a) &&
+        a.rule_id === "pipeline_stage_failed" && a.target_id === pipe.pipeline_id && a.fingerprint === legacy.fingerprint);
+      const sameEnv = !prior || (production(prior.environment) ? "prod" : prior.environment) === env;
+      const prev = prevHistory[key] ?? (sameEnv && legacy?.fingerprint === sha256(identity) ? legacy : null);
+      if (prior && prod && sameEnv && !legacy.acknowledgement &&
+          legacy.fingerprint === sha256([pipe.pipeline_id, pipe.stage, prior.execution_id ?? ""])) {
+        pending.set(scope, pendingSince(legacy));
+      }
+      const acknowledged = confirmed(prev, nowMs);
+      const last = prev ? Date.parse(prev.emitted_at) : null;
+      const since = prev ? pendingSince(prev) : pending.get(scope);
+      const overdue = prod && productionRoute.recipients && !acknowledged && nowMs - since >= 14 * 60_000;
+      const inCooldown = last !== null && nowMs - last < 20 * 60_000 && !overdue;
       if (inCooldown) {
-        nextHistory[key] = prev;
+        nextHistory[key] = { ...prev, fingerprint: fp, scope };
       } else {
         alerts.push({
           domain: "capacity",
@@ -274,7 +307,10 @@ function evaluateCapacity(cap, nowMs, prevHistory, productionRoute) {
           ...(overdue && { direct_notice: "SRE ou, na ausência dele, PO avisa o titular diretamente. É só aviso, sem pedir decisão nem autorizar ação." }),
           fingerprint: fp,
         });
-        nextHistory[key] = { fingerprint: fp, count: 1, emitted_at: new Date(nowMs).toISOString() };
+        nextHistory[key] = { fingerprint: fp, scope, count: 1, emitted_at: new Date(nowMs).toISOString(),
+          ...(acknowledged && { acknowledgement: prev.acknowledgement }),
+          ...(prod && !acknowledged && !overdue && productionRoute.recipients && Number.isFinite(since) &&
+            { pending_since: new Date(since).toISOString() }) };
       }
     }
   }
@@ -283,7 +319,9 @@ function evaluateCapacity(cap, nowMs, prevHistory, productionRoute) {
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const timestamp = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
-const clockSkewMs = 10_000;
+const validAlert = (a) => record(a) && typeof a.rule_id === "string" && a.rule_id.length > 0 &&
+  ((typeof a.target_id === "string" && a.target_id.length > 0) || Number.isSafeInteger(a.target_id)) &&
+  (a.emitted_at == null || timestamp(a.emitted_at)) && (a.bot == null || typeof a.bot === "string");
 
 // Os caminhos do validador podem conter chaves arbitrárias fornecidas pelo perfil.
 function profileField(field) {
@@ -324,7 +362,7 @@ function checkedState(data, invalid, now, observed) {
     if (data[key] === undefined) continue;
     if (!record(data[key])) { invalid(); delete copy[key]; continue; }
     copy[key] = Object.fromEntries(Object.entries(data[key]).filter(([, entry]) => {
-      const valid = timestamp(entry?.emitted_at) && Date.parse(entry.emitted_at) <= now + 60000 && typeof entry?.fingerprint === "string";
+      const valid = timestamp(entry?.emitted_at) && Date.parse(entry.emitted_at) <= now + clockSkewMs && typeof entry?.fingerprint === "string";
       if (!valid) invalid();
       return valid;
     }));
@@ -392,7 +430,8 @@ function observedAlerts(observed, previous, now, invalid, idleHistory, recurring
     if (observed !== previous) {
       source.code ??= null;
       source.last_ok_at = ok && source.status !== "unavailable" ? observed.collected_at : last?.last_ok_at ?? null;
-      source.consecutive_failures = ok ? 0 : (last?.consecutive_failures ?? 0) + 1;
+      const changed = name === "docker" && (source.code === "container_limit") !== (last?.code === "container_limit");
+      source.consecutive_failures = ok ? 0 : changed ? 1 : (last?.consecutive_failures ?? 0) + 1;
     }
     if (!ok && source.last_ok_at && source.consecutive_failures >= 3) {
       const limit = name === "docker" && source.code === "container_limit";
@@ -418,9 +457,8 @@ function observedAlerts(observed, previous, now, invalid, idleHistory, recurring
       }
     }
     for (const [id, conditions] of grouped) {
-      for (const { key, code } of conditions) {
-        alert("container_" + key, id, { ...action, code }, [code]);
-      }
+      if (conditions.length > 1) alert("container_risk", id, { ...action, reasons: conditions }, conditions);
+      else alert("container_" + conditions[0].key, id, { ...action, code: conditions[0].code }, [conditions[0].code]);
     }
   }
   if (sources.disk?.consulted !== false) {
@@ -460,8 +498,22 @@ function observedAlerts(observed, previous, now, invalid, idleHistory, recurring
     if (worktrees.length) alert("idle_worktrees", "host", { owner: "Tech Lead", autonomy_action: "p02", worktrees },
       worktrees.map((w) => [w.id, w.last_activity_at, w.at_limit]));
   }
+  // A pane não renova o lembrete. Só reaproveite o mesmo vínculo ainda ativo.
+  const automations = sources.automations;
+  const expires = Date.parse(automations?.last_ok_at) + 3600000;
+  const cached = new Map();
+  if (automations?.status !== "ok" && expires > now && expires <= now + 3600000 + clockSkewMs &&
+      Array.isArray(previous?.orca?.waiting_items)) {
+    for (const row of previous.orca.waiting_items) if (row?.wakes_at || row?.recurring) cached.set(itemKey(row.bot, row.id), row);
+  }
   for (const item of orca.waiting_items ?? []) {
     const key = itemKey(item.bot, item.id);
+    const prior = cached.get(key);
+    if (prior && item.automation_refs?.length &&
+        (!prior.automation_refs || prior.automation_refs.every((ref) => item.automation_refs.includes(ref)))) {
+      const until = Math.max(prior.wakes_at ?? 0, prior.recurring ? recurring[key] + 86400000 : 0);
+      if (until > now) item.wakes_at = Math.max(item.wakes_at ?? 0, Math.min(until, expires));
+    }
     if (item.recurring) {
       // nextRunAt avança a cada disparo e não pode renovar a janela.
       if (!Number.isSafeInteger(recurring[key]) || recurring[key] > now + 60000) recurring[key] = now;
@@ -484,14 +536,14 @@ function historyKey(a) {
   return key;
 }
 const dailyDocker = (key) => key === "collector_degraded/docker" || key === "collector_degraded/docker/container_limit" || key === "containers_stopped/docker" ||
-  key.startsWith("container_restart/") || key.startsWith("container_unlimited/");
+  key.startsWith("container_restart/") || key.startsWith("container_unlimited/") || key.startsWith("container_risk/");
 const owners = new Set(["PM Global", "Tech Lead", "Scrum Master", "PO + Scrum Master", "Scrum Master + PO", "Tech Lead + PO"]);
 
 // O precheck não sabe se houve entrega. Preserve a hora original até a leitura do agente.
 function recentAlerts(state, alerts, nowMs, checked_at, productionRoute, scheduled) {
   const recent = [];
   for (const a of Array.isArray(state.last_alerts) ? state.last_alerts : []) {
-    if (!record(a)) continue;
+    if (!validAlert(a)) continue;
     if (a.rule_id === "waiting_item" && scheduled.has(itemKey(a.bot, a.target_id))) continue;
     const key = historyKey(a);
     const emitted_at = a.emitted_at ?? state.alert_history?.[key]?.emitted_at ??
@@ -511,10 +563,11 @@ function recentAlerts(state, alerts, nowMs, checked_at, productionRoute, schedul
     }
     if (!owners.has(a.owner) && !(typeof a.owner === "string" && /^[\w:.-]{1,256}$/.test(a.owner))) delete a.owner;
   }
-  return recent.sort(diskFirst);
+  return recent.sort(byPriority);
 }
 
-const diskFirst = (a, b) => Number(b.rule_id === "disk_low") - Number(a.rule_id === "disk_low");
+const priority = (a) => a.rule_id === "disk_low" ? 0 : a.rule_id === "pipeline_stage_failed" && production(a.environment) ? 1 : 2;
+const byPriority = (a, b) => priority(a) - priority(b);
 
 function compact({ collected_at, host, orca }) {
   const { cpu_percent, cpu_window_seconds, ram_percent, capacity, heavy_running, heavy_queued,
@@ -537,8 +590,7 @@ export function runWatchdog({
   // Sem perfil confirmado, não deduza que a agência opera sem PM Global.
   const productionRoute = profile !== undefined && !issues.size && !Object.hasOwn(profile, "needs_you_spoc")
     ? { owner: "PO", autonomy_action: "notify_po" }
-    : { owner: "PM Global", autonomy_action: "notify_pm_global",
-      ...(profile?.needs_you_spoc === "pm_global" && { recipients: ["PM Global", "SRE"] }) };
+    : { owner: "PM Global", autonomy_action: "notify_pm_global", recipients: ["PM Global", "SRE"] };
   const absState = stateFile ? path.resolve(stateFile) : null;
   const persist = !dryRun && absState !== null;
   const evaluate = () => {
@@ -571,7 +623,6 @@ export function runWatchdog({
     }
     if (corrupt) rawAlerts.push({ domain: "watchdog", rule_id: "state_corrupt", target_id: "watchdog",
       autonomy_action: "notify_po_sm", fingerprint: sha256(["state_corrupt"]) });
-    rawAlerts.sort(diskFirst);
 
     const alerts = [];
     const suppressed = [];
@@ -600,8 +651,9 @@ export function runWatchdog({
         nextHistory[key] = { fingerprint: a.fingerprint, emitted_at: new Date(nowMs).toISOString() };
       }
     }
-    const capRes = evaluateCapacity(state.capacity_watch, nowMs, state.capacity_alert_history ?? {}, productionRoute);
+    const capRes = evaluateCapacity(state.capacity_watch, nowMs, state.capacity_alert_history ?? {}, productionRoute, state.last_alerts);
     alerts.push(...capRes.alerts);
+    alerts.sort(byPriority);
     const checked_at = new Date(nowMs).toISOString();
     if (persist) {
       const scheduled = new Set();

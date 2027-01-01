@@ -160,20 +160,20 @@ const rule = {
   conversation: "O aval escrito pelo titular em conversa que ele iniciou com PO ou SRE vale como registro do titular só no escopo escrito. Confira, registre a referência e informe o PM Global sem repetir a pergunta.",
   chat: "Aval em conversa iniciada pelo titular ou resposta escrita ao aviso direto vale no escopo escrito. Confira, referencie e informe PM Global sem reperguntar.",
   limit: "O aviso não autoriza intervenções. §4 continua exigindo aval.",
-  timeout: "Em falha crítica de produção, o Vigia avisa PM Global e SRE. O PM Global avisa o titular imediatamente e confirma com `aihaus-studio watchdog --ack <fingerprint> --emitted-at <emitted_at> --by pm_global --state-file <estado>`. Sem confirmação, na primeira rodada a partir de 15 minutos da emissão, o SRE ou, na ausência dele, o PO avisa o titular diretamente. É só aviso, sem perguntas, pedido de decisão ou autorização para agir. A resposta escrita do titular ao aviso direto vale como registro dele só no escopo escrito. Quem recebe confere na origem, registra a referência e informa o PM Global. Dúvidas e §4 continuam pelo PM Global.",
-  receiptPrompt: "O PM Global confirma com watchdog --ack. Sem confirmação em 15 minutos, o SRE ou, na ausência dele, o PO só avisa o titular, sem perguntas, pedido de decisão ou autorização para agir. Resposta escrita do titular ao aviso direto vale só no escopo escrito. Quem recebe confere e informa o PM Global.",
+  timeout: "Em falha crítica de produção, o Vigia avisa PM Global e SRE. O PM Global avisa o titular imediatamente. Só ele confirma com `aihaus-studio watchdog --ack <fingerprint> --emitted-at <emitted_at> --by pm_global --state-file <estado>`. Sem confirmação, na primeira rodada a partir de 14 minutos da emissão, o SRE ou, na ausência dele, o PO avisa o titular diretamente. É só aviso, sem perguntas, pedido de decisão ou autorização para agir. A resposta escrita do titular ao aviso direto vale como registro dele só no escopo escrito. Quem recebe confere na origem, registra a referência e informa o PM Global. Dúvidas e §4 continuam pelo PM Global.",
+  receiptPrompt: "Inclua na mensagem ao PM Global o fingerprint, a hora da emissão (emitted_at) e o arquivo de estado da rodada, de preferência no comando pronto aihaus-studio watchdog --ack <fingerprint> --emitted-at <emitted_at> --by pm_global --state-file <estado>. Só ele confirma. Se houver direct_notice a partir de 14 minutos sem confirmação, o SRE ou, na ausência dele, o PO só avisa o titular, sem perguntas, pedido de decisão ou autorização para agir. Resposta escrita do titular ao aviso direto vale só no escopo escrito. Quem recebe confere e informa o PM Global.",
   incident: "Em falha crítica de produção, o SRE trata a falha e avisa o PM Global, que avisa o titular imediatamente. Só sem PM Global configurado, PO ou SRE avisa o titular diretamente de imediato. O aviso independe de triagem operacional e não autoriza intervenções. §4 continua exigindo aval.",
-  brief: "Decida e registre questões técnicas, operacionais ou de processo fora de §4. Envie impasses, negócio e §4 ao PM Global com contexto, opções e recomendação.",
-  v8brief: "Resolva e registre operação, processo e técnica fora de §4. Envie dúvidas, negócio e §4 ao PM Global com contexto, opções e recomendação.",
+  brief: "Decida e registre técnica, operação e processo fora de §4. Envie impasses, negócio e §4 ao PM Global com contexto, opções e recomendação.",
+  v8brief: "Resolva e registre operação/processo/técnica fora de §4. Envie dúvidas, negócio e §4 ao PM Global com contexto, opções e recomendação.",
   send: "Em falha crítica de produção, avise imediatamente o PM Global sem esperar triagem do PO. Só sem PM Global configurado, avise o PO para que ele informe o titular.",
   watch: "Em falha crítica de produção, avise o PM Global e o SRE imediatamente. O PM Global avisa o titular. Sem PM Global configurado, acione o PO ou SRE para avisar o titular.",
   field: "Na raiz do perfil, use `\"needs_you_spoc\": \"pm_global\"` quando houver PM Global. É o único valor aceito. Campo ausente significa que não há PM Global configurado, inclusive em perfis antigos. Não defina o campo na organização nem no projeto. Valor inválido exige correção. Indisponibilidade ou silêncio do PM não autoriza perguntas diretas ao titular. Siga o [fluxo de dúvidas](../docs/ROUTINES-AND-GOVERNANCE.md#fluxo-de-dúvidas).",
   harness: "3. **Portão humano** — siga o [fluxo de dúvidas](../../docs/ROUTINES-AND-GOVERNANCE.md#fluxo-de-dúvidas). Só o PM Global apresenta 3 opções ao titular, inclusive em produção e mudanças do Core. Só sem PM Global configurado, PO ou SRE assume o contato. Pause apenas a tarefa dependente.",
-  migrationGuide: "Atualize as automações existentes do Vigia de projeto. Troque `watchdog --state-file` por `watchdog --profile \"<perfil.json>\" --state-file` e mantenha `--precheck` sem `--collect`. Sem perfil ou com perfil inválido, falhas de produção vão ao PM Global. Só um perfil válido sem `needs_you_spoc` encaminha ao PO.",
+  migrationGuide: "Atualize as automações existentes do Vigia de projeto. Troque `watchdog --state-file` por `watchdog --profile \"<perfil.json>\" --state-file` e mantenha `--precheck` sem `--collect`. Sem perfil ou com perfil inválido, falhas de produção vão ao PM Global e ao SRE. Só um perfil válido sem `needs_you_spoc` encaminha ao PO.",
   alert: "Na falha crítica de produção, avise imediatamente PM Global e SRE. PM Global avisa o titular. Só sem PM Global configurado, PO avisa o titular imediatamente. Dispense triagem prévia.",
-  poStep: "[1ª peneira](../governance/etapas-de-autonomia.md#po-do-projeto). 2ª com PM Global. Separe execução/revisão.",
-  pmNotice: "Consulte L4 antes de pedir status. Encaminhe código ao PO do projeto. Em falha crítica de produção, confirme com `watchdog --ack` e avise o titular imediatamente.",
-  sreNotice: "Produção crítica? Avise PM Global (confirma com `watchdog --ack`) ou, sem ele, titular.",
+  poStep: "[Refine na 1ª peneira](../governance/etapas-de-autonomia.md#po-do-projeto). 2ª com PM Global. Separe execução/revisão.",
+  pmNotice: "Consulte L4 antes de pedir status. Encaminhe código ao PO do projeto. Em produção crítica, só você confirma com `watchdog --ack` e avisa o titular imediatamente.",
+  sreNotice: "Produção crítica? Avise PM Global (só ele confirma com `watchdog --ack`) ou, sem ele, titular.",
   v8routine: "Registre operação, higiene (p02), memórias C2/C3/C4 e memory-prune sem conflito em recibo ou resumo. Justifique entregas fora de §4. Rastreie ressalvas não bloqueantes em novas tarefas.",
   v8merger: "Integre em dev/homologação após revisão independente verde fora de §4.",
   v8pmline: "Com SRE Infra, confira leitura, escrita, recuo e retirada em pacote único conforme política de fluxo. Em infraestrutura, aprove apenas leitura, redução de privilégio ou ajuste reversível com parecer do Auditor Infra e cópia da política anterior. Permissão externa nova exige o titular. Ninguém aprova a própria ação.",
@@ -232,7 +232,7 @@ test("autonomia: regras normativas, alçadas e quatro etapas de medição em cad
     ["Release v2", v2[release], [rule.release, rule.verify]],
     ["Release v8", v8[release], [rule.v8merger, rule.publish, rule.verify, "Dúvidas ao PM Global."]],
     ["L0 v8", v8[agents], [rule.verify, rule.conversation, rule.prod, rule.publish, rule.preflight, rule.scope, rule.migration, rule.memory, rule.proof, rule.auth, rule.core, rule.never, rule.pm, rule.fallback, rule.workers, rule.bots, rule.wait]],
-    ["PM v8", v8[pm], [...factoryRoles, rule.prod, rule.core, rule.pmAction, rule.v8pmline, "Preserve itens independentes durante bloqueios. Em falha crítica de produção, confirme com `watchdog --ack` e avise o titular imediatamente."]],
+    ["PM v8", v8[pm], [...factoryRoles, rule.prod, rule.core, rule.pmAction, rule.v8pmline, "Preserve itens independentes durante bloqueios. Em produção crítica, só você confirma com `watchdog --ack` e avisa o titular imediatamente."]],
     ["PO v8", v8[po], [...factoryRoles, rule.chat, rule.sreNotice, [rule.brief, rule.newApproval, rule.directAction].join(" ")]],
     ["Auditor v8", v8["core/roles/auditor_infra.md"], [rule.v8go, rule.v8aud]],
     ["SRE v8", v8["core/roles/sre_infra.md"], [rule.v8sre, rule.verify, rule.sreNotice, rule.limit]],
@@ -317,14 +317,17 @@ test("autonomia: regras normativas, alçadas e quatro etapas de medição em cad
   assert.equal(blueprint.infra_squad_contract.production, "single_owner_go_plus_final_check");
 });
 
-test("falha crítica: só o aviso direto é permitido após 15 minutos sem confirmação", () => {
+test("falha crítica: só o aviso direto é permitido após 14 minutos sem confirmação", () => {
   function checkContract(contract) {
-    assert.match(contract, /PM Global .*confirma .*watchdog --ack/);
+    assert.match(contract, /(?:PM Global \(só ele|Só o PM Global) confirma com `watchdog --ack`/);
     assert.match(contract, /resposta escrita .*aviso direto.*(?:escopo escrito|limitada ao escrito).*informe .*PM Global/i);
     assert.ok(estimateTokens(contract) <= 500);
   }
   const read = (p) => readFileSync(path.join(STUDIO_ROOT, p), "utf8");
   const factory = JSON.parse(read("graphs/factory-v8.icm-flow.json"));
+  const guide = read("docs/ROUTINES-AND-GOVERNANCE.md").replace(/\r\n/g, "\n");
+  assert.ok(guide.includes('```sh\naihaus-studio watchdog --ack "<fingerprint>" --emitted-at "<emitted_at>" --by pm_global --state-file "<privado>/watchdog-state.json"\n```'));
+  assert.match(guide, /14 minutos.*direct_notice/);
   for (const file of ["docs/ROUTINES-AND-GOVERNANCE.md", "setup/SETUP-WITH-LLM.md",
     "setup/templates/souls/po.example.md", "setup/templates/souls/sre-infra.example.md", "setup/templates/souls/watcher.example.md"]) {
     assertPolicy(file, read(file), [rule.timeout]);
@@ -336,15 +339,16 @@ test("falha crítica: só o aviso direto é permitido após 15 minutos sem confi
     }
     for (const role of ["po", "watcher", ...(graph.diagrams ? ["sre_infra"] : [])]) {
       const contract = files[`core/roles/${role}.md`];
-      assert.match(contract, /aviso após 15 minutos\]\(\.\.\/governance\/perfis-e-auto-melhoria\.md#política-de-autonomia\)/i);
+      assert.match(contract, /aviso após 14 minutos\]\(\.\.\/governance\/perfis-e-auto-melhoria\.md#política-de-autonomia\)/i);
       checkContract(contract);
     }
   }
   const { files } = compileGraph(factory);
   assertPolicy("L0 v8", files["core/roles/templates/AGENTS.md"], [rule.timeout]);
+  assert.ok(files["core/roles/sre_infra.md"].includes("Via permanente restrita e migração aditiva segura exigem cinco condições cumulativas. Auditor confere."));
   for (const role of ["po", "watcher", "sre_infra"]) {
     const contract = files[`core/roles/${role}.md`];
-    assert.match(contract, /aviso após 15 minutos no L0\.|L0 \(15 minutos\)/i);
+    assert.match(contract, /aviso após 14 minutos no L0\.|L0 \(14 minutos\)/i);
     checkContract(contract);
   }
 });
@@ -1127,7 +1131,8 @@ test("Vigia recupera avisos só pelo recibo, inclusive com leitura tardia", () =
   const guide = readFileSync(path.join(STUDIO_ROOT, "setup/harnesses/orca.md"), "utf8");
   const project = guide.split("\n").find((line) => line.includes('--name "Vigia - <projeto>"'));
   assert.ok(project.includes('watchdog --profile "<privado>/agency-profile.json" --state-file'));
-  for (const text of [watch.prompt, project]) {
+  const host = guide.split("\n").find((line) => line.includes('--name "Vigia"'));
+  for (const text of [watch.prompt, host, project]) {
     assert.ok(text.includes("Encaminhe decisões ao PM Global. " + rule.alert + " " + rule.receiptPrompt));
     assert.match(text, /cada item sem recibo válido, inclusive de rodadas anteriores/);
     assert.match(text, /Só após o envio.*watchdog-receipts\.log.*uma linha por aviso.*fingerprint emitted_at.*Se faltar emitted_at, use last_checked_at/);
