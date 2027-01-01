@@ -4,7 +4,7 @@ import { constants } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const child = spawn(process.argv[2], { shell: true, stdio: "inherit" });
-let code, deadline = Infinity, peak = 0, abort = false;
+let code, deadline = Infinity, peak = 0, abort = false, psWorked = false;
 child.on("exit", (status, signal) => {
   code = status ?? 128 + constants.signals[signal];
   deadline = Math.min(deadline, Date.now() + 5000);
@@ -41,7 +41,8 @@ while (!abort) {
     if (group === process.pid && pid !== process.pid && pid !== ps.pid) bytes += rss * 1024;
   }
   peak = Math.max(peak, bytes);
-  if (code !== undefined && (ps.status !== 0 || !bytes)) {
+  if (ps.status === 0) psWorked = true;
+  if (code !== undefined && (ps.status === 0 ? !bytes : !psWorked || ps.error?.code === "ENOENT")) {
     // Sem ps, encerre o grupo por segurança, sem anunciar sobras não observadas.
     finish(ps.status !== 0, false);
     break;

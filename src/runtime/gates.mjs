@@ -310,12 +310,52 @@ export function verifyBundle({ repo, baseRef, candidateRef = "HEAD", manifest } 
 
 const validPid = (pid) => Number.isSafeInteger(pid) && pid > 0 && pid <= 0x7fffffff;
 
+export const preferenceMs = 30 * 60_000;
+
+export function refreshPreference(state, now) {
+  let changed = false;
+  if (state.last_test_end > now || (state.last_test_end !== undefined && !Number.isFinite(state.last_test_end))) {
+    delete state.last_test_end;
+    changed = true;
+  }
+  const window = state.worker_preference;
+  if (window === undefined) return changed;
+  if (!Number.isSafeInteger(window?.seq) || window.seq <= 0 || !Number.isSafeInteger(window.until) ||
+      window.until <= 0 || window.until > now + preferenceMs) {
+    delete state.worker_preference;
+    return true;
+  }
+  const job = state.jobs.find((j) => j.seq === window.seq && j.lane === "heavy");
+  if (!job) {
+    delete state.worker_preference;
+    return true;
+  }
+  if (job.status !== "queued" && window.until > now) {
+    window.until = now;
+    return true;
+  }
+  // Preserve também a janela concedida por uma versão anterior.
+  if (job.status === "queued" && !job.preference_used) {
+    job.preference_used = true;
+    return true;
+  }
+  return changed;
+}
+
 function cancelJob(state, job, reason, transfer = false) {
   // O SHA pode mudar entre a admissão e o início do auxiliar.
   const pending = job.status === "queued" || (job.status === "running" && !job.owner?.child_pid);
+  if (pending && job.status === "running" && reason === "superseded_sha" && job.returning) {
+    job.refused_sha = true;
+    if (job.streak_before !== undefined) state.lanes[job.lane].dev_int_streak = job.streak_before;
+  }
   if (!transfer && job.returning && job.position && pending) {
     const displaced = state.jobs.find((j) => j.seq === job.position && j.status === "queued" && !j.returning);
     if (displaced) {
+      if (job.refused_sha) {
+        job.displaced_position = displaced.position;
+        job.displaced_at = displaced.position_at;
+      }
       delete displaced.position;
       delete displaced.position_at;
     }
@@ -361,6 +401,7 @@ export function withQueueState({ stateFile, now = Date.now, isAlive = pidAlive, 
         if (nowMs - seen < 600_000) continue;
       }
       if (expired || (!alive && !child && local && validPid(owner.pid))) {
+        if (job.lane === "heavy" && job.status === "running") state.last_test_end = nowMs;
         cancelJob(state, job, "owner_dead");
         dirty = true;
       }
@@ -372,11 +413,7 @@ export function withQueueState({ stateFile, now = Date.now, isAlive = pidAlive, 
       state.workers = active;
     }
     const result = fn(state, nowMs);
-    const preference = state.worker_preference;
-    if (preference?.until > nowMs && !state.jobs.some((j) => j.seq === preference.seq && j.status === "queued")) {
-      preference.until = nowMs;
-      dirty = true;
-    }
+    if (refreshPreference(state, nowMs)) dirty = true;
     if (dirty) writeJsonAtomic(abs, state);
     return result;
   });
@@ -412,10 +449,11 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
       }
       const sha = String(input.sha || "").toLowerCase();
       const cwd = path.resolve(input.cwd || ".");
+      const sameRequest = (j) => j.lane === lane && ((input.run_id && j.run_id === input.run_id) || j.cwd === cwd);
       const cancelled = [];
       let replaced;
       for (const j of state.jobs) {
-        if (j.lane === lane && j.status === "queued" && j.sha !== sha && ((input.run_id && j.run_id === input.run_id) || j.cwd === cwd)) {
+        if (sameRequest(j) && j.status === "queued" && j.sha !== sha) {
           if (!replaced && j.returning && input.priority === "card-return" && j.project === (input.project || cwd)) {
             replaced = j;
           }
@@ -426,9 +464,25 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
       const job = { seq: ++state.seq, lane, run_id: input.run_id ?? null, cwd, sha, priority: input.priority === "card-return" ? "card-dev" : input.priority, status: "queued", created_at: nowIso };
       if (lane === "heavy") {
         job.small = input.small === true;
+        if (Number.isFinite(input.deadline)) job.deadline = input.deadline;
         job.project = input.project || cwd;
         if (input.priority === "card-return") {
           job.returning = true;
+          const last = state.jobs.findLast(sameRequest);
+          if (!replaced && last?.refused_sha && last.project === job.project && last.sha !== sha) {
+            replaced = last;
+            // A recusa desfez a troca. Só o mesmo comum pode voltar a ceder.
+            const common = state.jobs.find((j) => j.seq === last.position && j.status === "queued");
+            if (common && last.displaced_position) {
+              if (common.position) {
+                // Outra devolução já assumiu essa troca. Preserve o lugar próprio do retorno.
+                replaced = { position: last.displaced_position, position_at: last.displaced_at };
+              } else {
+                common.position = last.displaced_position;
+                common.position_at = last.displaced_at;
+              }
+            }
+          }
           // Mesmo sem troca, o SHA novo conserva o lugar do primeiro retorno.
           if (replaced) {
             job.position = replaced.position ?? replaced.seq;
@@ -489,6 +543,7 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
       }
       if (operation === "claim" && picked) {
         picked.status = "running";
+        if (picked.returning) picked.streak_before = laneCfg.dev_int_streak;
         if (picked.priority === "dev-int") laneCfg.dev_int_streak += 1;
         else if (picked.priority === "card-dev") laneCfg.dev_int_streak = 0;
         return save({ job: picked });
@@ -497,11 +552,13 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
     }
     if (operation === "complete" || operation === "cancel") {
       if (!job) throw new Error(`Job não encontrado: seq=${input.seq}`);
-      if (operation === "cancel") cancelJob(state, job);
+      const running = lane === "heavy" && job.status === "running";
+      if (operation === "cancel") cancelJob(state, job, input.reason);
       else {
         job.status = input.status || "completed";
         delete job.reserve;
       }
+      if (running && !job.refused_sha) state.last_test_end = nowMs;
       return save({ job });
     }
     throw new Error(`Operação inválida na fila de testes: ${operation}`);

@@ -509,10 +509,31 @@ test("sem CPU por uma janela inteira, só o histórico de RAM baixa libera o hol
     assert.equal(hostUsage([sample(0), bad], sample(60_000), limits, true).recovered, false);
   }
   assert.equal(hostUsage([counter(0)], sample(60_000), limits, true).recovered, false);
+  assert.equal(hostUsage([sample(0)], sample(59_999), limits, true).recovered, false);
+  assert.equal(hostUsage([sample(0), sample(30_000)], counter(60_000), limits, true).recovered, false);
+  assert.equal(hostUsage([sample(0)], sample(60_000, 80), limits, true).recovered, false);
+  assert.equal(hostUsage([sample(0)], sample(60_000, null), limits, true).recovered, false);
   hold("set", { reason: "capacity_high", metric: "ram", session: "one" });
   opts.sample = () => counter(opts.now(), 75, null);
   assert.equal((await checkHostCapacity({ ...opts, recheck: true })).holds.at(-1).status, "active");
   assert.equal((await checkHostCapacity(opts)).ok, false);
+});
+
+test("a leitura boa de CPU entre duas falhas conta mesmo dentro dos 10 s", async (t) => {
+  const { opts, hold, advance, read } = fixture(t);
+  hold("set", { reason: "capacity_high", metric: "cpu" });
+  const missing = () => ({ at: opts.now(), cpu: null, ram: 40 });
+  const check = () => checkHostCapacity({ ...opts, sample: missing });
+  await check();
+  advance(30_000);
+  await check();
+  advance(5_000);
+  await measureHost({ ...opts, deadline: opts.now() });
+  advance(25_000);
+  assert.equal((await check()).metric, "cpu");
+  assert.equal(read().holds[0].status, "active");
+  advance(60_000);
+  assert.equal((await check()).ok, true);
 });
 
 test("a morte forçada do heavy-run encerra o teste antes de reutilizar a vaga", async (t) => {
@@ -959,6 +980,7 @@ test("heavy-run padrão dá preferência à fila aos 30 minutos e expira em 120"
   assert.equal(result, 75);
   assert.equal(opts.now() - start, 7_200_000);
   assert.equal(read().jobs[0].status, "cancelled");
+  assert.equal(read().jobs[0].deadline, start + 7_200_000);
   assert.deepEqual(messages.map((m) => m.reason), ["timeout"]);
   assert.equal(messages[0].metric, "ram");
 });
@@ -969,11 +991,12 @@ test("prazo curto avisa e Docker ou Podman no comando força a classe pesada", a
   for (const [waitMinutes, command, container, inferred] of [
     [29, "echo docker compose version", false, true], [30, "echo Podman.exe info", false, true],
     [31, "echo docker version", true, false], [31, "node test.cjs", false, false],
+    [59, "node test.cjs", false, false], [60, "node test.cjs", false, false],
   ]) {
     const messages = [];
     assert.equal(await heavyRun({ ...opts, env: { ...process.env, AIHAUS_HEAVY_SLOT: "" },
       command, waitMinutes, memoryMb: 1, container, stderr: { write: (s) => messages.push(JSON.parse(s)) } }), 75);
-    assert.equal(messages.some((m) => m.warning === "worker_preference_unreachable"), waitMinutes <= 30);
+    assert.equal(messages.some((m) => m.warning === "worker_preference_unreachable"), waitMinutes < 60);
     assert.equal(messages.some((m) => m.warning === "container_inferred"), inferred);
     assert.equal(read().jobs.at(-1).small, !container && !inferred);
     assert.equal(messages.at(-1).hold_reason, "manual");
@@ -1260,53 +1283,115 @@ test("recuo do relógio reinicia o prazo de um PID observado com heartbeat venci
   assert.equal(queue("status").queued_count, 0);
 });
 
-function retention(interval, timeout) {
+function retention(interval, timeout, runtime) {
   const state = { jobs: [] };
-  let stopped = 0;
+  let stopped = 0, consecutive = 0, longest = 0, running, last;
   for (let minute = 0; minute < 1440; minute++) {
     const now = minute * 60_000;
-    const expired = state.jobs.find((job) => Date.parse(job.created_at) === now - timeout * 60_000);
+    const expired = state.jobs.find((job) => job.deadline === now);
     if (expired) expired.status = "cancelled";
     if (minute % interval === 0) {
-      state.jobs.push({ seq: state.jobs.length + 1, lane: "heavy", created_at: iso(now), status: "queued" });
+      state.jobs.push({ seq: state.jobs.length + 1, lane: "heavy", created_at: iso(now), status: "queued",
+        deadline: Number.isFinite(timeout) ? now + timeout * 60_000 : undefined });
+    }
+    // A 84% só os pequenos podem rodar. Simule um a cada quatro horas, a partir da primeira hora.
+    if (runtime && minute % 240 === 60) {
+      running = { seq: state.jobs.length + 1, lane: "heavy", small: true, status: "running" };
+      state.jobs.push(running);
+    }
+    if (running && minute % 240 === 60 + runtime) {
+      running.status = "completed";
+      state.last_test_end = now;
+      running = undefined;
     }
     const current = counter(now, 40, 84);
     assert.equal(admitHost(state, now, { limits, current }).metric, "ram");
     const worker = admitHost(state, now, { kind: "worker", limits, current });
-    if (!worker.ok) {
+    if (running) assert.equal(worker.reason, "test_running");
+    else if (!worker.ok) {
       assert.equal(worker.reason, "test_waiting");
+      const window = state.worker_preference;
+      if (window !== last) {
+        assert.equal(window.until, now + 30 * 60_000);
+        assert.ok(now >= Math.max(last?.until ?? 0, state.last_test_end ?? 0) + 30 * 60_000);
+        assert.ok((state.jobs[window.seq - 1].deadline ?? Infinity) >= window.until);
+        last = window;
+      }
       stopped++;
     }
+    consecutive = worker.ok ? 0 : consecutive + 1;
+    longest = Math.max(longest, consecutive);
     state.samples = [current];
   }
-  return stopped;
+  return { stopped, longest };
 }
 
 for (const interval of [5, 10, 31, 120]) test("24 h a 84% com um pesado a cada " + interval + " min", (t) => {
-  const standard = retention(interval, 120);
-  const continuous = retention(interval, Infinity);
-  t.diagnostic(`Retenção em 1440 min com prazo padrão: ${standard} min. Sem vencimento: ${continuous} min.`);
-  assert.ok(standard > 0 && standard <= 720);
-  assert.equal(continuous, interval === 120 ? 360 : 720);
+  for (const timeout of [120, Infinity]) for (const runtime of [0, 25, 70]) {
+    const { stopped, longest } = retention(interval, timeout, runtime);
+    t.diagnostic(`intervalo=${interval} prazo=${timeout} execução=${runtime} preferência=${stopped} máximo seguido=${longest} min`);
+    assert.ok(stopped > 0 && stopped <= 720);
+    assert.equal(longest, 30 + runtime);
+    if (!runtime) assert.equal(stopped, interval === 120 ? 360 : 720);
+  }
 });
 
 test("a janela vizinha é adiada e cada pedido só retém uma vez", () => {
   const jobs = [0, 15, 30, 65].map((minute, seq) => ({
-    seq, lane: "heavy", status: "queued", created_at: iso(minute * 60_000),
+    seq: seq + 1, lane: "heavy", status: "queued", created_at: iso(minute * 60_000),
   }));
   const state = { jobs };
   const allows = (minute) => admitHost(state, minute * 60_000,
     { kind: "worker", limits, current: counter(minute * 60_000) }).ok;
   for (const minute of [30, 45, 59]) assert.equal(allows(minute), false);
   for (const minute of [60, 61, 74, 75, 89]) assert.ok(allows(minute));
-  for (const [seq, start] of [[1, 90], [2, 150], [3, 210]]) {
+  for (const [seq, start] of [[2, 125], [3, 185], [4, 245]]) {
     assert.equal(allows(start), false);
     assert.equal(state.worker_preference.seq, seq);
     assert.equal(allows(start + 29), false);
     assert.ok(allows(start + 30));
     assert.ok(allows(start + 59));
   }
-  assert.ok(allows(270));
+  assert.ok(allows(305));
+});
+
+test("a concessão tardia escolhe o mais antigo com prazo e preserva pedidos legados", () => {
+  const minute = 60_000;
+  const jobs = [0, 2, 1, 3].map((age, i) => ({
+    seq: i + 1, lane: "heavy", status: "queued", created_at: iso(age * minute),
+  }));
+  jobs[0].deadline = 89 * minute - 1;
+  jobs[2].deadline = 89 * minute;
+  const state = { jobs };
+  const guard = (m) => admitHost(state, m * minute, { kind: "worker", limits, current: counter(m * minute) });
+  assert.equal(guard(59).reason, "test_waiting");
+  assert.deepEqual(state.worker_preference, { seq: 3, until: 89 * minute });
+  assert.equal(guard(88).reason, "test_waiting");
+  assert.ok(guard(89).ok);
+  assert.equal(guard(160).reason, "test_waiting");
+  assert.equal(state.worker_preference.seq, 2);
+});
+
+test("recuo de horas com janela aberta ou vencida descarta o futuro sem excluir o vizinho", () => {
+  const minute = 60_000;
+  for (const elapsed of [10, 40]) {
+    const jobs = [1, 2].map((seq) => ({ seq, lane: "heavy", status: "queued", created_at: iso(0) }));
+    const state = { jobs };
+    const guard = (m) => admitHost(state, m * minute, { kind: "worker", limits, current: counter(m * minute) });
+    assert.equal(guard(240).reason, "test_waiting");
+    assert.equal(guard(240 + elapsed).ok, elapsed >= 30);
+    state.last_test_end = 200 * minute;
+    assert.ok(guard(5).ok);
+    assert.equal(state.worker_preference, undefined);
+    assert.equal(guard(30).reason, "test_waiting");
+    assert.equal(state.worker_preference.seq, 2);
+    assert.ok(guard(90).ok);
+  }
+  for (const [seq, until] of [[0, 1], [-1, 1], ["1", 1], [1, "10"], [1, NaN], [1, Infinity], [1, 30 * minute + 1]]) {
+    const state = { jobs: [{ seq, lane: "heavy", status: "queued", created_at: iso(0) }], worker_preference: { seq, until } };
+    assert.ok(admitHost(state, 0, { kind: "worker", limits, current: counter(0) }).ok);
+    assert.equal(state.worker_preference, undefined);
+  }
 });
 
 test("o intervalo começa na saída da fila, mesmo sem consulta de worker na hora", async (t) => {
@@ -1326,7 +1411,10 @@ test("o intervalo começa na saída da fila, mesmo sem consulta de worker na hor
     assert.equal((await checkHostCapacity(opts)).reason, "test_waiting");
     step(5, seq, seq + 1);
     queue(operation, { seq });
-    if (operation === "claim") queue("complete", { seq });
+    if (operation === "claim") {
+      step(25, seq, seq + 1);
+      queue("complete", { seq });
+    }
     step(29, seq + 1);
     assert.ok((await checkHostCapacity(opts)).ok);
     step(1, seq + 1);
@@ -1347,11 +1435,11 @@ test("posição deslocada rege a cota, mas só a idade real rege a espera do wor
   advance(60_000);
   const returned = add("a", "card-return");
   assert.equal(read().jobs[0].position_at, returned.created_at);
-  take(returned.seq);
-  take(other.seq);
   advance(28 * 60_000);
   const worker = admitHost(read(), opts.now(), { kind: "worker", current: counter(opts.now()), limits });
   assert.equal(worker.reason, "test_waiting");
+  take(returned.seq);
+  take(other.seq);
   const integrations = Array.from({ length: 5 }, () => add("a", "dev-int"));
   for (const item of integrations.slice(0, 4)) take(item.seq);
   advance(2 * 60_000);
@@ -1402,8 +1490,25 @@ test("retorno refeito sem troca herda o lugar original e não desloca o vizinho"
   assert.equal(read().jobs[1].position, undefined);
 });
 
-test("SHA superado na admissão do retorno devolve a vez ao comum", async (t) => {
-  const { opts, queue, read } = fixture(t);
+test("cancelar um retorno já iniciado não devolve a vez ao comum", (t) => {
+  const { queue, read } = fixture(t);
+  queue("enqueue");
+  const { seq } = queue("enqueue", { priority: "card-return", owner: localOwner }).job;
+  queue("claim");
+  queue("heartbeat", { seq, child_pid: process.pid });
+  queue("cancel", { seq });
+  assert.equal(read().jobs[0].position, seq);
+});
+
+test("SHA superado na admissão do retorno devolve a vez e preserva cota e lugar ao refazer", async (t) => {
+  const { opts, queue, read, advance } = fixture(t);
+  for (let i = 0; i < 3; i++) {
+    const { seq } = queue("enqueue", { priority: "dev-int" }).job;
+    queue("claim");
+    queue("complete", { seq });
+  }
+  const lastEnd = read().last_test_end;
+  advance(1000);
   const common = queue("enqueue", { project: "a", cwd: path.join(opts.cwd, "common") }).job;
   queue("enqueue", { project: "b", cwd: path.join(opts.cwd, "other") });
   let sha = "a", message;
@@ -1415,9 +1520,69 @@ test("SHA superado na admissão do retorno devolve a vez ao comum", async (t) =>
     sample: () => { sha = "b"; return counter(opts.now()); } });
   assert.equal(code, 75);
   assert.equal(message.reason, "superseded_sha");
-  assert.ok(read().jobs.at(-1).admitted_at);
+  const refused = read().jobs.at(-1);
+  assert.ok(refused.admitted_at);
+  assert.equal(read().last_test_end, lastEnd);
   assert.equal(queue("status").next.seq, common.seq);
-  assert.equal(read().jobs[0].position_at, undefined);
+  assert.equal(read().jobs.find((j) => j.seq === common.seq).position_at, undefined);
+  assert.equal(queue("status").dev_int_streak, 3);
+  advance(1000);
+  const retry = queue("enqueue", { priority: "card-return", project: "a", sha: "b" }).job;
+  assert.equal(retry.position, common.seq);
+  assert.equal(retry.position_at, common.created_at);
+  const displaced = read().jobs.find((j) => j.seq === common.seq);
+  assert.equal(displaced.position, refused.seq);
+  assert.equal(displaced.position_at, refused.created_at);
+  assert.equal(queue("status").next.seq, retry.seq);
+  assert.equal(queue("claim").dev_int_streak, 0);
+});
+
+test("a recusa sem troca não permite deslocar outro pedido ao refazer o retorno", (t) => {
+  const { opts, queue, read, advance } = fixture(t);
+  const original = queue("enqueue", { priority: "card-return", project: "a", sha: "a" }).job;
+  queue("claim");
+  queue("cancel", { seq: original.seq, reason: "superseded_sha" });
+  advance(1000);
+  queue("enqueue", { project: "a", cwd: path.join(opts.cwd, "common") });
+  const retry = queue("enqueue", { priority: "card-return", project: "a", sha: "b" }).job;
+  assert.equal(retry.position, original.seq);
+  assert.equal(retry.position_at, original.created_at);
+  assert.equal(read().jobs[1].position, undefined);
+});
+
+test("refazer o retorno recusado não desfaz uma troca posterior do mesmo comum", (t) => {
+  const { opts, queue, read } = fixture(t);
+  const common = queue("enqueue", { project: "a", cwd: path.join(opts.cwd, "common") }).job;
+  const original = queue("enqueue", { priority: "card-return", project: "a", sha: "a" }).job;
+  queue("claim");
+  queue("cancel", { seq: original.seq, reason: "superseded_sha" });
+  const other = queue("enqueue", { priority: "card-return", project: "a", cwd: path.join(opts.cwd, "other") }).job;
+  const retry = queue("enqueue", { priority: "card-return", project: "a", sha: "b" }).job;
+  assert.equal(other.position, common.seq);
+  assert.equal(retry.position, original.seq);
+  queue("cancel", { seq: retry.seq });
+  assert.equal(read().jobs[0].position, other.seq);
+});
+
+test("falha isolada do ps preserva o prazo, salvo ENOENT ou ausência de resposta desde o início", () => {
+  const source = new URL("../src/runtime/command-group.mjs", import.meta.url).href;
+  const script = [
+    'import cp from "node:child_process"',
+    'import { syncBuiltinESMExports } from "node:module"',
+    'let calls = 0',
+    'cp.spawn = () => { const child = new cp.ChildProcess(); setImmediate(() => child.emit("exit", 7)); return child }',
+    'const mode = process.argv[1]',
+    'cp.spawnSync = () => ({ status: ++calls === 2 || mode === "never" ? 1 : 0, stdout: "", error: calls === 2 ? { code: mode } : null })',
+    'process.kill = () => console.log("kill")',
+    'syncBuiltinESMExports()',
+    'process.on("exit", () => console.log(calls))',
+    'await import(' + JSON.stringify(source) + ')',
+  ].join("\n");
+  for (const mode of ["EAGAIN", "ENOENT", "never"]) {
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e", script, mode], { encoding: "utf8", timeout: 4000 });
+    assert.equal(run.status, 7, run.stderr);
+    assert.deepEqual(run.stdout.trim().split(/\r?\n/), mode === "EAGAIN" ? ["3"] : ["kill", "2"]);
+  }
 });
 
 test("sem ps, o líder preserva a saída sem aguardar nem anunciar sobras",
