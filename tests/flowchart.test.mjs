@@ -272,6 +272,7 @@ test("autonomia: regras normativas, alçadas e quatro etapas de medição em cad
     u_ans_reg: "Registre a resposta com referência ao card respondido ou ao registro do titular. Sem referência não há aval.",
     u_ans_resume: "Retome só a ação autorizada após conferir a origem e o escopo da resposta.",
     r_m_ny: "Bloqueie a alteração conflitante até o titular decidir pelo card do PM Global.",
+    r_t_1rev: "Mudanças lógicas comuns exigem 1 Bot Revisor independente.",
     r_mod_block: "Se faltar reserva compatível com o piso do papel, pause sem improvisar. O PM Global abre o card com 3 opções.",
     ra_otim_read: "Às 21h audite gargalos, revisões e lições por camada. Consulte sessões autorizadas apenas com indexação ativa. Envie propostas ao PM Global.",
     ra_dest_otim: "Só altere o Core com decisão explícita do titular via PM Global e revalide os contratos ICM.",
@@ -767,6 +768,8 @@ test("pipeline: o guia mantém as etapas e a limpeza segura", () => {
   assert.ok(guide.includes(reviewLoad));
   assert.match(guide, /reviewer_reserved.*240 s.*ram_reservation.*test_waiting/);
   assert.ok(guide.includes("A reserva do revisor dura 240 s com ou sem teste em execução."));
+  assert.match(guide, /Atualize a ferramenta antes de incluir `reviewer_cost`.*versões anteriores recusam o perfil/);
+  assert.match(guide, /400 a 575 MB.*`reviewer_cost.ram`.*100 × .*RAM total.*antes de definir `max_workers`/);
   assert.ok(guide.includes("Se a RAM do host costuma ficar perto do limite, defina `max_workers`. O custo padrão de 1 ponto de RAM permite reservar vários revisores na mesma janela quando não há teste em execução."));
   assert.ok(guide.includes("Com ou sem teste, o revisor usa `reviewer_cost`. Se `reviewer_cost.cpu` não for informado, vale `worker_cost.cpu`."));
   assert.ok(guide.includes("`reviewer_cost.ram` (1 ponto por padrão)"));

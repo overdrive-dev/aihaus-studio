@@ -96,7 +96,8 @@ function localDocker(host) {
   if (/^unix:\/\/\/[^/\\][^\\]*$/.test(host)) return true;
   const pipe = /^npipe:\/\/\/\/([\w.-]+)\/pipe\/([\w.-]+)$/i.exec(host.replaceAll("\\", "/"));
   if (pipe && !pipe[1].includes("..") && !pipe[2].includes("..") && pipe[2] !== ".") return pipe[1] === ".";
-  if (/^(?:ssh|tcp):\/\/[^\s\\]+$/.test(host) && new URL(host).hostname) return false;
+  if (/^(?:ssh|tcp|https?):\/\/[^\s\\]+$/.test(host) && new URL(host).hostname) return false;
+  if (/^fd:\/\/\d*$/.test(host)) return false;
   failed();
 }
 
@@ -105,6 +106,12 @@ function collectDocker(input, read, now, sources, env) {
   try {
     if (input && input.docker == null) failed("ENOENT");
     if (!input) {
+      // O CLI pode converter um erro de digitação em um destino TCP aparentemente válido.
+      const configured = env.DOCKER_HOST?.trim();
+      if (configured && !/^(?:unix|npipe|tcp|ssh|https?|fd):\/\//.test(configured)) {
+        sources.docker = { status: "error", code: "invalid_docker_host" };
+        return { containers_running: null, containers: null };
+      }
       const dockerEnv = { ...env, DOCKER_TLS_VERIFY: "", DOCKER_TLS: "", DOCKER_CERT_PATH: "" };
       const host = read("docker", ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], { env: dockerEnv }).trim();
       if (!localDocker(host)) {
