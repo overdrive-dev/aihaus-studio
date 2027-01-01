@@ -435,6 +435,7 @@ function checkedState(data, invalid, now, observed) {
   })) {
     if (data[block] === undefined || (!observed && block === "flow_watch")) continue;
     if (block !== "flow_watch" && data[block] === null) continue;
+    if (!observed && block === "hygiene_watch" && Array.isArray(data[block])) continue;
     if (!record(data[block])) { invalid(); delete copy[block]; continue; }
     copy[block] = { ...data[block] };
     for (const key of keys) {
@@ -443,6 +444,7 @@ function checkedState(data, invalid, now, observed) {
       if (!Array.isArray(list)) { invalid(); delete copy[block][key]; continue; }
       copy[block][key] = list.filter((item, index) => {
         if (block === "hygiene_watch") {
+          if (!observed && item != null && !record(item)) return false;
           if (validHygiene(key, item)) return true;
           invalid(`${block}.${key}[${index}]`);
           return false;
@@ -697,6 +699,7 @@ const dailyDocker = (key) => key === "collector_degraded/docker" || key === "col
   key.startsWith("container_restart/") || key.startsWith("container_unlimited/") || key.startsWith("container_risk/");
 const owners = new Set(["PM Global", "Tech Lead", "Scrum Master", "PO + Scrum Master", "Scrum Master + PO", "Tech Lead + PO"]);
 
+const invalidRecordLimit = 20;
 const alertFields = [
   "domain", "rule_id", "target_id", "emitted_at", "fingerprint", "owner", "autonomy_action", "recipients",
   "elapsed_minutes", "reason", "document_excess", "cycle_excess", "eligible_queue_size", "active_fronts",
@@ -707,6 +710,10 @@ const alertFields = [
 
 function savedAlert(alert) {
   const saved = fields(alert, alertFields);
+  if (Array.isArray(saved.invalid_records)) {
+    saved.count ??= saved.invalid_records.length;
+    saved.invalid_records = saved.invalid_records.slice(0, invalidRecordLimit);
+  }
   if (saved.rule_id === "pipeline_stage_failed") {
     for (const key of ["target_id", "stage", "environment", "execution_id"]) {
       if (Object.hasOwn(saved, key)) saved[key] = pipelineLabel(saved[key]);
@@ -757,8 +764,9 @@ function compact({ collected_at, host, orca }) {
 
 export function runWatchdog({
   stateFile = null, snapshot = null, observed = null, profile, profileError, cooldownMinutes = 60,
-  now = observed?.collected_at ?? new Date().toISOString(), dryRun = false,
+  now = observed?.collected_at ?? new Date().toISOString(), dryRun = false, stateConflict = false,
 } = {}) {
+  dryRun ||= stateConflict;
   const nowMs = parseMs(now);
   const issues = new Set();
   if (profileError) issues.add(profileField(profileError));
@@ -778,15 +786,19 @@ export function runWatchdog({
       data = snapshot ?? (absState ? readJson(absState, {}) : {});
       if (!data || typeof data !== "object" || Array.isArray(data)) throw new SyntaxError("Estado inválido.");
     } catch (err) {
-      if (!observed || !(err instanceof SyntaxError) || snapshot || !absState) throw err;
+      if ((!observed && !stateConflict) || !(err instanceof SyntaxError) || snapshot || !absState) throw err;
       if (persist) renameSync(absState, absState + ".corrupt-" + nowMs);
       data = {};
-      corrupt = true;
+      corrupt = Boolean(observed);
     }
     const invalidRecords = [];
+    let invalidCount = 0;
     const invalid = (location) => {
       corrupt = true;
-      if (location) invalidRecords.push(location);
+      if (location) {
+        invalidCount++;
+        if (invalidRecords.length < invalidRecordLimit) invalidRecords.push(location);
+      }
     };
     const state = checkedState(data, invalid, nowMs, observed);
     const idleHistory = observed && idleWorktreeHistory(state.idle_worktree_history, observed, nowMs, invalid);
@@ -804,7 +816,7 @@ export function runWatchdog({
         owner: "PM Global", autonomy_action: "notify_pm_global", fingerprint: sha256(["invalid_profile", field]) });
     }
     if (corrupt) rawAlerts.push({ domain: "watchdog", rule_id: "state_corrupt", target_id: "watchdog",
-      ...(invalidRecords.length && { invalid_records: invalidRecords }),
+      ...(invalidCount && { invalid_records: invalidRecords, count: invalidCount }),
       autonomy_action: "notify_po_sm", fingerprint: sha256(["state_corrupt"]) });
 
     const alerts = [];
