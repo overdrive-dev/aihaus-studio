@@ -1,0 +1,223 @@
+import { spawnSync } from "node:child_process";
+import { lstatSync, opendirSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+const CONFIG_KEYS = [
+  /^core\.(repositoryformatversion|filemode|bare|logallrefupdates|symlinks|ignorecase|precomposeunicode|worktree|longpaths)$/,
+  /^user\.(name|email)$/,
+  /^extensions\.(objectformat|worktreeconfig)$/,
+  /^remote\.[\w./-]+\.(url|pushurl|fetch)$/,
+  /^branch\.[\p{L}\p{M}\p{N}_./#-]+\.(remote|merge|vscode-merge-base)$/u,
+  /^submodule\.(active|[\w./-]+\.(active|url))$/,
+];
+const INVALID = "repositório inválido ou incompleto. Confira os metadados do Git";
+const EXTERNAL = "destino externo ou link nos metadados. Preserve a pasta e confira os vínculos";
+const CONFIG = "configuração não aceita. Preserve a pasta e revise a configuração local";
+const TIMEOUT = "prazo esgotado. Reduza a árvore a conferir e repita a simulação";
+const PERMISSION = "sem permissão. Confira o proprietário e o acesso à pasta";
+const SUBMODULE = "repositório interno com submódulo. Preserve a pasta e revise o módulo separadamente";
+
+export function inspectNestedRepositories(root, submodules = new Set(), worktreeGitDir) {
+  const deadline = performance.now() + 30000;
+  const modulesDir = worktreeGitDir && path.join(worktreeGitDir, "modules");
+  let current = root;
+  function refuse(reason) {
+    const relative = path.relative(root, current).split(path.sep).join("/") || ".";
+    const error = new Error("p02_nested_repository: " + relative + " (" + reason + ")");
+    error.code = "p02_nested_repository";
+    error.path = relative;
+    throw error;
+  }
+  function remaining() {
+    const ms = Math.ceil(deadline - performance.now());
+    if (ms <= 0) refuse(TIMEOUT);
+    return ms;
+  }
+
+  const host = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+  const env = {
+    ...host,
+    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_NO_LAZY_FETCH: "1",
+    GIT_ALLOW_PROTOCOL: "", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_NO_REPLACE_OBJECTS: "1",
+  };
+  let autocrlf;
+  function lineEndings() {
+    if (autocrlf !== undefined) return autocrlf;
+    const result = spawnSync("git", ["-C", root, "config", "--no-includes", "--get", "core.autocrlf"],
+      { encoding: "utf8", env: host, timeout: remaining(), windowsHide: true });
+    if (result.error) throw result.error;
+    if (![0, 1].includes(result.status) || result.stderr) refuse(INVALID);
+    autocrlf = result.stdout.trim() || "false";
+    if (!/^(true|false|input)$/i.test(autocrlf)) refuse(CONFIG);
+    return autocrlf;
+  }
+  function run(dir, args, input) {
+    const result = spawnSync("git", ["-C", dir, "-c", "core.hooksPath=/dev/null",
+      "-c", "core.fsmonitor=false", "-c", "protocol.allow=never", ...args], {
+      encoding: "utf8", windowsHide: true, input, timeout: remaining(), maxBuffer: 8 * 1024 * 1024,
+      env: { ...env, GIT_CEILING_DIRECTORIES: path.dirname(dir) },
+    });
+    remaining();
+    if (result.error) throw result.error;
+    if (/dubious ownership|permission denied|access is denied/i.test(result.stderr)) refuse(PERMISSION);
+    if (result.status !== 0 || result.stderr) refuse(INVALID);
+    return result.stdout;
+  }
+
+  function ownModule(dir, target) {
+    if (!modulesDir || !submodules.has(dir)) return false;
+    const rel = path.relative(modulesDir, target);
+    return rel && !path.isAbsolute(rel) && rel.split(path.sep)[0] !== "..";
+  }
+
+  // Confira a grafia antes de consultar qualquer componente do destino.
+  function internal(base, name, allowModule = false) {
+    if (!name || name.length > 4096 || /^(?:[\\/]{2}|~|%|[a-z]:(?![\\/]))|[\0\r\n]/i.test(name) ||
+        (process.platform !== "win32" && /\\|^[a-z]:/i.test(name))) refuse(EXTERNAL);
+    const parts = name.replace(/^(?:\.\.?(?:[\\/]|$))+/, "").split(/[\\/]/);
+    if (parts.includes("..") || parts.some((part) => /[. ]$/.test(part))) refuse(EXTERNAL);
+    const target = path.resolve(base, name);
+    let cursor = allowModule && ownModule(base, target) ? worktreeGitDir : root;
+    const rel = path.relative(cursor, target);
+    if (path.isAbsolute(rel) || rel.split(path.sep)[0] === "..") refuse(EXTERNAL);
+    for (const part of rel.split(path.sep)) {
+      remaining();
+      cursor = path.join(cursor, part);
+      if (lstatSync(cursor, { throwIfNoEntry: false })?.isSymbolicLink()) refuse(EXTERNAL);
+    }
+    return target;
+  }
+
+  function readLocal(file) {
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (!stat) return null;
+    if (stat.isSymbolicLink()) refuse(EXTERNAL);
+    if (!stat.isFile() || stat.size > 1024 * 1024) refuse(INVALID);
+    const bytes = readFileSync(file);
+    if (bytes.includes(0)) refuse(INVALID);
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes).replace(/\r?\n$/, "");
+  }
+
+  function checkConfig(dir, name, worktree) {
+    const text = readLocal(path.join(dir, name));
+    if (text === null) return;
+    // O parser lê apenas os bytes fornecidos, fora do repositório em análise.
+    const values = run(root, ["config", "--file", "-", "--no-includes", "--null", "--list"], text + "\n");
+    for (const row of values.split("\0").filter(Boolean)) {
+      const [key, value, extra] = row.split("\n");
+      if (extra !== undefined) refuse(CONFIG);
+      if (!CONFIG_KEYS.some((re) => re.test(key))) refuse(CONFIG + " — " + key.replace(/\..*\./s, ".*."));
+      if (key === "core.worktree") {
+        const target = internal(dir, value);
+        if (worktree && path.relative(worktree, target)) refuse(CONFIG + " — " + key);
+      }
+    }
+  }
+
+  function* walk(start, metadata) {
+    const pending = [start];
+    while (pending.length) {
+      remaining();
+      const dir = pending.pop();
+      if (!metadata) current = dir;
+      const entries = opendirSync(dir);
+      const names = new Set();
+      try {
+        for (let entry; (entry = entries.readSync());) {
+          remaining();
+          const name = entry.name;
+          const lower = name.toLowerCase();
+          if (lower === ".git" && dir === root && !metadata) continue;
+          if (metadata) {
+            if (entry.isSymbolicLink()) refuse(EXTERNAL);
+            if (lower === ".git" || (!entry.isFile() && !entry.isDirectory())) refuse(INVALID);
+            if (lower === "alternates" || lower === "http-alternates" || lower.endsWith(".promisor")) refuse(CONFIG);
+          }
+          if (lower === ".git" || ["head", "objects", "refs", "gitdir", "commondir"].includes(lower)) names.add(name);
+          if (entry.isDirectory() && lower !== ".git") pending.push(path.join(dir, name));
+        }
+      } finally {
+        entries.closeSync();
+      }
+      yield { dir, names };
+    }
+  }
+
+  const isBare = (names) => ["HEAD", "objects", "refs"].every((name) => names.has(name));
+  function inspect(dir, marker) {
+    let gitDir = marker ? path.join(dir, marker) : dir;
+    if (marker && !lstatSync(gitDir).isDirectory()) {
+      const pointer = readLocal(gitDir);
+      if (!pointer?.startsWith("gitdir: ")) refuse(INVALID);
+      gitDir = internal(dir, pointer.slice(8), true);
+      if (ownModule(dir, gitDir)) {
+        if (readLocal(path.join(gitDir, "commondir")) !== null) refuse(EXTERNAL);
+        checkConfig(gitDir, "config", dir);
+        checkConfig(gitDir, "config.worktree", dir);
+        return;
+      }
+    }
+    if (lstatSync(path.join(dir, ".gitmodules"), { throwIfNoEntry: false })) refuse(SUBMODULE);
+    const common = readLocal(path.join(gitDir, "commondir"));
+    const shared = common === null ? gitDir : internal(gitDir, common);
+    if (!lstatSync(path.join(gitDir, "HEAD")).isFile() || !lstatSync(path.join(shared, "objects")).isDirectory() ||
+        !lstatSync(path.join(shared, "refs")).isDirectory()) refuse(INVALID);
+    for (const base of new Set([shared, gitDir])) {
+      const modules = path.join(base, "modules");
+      const stat = lstatSync(modules, { throwIfNoEntry: false });
+      if (stat) {
+        if (!stat.isDirectory()) refuse(SUBMODULE);
+        const entries = opendirSync(modules);
+        try { if (entries.readSync()) refuse(SUBMODULE); } finally { entries.closeSync(); }
+      }
+      checkConfig(base, "config", marker && dir);
+      checkConfig(base, "config.worktree", marker && dir);
+      for (const { dir: sub, names } of walk(base, true)) {
+        for (const name of names) {
+          if (/^(gitdir|commondir)$/i.test(name)) internal(sub, readLocal(path.join(sub, name)));
+        }
+      }
+    }
+    // A descoberta normal verifica o proprietário. Nunca aceite a descoberta de um pai.
+    const git = (...args) => run(dir, args);
+    if (path.relative(gitDir, git("rev-parse", "--absolute-git-dir").trim())) refuse(INVALID);
+    // O status pode abrir o filho. Confira primeiro apenas o índice e a árvore de HEAD.
+    const index = git("ls-files", "-v", "--stage", "-z").split("\0");
+    if (index.some((entry) => /^. 160000 |\t\.gitmodules$/i.test(entry))) refuse(SUBMODULE);
+    const head = git("rev-parse", "--revs-only", "HEAD").trim();
+    if (head && git("ls-tree", "-rz", head).split("\0").some((entry) => /^160000 |\t\.gitmodules$/i.test(entry))) refuse(SUBMODULE);
+    if (git("for-each-ref", "--format=%(refname)", "refs/stash")) refuse("stash local. Preserve as alterações");
+    if (marker) {
+      if (git("-c", "core.autocrlf=" + lineEndings(), "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none")) {
+        refuse("alterações locais ou arquivos não rastreados. Salve o trabalho");
+      }
+      for (const entry of index) {
+        remaining();
+        if (!/^[a-zS] /.test(entry)) continue;
+        const item = internal(dir, entry.slice(entry.indexOf("\t") + 1));
+        if (lstatSync(item, { throwIfNoEntry: false })) {
+          refuse("alterações locais não verificáveis. Confira as marcas do índice");
+        }
+      }
+    }
+    if (git("rev-list", "-1", ...(head ? [head] : []), "--branches", "--reflog", "--not", "--remotes", "--")) {
+      refuse("commit sem referência remota. Publique o trabalho e confira as referências");
+    }
+  }
+
+  try {
+    for (const { dir, names } of walk(root, false)) {
+      if (dir === root) continue;
+      for (const name of names) {
+        if (name.toLowerCase() === ".git") inspect(dir, name);
+      }
+      if (isBare(names)) inspect(dir);
+    }
+    remaining();
+  } catch (error) {
+    if (error.code === "p02_nested_repository") throw error;
+    if (error.code === "ETIMEDOUT") refuse(TIMEOUT);
+    if (["EACCES", "EPERM"].includes(error.code)) refuse(PERMISSION);
+    refuse(INVALID);
+  }
+}

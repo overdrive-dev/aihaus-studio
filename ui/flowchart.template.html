@@ -607,7 +607,14 @@
   };
 
   function normalizeModel(obj) {
-    if (obj?.kind === "multi_flowchart" && Array.isArray(obj.diagrams)) return structuredClone(obj);
+    if (obj?.kind === "multi_flowchart" && Array.isArray(obj.diagrams)) {
+      const copy = structuredClone(obj);
+      for (const d of copy.diagrams) {
+        d.nodes ??= [];
+        d.edges ??= [];
+      }
+      return copy;
+    }
     return {
       schema_version: 2,
       kind: "multi_flowchart",
@@ -629,7 +636,7 @@
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
-          if (parsed?.kind === "multi_flowchart" && Array.isArray(parsed.diagrams)) return parsed;
+          if (parsed?.kind === "multi_flowchart" && Array.isArray(parsed.diagrams)) return normalizeModel(parsed);
         }
       } catch {}
     }
@@ -656,7 +663,7 @@
   let connectFromId = null;
   let undoStack = [];
   let verticalSnaps = new Map();
-  let translated = JornadaIcm.translateJornadaToIcm(model);
+  let translated;
   let activeFile = "core/governance/perfis-e-auto-melhoria.md";
 
   let scale = 0.65;
@@ -1222,8 +1229,24 @@
     toast("Bloco adicionado");
   }
 
+  function refreshTranslation() {
+    try {
+      translated = JornadaIcm.translateJornadaToIcm(model);
+    } catch (err) {
+      translated = null;
+      $("icm-summary").textContent = "Revise o fluxograma antes de traduzir";
+      $("m-file-list").replaceChildren();
+      $("m-file-path").textContent = "";
+      $("m-file-stats").textContent = "";
+      $("m-file-content").textContent = err.message;
+      $("icm-modal").classList.add("open");
+    }
+    for (const id of ["btn-copy-icm", "btn-dl-icm", "btn-srv-save"]) $(id).disabled = !translated;
+    return Boolean(translated);
+  }
+
   function openIcmModal() {
-    translated = JornadaIcm.translateJornadaToIcm(model);
+    if (!refreshTranslation()) return;
     $("icm-summary").textContent = `${translated.stats.total_files} arquivos · ${translated.stats.roles_generated} papéis · ${translated.stats.workflows_generated} etapas`;
     $("btn-srv-save").style.display = CONFIG.serverMode ? "inline-flex" : "none";
     $("icm-modal").classList.add("open");
@@ -1268,7 +1291,7 @@
     if (!undoStack.length) return;
     model = JSON.parse(undoStack.pop());
     $("btn-undo").disabled = undoStack.length === 0;
-    saveDraft(); renderAll(); toast("Alteração desfeita");
+    saveDraft(); renderAll(); if (refreshTranslation()) toast("Alteração desfeita");
   });
   $("btn-toggle-insp").addEventListener("click", () => { $("inspector").classList.toggle("collapsed"); setTimeout(fitView, 60); });
   $("btn-reset").addEventListener("click", () => {
@@ -1280,7 +1303,7 @@
     orgFilter = "all";
     layoutMode = model.meta?.layout || "vertical";
     if (!CONFIG.serverMode) localStorage.removeItem(STORAGE_KEY);
-    renderAll(); fitView(); toast("Versão original restaurada");
+    renderAll(); fitView(); if (refreshTranslation()) toast("Versão original restaurada");
   });
   $("btn-zin").addEventListener("click", () => { scale = Math.min(1.9, scale * 1.15); applyTransform(); });
   $("btn-zout").addEventListener("click", () => { scale = Math.max(0.24, scale / 1.15); applyTransform(); });
@@ -1296,7 +1319,7 @@
       try {
         const parsed = normalizeModel(JSON.parse(String(r.result)));
         pushUndo(); model = parsed; activeDiagramId = model.diagrams[0]?.id;
-        saveDraft(); renderAll(); fitView(); toast("Workflow importado");
+        saveDraft(); renderAll(); fitView(); if (refreshTranslation()) toast("Workflow importado");
       } catch (err) { toast("Erro: " + err.message); }
     };
     r.readAsText(f); ev.target.value = "";
@@ -1320,6 +1343,7 @@
   });
 
   renderAll();
+  refreshTranslation();
   setTimeout(fitView, 40);
 })();
 </script>

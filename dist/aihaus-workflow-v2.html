@@ -772,6 +772,88 @@ function sanitizeNoH2(text) {
   return String(text ?? "").replace(/^ {0,3}##(?=[ \t])/gm, "###");
 }
 
+const outputEncoder = new TextEncoder();
+
+function fitsOutputPath(file) {
+  return typeof file === "string" && file.length <= 1024 && outputEncoder.encode(file).length <= 1024;
+}
+
+function validOutputPath(file) {
+  return fitsOutputPath(file) && file.split("/").every((part) =>
+    part && outputEncoder.encode(part).length <= 255 && !/^(?:\.git|git~\d+)$/i.test(part) &&
+    !/[<>:"\\|?*\x00-\x1f]|[. ]$/.test(part) &&
+    !/^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³]) *(?:\.|$)/i.test(part));
+}
+
+function conflictingOutputs(names) {
+  const conflicts = new Set();
+  const files = new Map();
+  for (const [i, name] of names.entries()) {
+    if (!fitsOutputPath(name)) {
+      conflicts.add(i);
+      continue;
+    }
+    const key = name.normalize("NFC").toLowerCase();
+    if (files.has(key)) conflicts.add(files.get(key)).add(i);
+    files.set(key, i);
+  }
+  for (const [key, i] of files) {
+    for (let pos = key.indexOf("/"); pos >= 0; pos = key.indexOf("/", pos + 1)) {
+      const parent = files.get(key.slice(0, pos));
+      if (parent !== undefined) conflicts.add(parent).add(i);
+    }
+  }
+  return conflicts;
+}
+
+function outputPathIssues(graph) {
+  const nodes = [...(graph.nodes ?? []), ...(graph.diagrams ?? []).flatMap((d) => d.nodes ?? [])];
+  const issues = [];
+  const outputs = [
+    "core/CONTEXT.md", "core/roles/CONTEXT.md", "core/workflows/CONTEXT.md", "core/governance/CONTEXT.md",
+    "core/models/CONTEXT.md", "core/models/hierarchy.json", "core/roles/templates/AGENTS.md",
+    "core/roles/templates/CLAUDE.md", "core/roles/templates/SOUL.md", PIPELINE_POLICY, INFRA_POLICY,
+    "adapters/orca/blueprint.json", "adapters/orca/README.md", "adapters/orca/SKILL.md",
+  ].map((file) => ({ file }));
+  const bindings = new Set();
+  for (const node of nodes) {
+    const paths = [];
+    if (node.icm && Object.hasOwn(node.icm, "file")) paths.push(node.icm.file);
+    else if (node.kind === "role" || node.kind === "workflow") paths.push(node.id);
+    if (node.kind === "role" || node.kind === "workflow") {
+      outputs.push({ node, file: contractFileOf(node) });
+    }
+    for (const kind of ["role", "workflow"]) {
+      const key = node.icm_binding?.[kind];
+      if (key == null) continue;
+      paths.push(key);
+      const file = "core/" + kind + "s/" + key + ".md";
+      if (!bindings.has(file)) outputs.push({ node, file });
+      bindings.add(file);
+    }
+    for (const file of paths) {
+      if (!validOutputPath(file)) {
+        issues.push({ severity: "error", code: "invalid_output_path", nodeId: node.id, file,
+          message: "Caminho de saída inválido no nó " + node.id + "." });
+      }
+    }
+  }
+  const names = outputs.map(({ file }) => typeof file === "string" ? file : "");
+  const conflicts = conflictingOutputs(names);
+  for (const [i, { node, file }] of outputs.entries()) {
+    if (node && (conflicts.has(i) || !validOutputPath(file)) && !issues.some((issue) => issue.nodeId === node.id)) {
+      issues.push({ severity: "error", code: "invalid_output_path", nodeId: node.id, file,
+        message: "Destino inválido ou em conflito no nó " + node.id + "." });
+    }
+  }
+  return issues;
+}
+
+function assertGraphPaths(graph) {
+  const [issue] = outputPathIssues(graph);
+  if (issue) throw new Error(issue.code + ": " + issue.message);
+}
+
 function contractFileOf(node) {
   if (node?.icm?.file) return node.icm.file;
   if (node?.kind === "role") return `core/roles/${node.id}.md`;
@@ -1258,6 +1340,7 @@ function infraPolicySections(productionRule) {
 }
 
 function compileGraph(graph) {
+  assertGraphPaths(graph);
   const files = {};
   Object.assign(files, renderL0Agents(graph));
   files["core/CONTEXT.md"] = renderRootContext(graph);
@@ -1365,6 +1448,13 @@ function validateHierarchyObj(hierarchy) {
 }
 
 function validateGraph(graph, options = {}) {
+  const invalid = outputPathIssues(graph);
+  if (invalid.length) {
+    const nodeMetrics = Object.fromEntries(invalid.map(({ nodeId, code }) =>
+      [nodeId, { tokens: 0, lines: 0, status: "error", issues: [code] }]));
+    return { status: "needs_attention", error_count: invalid.length, warning_count: 0,
+      issues: invalid, nodeMetrics, fileMetrics: {}, summary: {} };
+  }
   const budgets = {
     l0_max_tokens: graph.budgets?.l0_max_tokens ?? 800,
     l1_max_tokens: graph.budgets?.l1_max_tokens ?? 300,
@@ -2048,6 +2138,7 @@ function normalizeToDiagrams(input) {
 }
 
 function translateJornadaToIcm(input) {
+  assertGraphPaths(input);
   const isMulti = input?.kind === "multi_flowchart" && Array.isArray(input.diagrams);
   const diagrams = normalizeToDiagrams(input);
   const allNodes = [];
@@ -2541,7 +2632,14 @@ window.JornadaIcm = { estimateTokens, lineCount, headingKey, relativePolicyHref,
   };
 
   function normalizeModel(obj) {
-    if (obj?.kind === "multi_flowchart" && Array.isArray(obj.diagrams)) return structuredClone(obj);
+    if (obj?.kind === "multi_flowchart" && Array.isArray(obj.diagrams)) {
+      const copy = structuredClone(obj);
+      for (const d of copy.diagrams) {
+        d.nodes ??= [];
+        d.edges ??= [];
+      }
+      return copy;
+    }
     return {
       schema_version: 2,
       kind: "multi_flowchart",
@@ -2563,7 +2661,7 @@ window.JornadaIcm = { estimateTokens, lineCount, headingKey, relativePolicyHref,
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
-          if (parsed?.kind === "multi_flowchart" && Array.isArray(parsed.diagrams)) return parsed;
+          if (parsed?.kind === "multi_flowchart" && Array.isArray(parsed.diagrams)) return normalizeModel(parsed);
         }
       } catch {}
     }
@@ -2590,7 +2688,7 @@ window.JornadaIcm = { estimateTokens, lineCount, headingKey, relativePolicyHref,
   let connectFromId = null;
   let undoStack = [];
   let verticalSnaps = new Map();
-  let translated = JornadaIcm.translateJornadaToIcm(model);
+  let translated;
   let activeFile = "core/governance/perfis-e-auto-melhoria.md";
 
   let scale = 0.65;
@@ -3156,8 +3254,24 @@ window.JornadaIcm = { estimateTokens, lineCount, headingKey, relativePolicyHref,
     toast("Bloco adicionado");
   }
 
+  function refreshTranslation() {
+    try {
+      translated = JornadaIcm.translateJornadaToIcm(model);
+    } catch (err) {
+      translated = null;
+      $("icm-summary").textContent = "Revise o fluxograma antes de traduzir";
+      $("m-file-list").replaceChildren();
+      $("m-file-path").textContent = "";
+      $("m-file-stats").textContent = "";
+      $("m-file-content").textContent = err.message;
+      $("icm-modal").classList.add("open");
+    }
+    for (const id of ["btn-copy-icm", "btn-dl-icm", "btn-srv-save"]) $(id).disabled = !translated;
+    return Boolean(translated);
+  }
+
   function openIcmModal() {
-    translated = JornadaIcm.translateJornadaToIcm(model);
+    if (!refreshTranslation()) return;
     $("icm-summary").textContent = `${translated.stats.total_files} arquivos · ${translated.stats.roles_generated} papéis · ${translated.stats.workflows_generated} etapas`;
     $("btn-srv-save").style.display = CONFIG.serverMode ? "inline-flex" : "none";
     $("icm-modal").classList.add("open");
@@ -3202,7 +3316,7 @@ window.JornadaIcm = { estimateTokens, lineCount, headingKey, relativePolicyHref,
     if (!undoStack.length) return;
     model = JSON.parse(undoStack.pop());
     $("btn-undo").disabled = undoStack.length === 0;
-    saveDraft(); renderAll(); toast("Alteração desfeita");
+    saveDraft(); renderAll(); if (refreshTranslation()) toast("Alteração desfeita");
   });
   $("btn-toggle-insp").addEventListener("click", () => { $("inspector").classList.toggle("collapsed"); setTimeout(fitView, 60); });
   $("btn-reset").addEventListener("click", () => {
@@ -3214,7 +3328,7 @@ window.JornadaIcm = { estimateTokens, lineCount, headingKey, relativePolicyHref,
     orgFilter = "all";
     layoutMode = model.meta?.layout || "vertical";
     if (!CONFIG.serverMode) localStorage.removeItem(STORAGE_KEY);
-    renderAll(); fitView(); toast("Versão original restaurada");
+    renderAll(); fitView(); if (refreshTranslation()) toast("Versão original restaurada");
   });
   $("btn-zin").addEventListener("click", () => { scale = Math.min(1.9, scale * 1.15); applyTransform(); });
   $("btn-zout").addEventListener("click", () => { scale = Math.max(0.24, scale / 1.15); applyTransform(); });
@@ -3230,7 +3344,7 @@ window.JornadaIcm = { estimateTokens, lineCount, headingKey, relativePolicyHref,
       try {
         const parsed = normalizeModel(JSON.parse(String(r.result)));
         pushUndo(); model = parsed; activeDiagramId = model.diagrams[0]?.id;
-        saveDraft(); renderAll(); fitView(); toast("Workflow importado");
+        saveDraft(); renderAll(); fitView(); if (refreshTranslation()) toast("Workflow importado");
       } catch (err) { toast("Erro: " + err.message); }
     };
     r.readAsText(f); ev.target.value = "";
@@ -3254,6 +3368,7 @@ window.JornadaIcm = { estimateTokens, lineCount, headingKey, relativePolicyHref,
   });
 
   renderAll();
+  refreshTranslation();
   setTimeout(fitView, 40);
 })();
 </script>
