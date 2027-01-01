@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { compileGraph, estimateTokens, headingKey } from "../src/icm-core.mjs";
+import { compileGraph, estimateTokens, headingKey, validateGraph } from "../src/icm-core.mjs";
 import { importFactoryGraph } from "../src/reverse-parser.mjs";
 import { translateJornadaToIcm } from "../src/jornada-to-icm.mjs";
 import { buildFlowchartHtml } from "../src/build-flowchart-html.mjs";
@@ -642,6 +642,9 @@ test("pipeline: aplicar, importar e recompilar sem Factory externo preserva a ro
   assert.ok(second["core/roles/tech_lead.md"].includes("](../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline)"));
   assertQueueBlueprint(second);
   assertCleanupBlueprint(second);
+  const { transitions } = JSON.parse(second["adapters/orca/blueprint.json"]);
+  assert.ok(transitions.some((e) => e.from === "po" && e.to === "test-suite-hygiene"));
+  assert.ok(transitions.some((e) => e.from === "test-suite-hygiene" && e.to === "tool_test_queue"));
 });
 
 const factoryDir = process.env.AIHAUS_FACTORY_DIR || path.resolve(STUDIO_ROOT, "../aihaus-factory");
@@ -1174,6 +1177,7 @@ test("buildFlowchartHtml(v2) gera HTML offline <512KB, sem 100vh, com 7 abas, 4 
   assert.ok(!/<script[^>]+src=/i.test(html), "Contém script externo");
   assert.ok(!/<link[^>]+href=["']https?:/i.test(html), "Contém CSS/fonte externa");
   assert.ok(html.includes("5. Rotinas por Agente"));
+  assert.ok(html.includes('"label":"Higiene e Otimização da Suíte de Testes"'));
   assert.ok(html.includes("7. Core × Org × Projeto & Memória"));
   assert.ok(html.includes("Simular Org / Projeto:"));
   assert.ok(html.includes("Atlas · CoreApp"));
@@ -1223,6 +1227,59 @@ test("Vigia recupera avisos só pelo recibo, inclusive com leitura tardia", () =
   assert.match(project, /Limpeza no projeto só pelo p02/);
   assert.match(files["core/roles/watcher.md"], /last_alerts sem recibo, mesmo de rodada anterior/);
   assert.match(files["core/roles/watcher.md"], /No host, nunca faça limpeza. No projeto, limpeza só pelo p02/);
+});
+
+test("higiene da suíte: gatilhos, leitura, prova e medição nos dois grafos", () => {
+  const read = (file) => readFileSync(path.join(STUDIO_ROOT, file), "utf8");
+  const graph = JSON.parse(read("graphs/factory-v8.icm-flow.json"));
+  const validation = validateGraph(graph);
+  assert.equal(validation.status, "healthy", JSON.stringify(validation.issues));
+  const v8 = compileGraph(graph).files;
+  const v2 = translateJornadaToIcm(loadWorkflowV2()).files;
+  const file = "core/workflows/test-suite-hygiene.md";
+  const title = "Higiene e Otimização da Suíte de Testes";
+  assert.ok(v8["core/workflows/CONTEXT.md"].includes(`[${title}](test-suite-hygiene.md)`));
+  const policyPath = path.join(factoryDir, "core/governance/POLICY.md");
+  if (existsSync(policyPath)) {
+    const headings = readFileSync(policyPath, "utf8").split(/\r?\n/).filter((line) => line.startsWith("#")).map(headingKey);
+    const [, anchor] = v8[file].match(/\]\(\.\.\/governance\/POLICY\.md#([^)]+)\)/);
+    assert.ok(headings.includes(anchor), anchor);
+  }
+  for (const files of [v8, v2]) {
+    const text = files[file];
+    assert.ok(text?.startsWith(`# ${title}\n`));
+    assert.ok(estimateTokens(text) >= 200 && estimateTokens(text) <= 500);
+    assert.deepEqual(text.match(/^## .+$/gm), ["## Inputs", "## Process", "## Outputs"]);
+    assert.ok(files["core/CONTEXT.md"].includes(`[${title}](workflows/test-suite-hygiene.md)`));
+    const policy = files["core/governance/perfis-e-auto-melhoria.md"];
+    assert.match(policy, /## Perfis de projeto\n[^#]*test-suite-hygiene\.md.*mensal no Complexo, mensal opcional no Padrão e só por sinal no Simples/);
+    assert.match(policy, /^\| Projeto \| Otimizador .*test-suite-hygiene\.md.*mensal.*sinal/im);
+    const steps = text.split("## Process\n")[1].split("## Outputs")[0].trim()
+      .replace(/^- \*\*.*?:\*\* /, "").split(/\n+/);
+    assert.deepEqual(steps, [
+      "Revisão mensal no Complexo, mensal opcional no Padrão e só por sinal no Simples.",
+      "Na diária, o Otimizador avisa o PO quando vence a revisão ou surge um dos sinais abaixo, em qualquer perfil.",
+      "- `calibration.queue_wait_p95_min` do `optimizer-report` acima do teto com pelo menos 48 amostras (`calibration.samples`). O teto padrão de 30 minutos é ajustável em texto na ficha do projeto.",
+      "- O mesmo teste falhou e depois passou sem mudança de código pelo menos 3 vezes em 7 dias.",
+      "O PO confere e registra em L4 uma revisão por projeto de cada vez. Não repita por sinal em menos de 7 dias.",
+      "O PO abre um worker Tech Lead somente leitura para a primeira passada. Use logs e medições existentes. Se indispensável, meça a suíte uma única vez pela fila `heavy-run`.",
+      "a) Liste testes e arquivos mais lentos. Na pirâmide, separe testes focados na branch dos reservados à suíte completa ou CI. Aponte redundâncias.",
+      "b) Investigue intermitência por ordem, paralelismo, fuso, relógio, cache e ambiente do host. Procure processos, handles ou conexões abertos que prendem a fila.",
+      "c) Identifique testes presos a texto ou detalhe interno antigo ou que cobrem código removido ou duplicado.",
+      "d) Entregue ao PO relatório curto e tarefas pequenas e priorizadas, cada uma com evidência, ganho esperado e risco. O PO prioriza e abre um card normal por correção, com Dev e revisão.",
+      "Sem prova objetiva de redundância ou obsolescência e revisão independente, nunca apague, silencie, pule ou enfraqueça um teste, nem aumente prazo ou repetição automática para esconder falha. Prove que outra cobertura falha com a mesma quebra ou que o código coberto não existe mais.",
+      "Compare antes e depois, pelo mesmo método, duração total, p95 de espera na fila, taxa de intermitência e número de testes. Sem ganho comprovado, reverta.",
+    ]);
+  }
+  for (const name of ["core/roles/optimizer.md", "core/workflows/self-improvement.md"]) {
+    assert.ok(v2[name].includes("test-suite-hygiene.md"));
+    assert.ok(estimateTokens(v2[name]) <= 500);
+  }
+  for (const name of ["docs/ROUTINES-AND-GOVERNANCE.md", "setup/harnesses/orca.md", "setup/templates/souls/optimizer.example.md"]) {
+    assert.ok(read(name).includes(file), name);
+  }
+  const bp = JSON.parse(v2["adapters/orca/blueprint.json"]);
+  assert.ok(bp.routines_by_agent.optimizer.routines.some((r) => r.label === title));
 });
 
 test("Otimizador embarcado mantém procedimento, modelos neutros e comandos do guia em sincronia", () => {

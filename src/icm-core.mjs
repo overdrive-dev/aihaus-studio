@@ -688,6 +688,8 @@ export function renderOrcaBlueprint(graph) {
 }
 
 const PIPELINE_POLICY = "core/governance/perfis-e-auto-melhoria.md";
+export const SUITE_PROFILES = "A revisão da suíte (`core/workflows/test-suite-hygiene.md`) é mensal no Complexo, mensal opcional no Padrão e só por sinal no Simples. Todos os perfis atendem a sinais.";
+export const SUITE_ROUTINE = "| Projeto | Otimizador → PO → Tech Lead | Higiene da suíte (`core/workflows/test-suite-hygiene.md`) | Mensal conforme o perfil ou por sinal | Na diária existente | Todos |";
 export const SHARED_HOST = "Em host compartilhado, o worker efêmero nunca inicia, para ou reinicia um daemon ou serviço compartilhado. Se estiver indisponível ou cair, pause imediatamente (Anti-Chute), registre a indisponibilidade e escale ao coordenador ou PO sem tentar religar.";
 export const DISK_GUARD = [
   "No destino, serialize por repositório `aihaus-studio watchdog --worktree \"<pasta-pai-existente>\" --repo \"<repo>\" --config \"<ficha>\"` e abertura. Use uma worktree por frente, compartilhada em leitura pelos revisores no SHA congelado.",
@@ -775,6 +777,12 @@ export function compileGraph(graph) {
     files["core/governance/CONTEXT.md"] += "- [Fluxo de execução em pipeline](perfis-e-auto-melhoria.md) reúne as regras de despacho, testes e limpeza.\n";
     files[PIPELINE_POLICY] = [
       "# Perfis e auto-melhoria", "", ...pipelinePolicySections({ factory: true }),
+      ...(files["core/workflows/test-suite-hygiene.md"] ? [
+        "## Perfis de projeto", "", SUITE_PROFILES, "",
+        "## Rotinas", "",
+        "| Escopo | Papel | Rotina | Frequência | Ativação | Perfis |",
+        "| --- | --- | --- | --- | --- | --- |", SUITE_ROUTINE, "",
+      ] : []),
       "## Anti-Chute e auto-correção", "", SHARED_HOST, "",
     ].join("\n");
   }

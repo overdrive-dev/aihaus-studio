@@ -82,6 +82,8 @@ No agendamento, `--precheck` só acorda o agente com saída `0`. Qualquer outro 
 
 Deixe o alerta periódico `aihaus-studio vault check-expiry --days 14 --precheck` para a Fase 2. Para o Vault, os bots só consultam `vault list` e `vault check-expiry`. A senha mestra nunca entra no bot.
 
+Na diária já configurada, o Otimizador segue `core/workflows/test-suite-hygiene.md` e avisa o PO por calendário ou por sinal de fila ou intermitência. O PO abre um worker Tech Lead somente leitura e prioriza os achados. Não crie outra automação.
+
 ## Watcher de produto (opcional, desligado por padrão)
 
 Com [observabilidade](../SETUP-WITH-LLM.md#observabilidade-de-produto-opcional) habilitada, aplique o [template de triagem](../templates/souls/watcher.example.md). O papel `watcher` do Core já atende ao Vigia do fluxo (`watchdog`). Compartilhe apenas a seleção de modelo e nunca carregue o contrato do Vigia no bot de telemetria.

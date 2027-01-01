@@ -4261,6 +4261,40 @@
           }
         },
         {
+          "id": "ra_suite",
+          "shape": "action",
+          "label": "Higiene e Otimização da Suíte de Testes",
+          "sublabel": "Tech Lead em leitura · PO prioriza correções",
+          "actor": "Otimizador → PO",
+          "actor_color": "#a855f7",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ],
+          "badge": null,
+          "x": 40,
+          "y": 590,
+          "orca_action": "Avisar o PO por calendário ou sinal na diária existente.",
+          "icm_binding": {
+            "role": null,
+            "workflow": "test-suite-hygiene",
+            "policies": [
+              {
+                "file": "core/governance/perfis-e-auto-melhoria.md",
+                "section": "Fluxo de execução em pipeline",
+                "why": "Medir pela fila única."
+              }
+            ],
+            "process_step": "Revisão mensal no Complexo, mensal opcional no Padrão e só por sinal no Simples.\n\nNa diária, o Otimizador avisa o PO quando vence a revisão ou surge um dos sinais abaixo, em qualquer perfil.\n- `calibration.queue_wait_p95_min` do `optimizer-report` acima do teto com pelo menos 48 amostras (`calibration.samples`). O teto padrão de 30 minutos é ajustável em texto na ficha do projeto.\n- O mesmo teste falhou e depois passou sem mudança de código pelo menos 3 vezes em 7 dias.\n\nO PO confere e registra em L4 uma revisão por projeto de cada vez. Não repita por sinal em menos de 7 dias.\n\nO PO abre um worker Tech Lead somente leitura para a primeira passada. Use logs e medições existentes. Se indispensável, meça a suíte uma única vez pela fila `heavy-run`.\n\na) Liste testes e arquivos mais lentos. Na pirâmide, separe testes focados na branch dos reservados à suíte completa ou CI. Aponte redundâncias.\nb) Investigue intermitência por ordem, paralelismo, fuso, relógio, cache e ambiente do host. Procure processos, handles ou conexões abertos que prendem a fila.\nc) Identifique testes presos a texto ou detalhe interno antigo ou que cobrem código removido ou duplicado.\nd) Entregue ao PO relatório curto e tarefas pequenas e priorizadas, cada uma com evidência, ganho esperado e risco. O PO prioriza e abre um card normal por correção, com Dev e revisão.\n\nSem prova objetiva de redundância ou obsolescência e revisão independente, nunca apague, silencie, pule ou enfraqueça um teste, nem aumente prazo ou repetição automática para esconder falha. Prove que outra cobertura falha com a mesma quebra ou que o código coberto não existe mais.\n\nCompare antes e depois, pelo mesmo método, duração total, p95 de espera na fila, taxa de intermitência e número de testes. Sem ganho comprovado, reverta.",
+            "output_artifact": {
+              "artifact": "Relatório da suíte",
+              "location": "L4",
+              "format": "Diagnóstico e tarefas para o PO."
+            }
+          }
+        },
+        {
           "id": "ra_otim_hourly",
           "shape": "action",
           "label": "Varredura Horária",
@@ -5439,6 +5473,18 @@
           "from": "ra_otim",
           "to": "ra_otim_hourly",
           "label": "Hora cheia",
+          "tone": "parallel",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ]
+        },
+        {
+          "id": "rae35",
+          "from": "ra_otim",
+          "to": "ra_suite",
+          "label": "Calendário ou sinal",
           "tone": "parallel",
           "profiles": [
             "simples",
