@@ -1189,6 +1189,7 @@ test("Vigia recupera avisos só pelo recibo, inclusive com leitura tardia", () =
   const host = guide.split("\n").find((line) => line.includes('--name "Vigia"'));
   for (const text of [watch.prompt, host.replaceAll("''", "'"), project.replaceAll("''", "'")]) {
     assert.ok(text.includes("Encaminhe decisões ao PM Global. " + rule.alert + " " + rule.receiptPrompt));
+    assert.match(text, /Se last_alerts estiver vazio ou com data anterior à rodada, rode o mesmo comando com --dry-run no lugar de --precheck e trate o que sair\./);
     assert.match(text, /cada item sem recibo válido, inclusive de rodadas anteriores/);
     assert.match(text, /Só após o envio.*watchdog-receipts\.log.*uma linha por aviso.*fingerprint emitted_at.*Se faltar emitted_at, use last_checked_at/);
   }
