@@ -3256,6 +3256,7 @@ window.JornadaIcm = { estimateTokens, lineCount, headingKey, relativePolicyHref,
   function refreshTranslation() {
     try {
       translated = JornadaIcm.translateJornadaToIcm(model);
+      $("icm-modal").classList.remove("open");
     } catch (err) {
       translated = null;
       $("icm-summary").textContent = "Revise o fluxograma antes de traduzir";
@@ -3316,10 +3317,7 @@ window.JornadaIcm = { estimateTokens, lineCount, headingKey, relativePolicyHref,
     model = JSON.parse(undoStack.pop());
     $("btn-undo").disabled = undoStack.length === 0;
     saveDraft(); renderAll();
-    if (refreshTranslation()) {
-      $("icm-modal").classList.remove("open");
-      toast("Alteração desfeita");
-    }
+    if (refreshTranslation()) toast("Alteração desfeita");
   });
   $("btn-toggle-insp").addEventListener("click", () => { $("inspector").classList.toggle("collapsed"); setTimeout(fitView, 60); });
   $("btn-reset").addEventListener("click", () => {
