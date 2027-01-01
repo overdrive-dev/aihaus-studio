@@ -38,8 +38,10 @@ function git(repo, args, opts = {}) {
 }
 
 function actorId(value) {
-  if (typeof value !== "string" || /(?! )[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}]/u.test(value)) return "";
-  return value.trim().toLowerCase();
+  if (typeof value !== "string") return "";
+  // Sequências de emoji válidas podem conter seletores e caracteres de junção.
+  if (/(?! )[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/u.test(value.replace(/\p{RGI_Emoji}/gv, ""))) return "";
+  return value.trim().replace(/ +/g, " ").toLowerCase().normalize("NFC");
 }
 
 export function verifyGate({
@@ -60,11 +62,11 @@ export function verifyGate({
     violations.push({ code: "invalid_expected_sha", message: "Informe o SHA completo do candidato em expectedSha." });
   }
   if (repo) {
-    const head = git(path.resolve(repo), ["rev-parse", "HEAD"]).stdout.trim();
+    const head = git(path.resolve(repo), ["--no-replace-objects", "rev-parse", "HEAD"]).stdout.trim();
     if (!matchesSha(head)) {
       violations.push({ code: "head_mismatch", head, expected: expectedSha, message: "Confira o candidato em HEAD e atualize expectedSha." });
     }
-    const dirty = git(path.resolve(repo), ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]).stdout.trim();
+    const dirty = git(path.resolve(repo), ["--no-replace-objects", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]).stdout.trim();
     if (dirty.length > 0) {
       violations.push({ code: "dirty_worktree", message: "Resolva as alterações locais e confira o SHA com a árvore limpa." });
     }
@@ -115,7 +117,8 @@ export function verifyGate({
     }
     const actor = actorId(v.actor);
     if (!actor || seenActors.has(actor)) {
-      violations.push({ code: "review_not_independent", role, actor: v.actor, message: `Identifique um autor de ${role} distinto do Dev e dos demais revisores, sem caracteres invisíveis ou de controle.` });
+      violations.push({ code: "review_not_independent", role, actor: typeof v.actor === "string" ? brief(v.actor) : null,
+        message: `Identifique um autor de ${role} distinto do Dev e dos demais revisores, sem caracteres invisíveis ou de controle.` });
       continue;
     }
     seenActors.add(actor);
@@ -738,15 +741,16 @@ function sharedRefError(stderr) {
 }
 
 function dependsOnPrivateRef(dir, name, target) {
-  // %(symref) mostra o destino final. Uma branch ou remota direta já o preserva.
-  if (!target || SHARED_REFS.some((prefix) => target.startsWith(prefix))) return false;
-  if (PRIVATE_REFS.some((prefix) => target.startsWith(prefix))) return true;
+  // %(symref) mostra só o destino final. Cada elo precisa sobreviver à remoção.
+  if (!target) return false;
+  const shared = (ref) => ref.startsWith("refs/") && !PRIVATE_REFS.some((prefix) => ref.startsWith(prefix));
+  if (!shared(target)) return true;
   const seen = new Set();
   while (name !== target) {
     if (seen.has(name)) throw new Error("Recusado: ciclo de referências simbólicas.");
     seen.add(name);
     name = worktreeGit(dir, ["symbolic-ref", "--no-recurse", name]).stdout.trim();
-    if (PRIVATE_REFS.some((prefix) => name.startsWith(prefix))) return true;
+    if (!shared(name)) return true;
   }
   return false;
 }

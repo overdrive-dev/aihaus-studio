@@ -4,6 +4,7 @@
  */
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { brief } from "./nested-repositories.mjs";
 
 export const LEVEL_RANK = Object.freeze({
   quick_path: 0,
@@ -65,11 +66,16 @@ function isStructuralFile(filePath) {
   return STRUCTURAL_PATTERNS.some((re) => re.test(f));
 }
 
-function runGit(repoDir, args) {
-  const res = spawnSync("git", ["-C", repoDir, ...args], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+function runGit(repoDir, args, { input, baseRef } = {}) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+  env.GIT_NO_REPLACE_OBJECTS = "1";
+  const res = spawnSync("git", ["-C", repoDir, ...args], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, env, input });
   if (res.error || res.status !== 0) {
-    const detail = res.error?.message || res.stderr?.trim().slice(0, 512) || `status ${res.status}`;
-    throw new Error(`git ${args.join(" ")} falhou em ${repoDir}: ${detail}`);
+    const detail = res.error?.message || res.stderr?.trim() || `status ${res.status}`;
+    throw new Error(`git ${brief(args.join(" "))} falhou em ${brief(repoDir)}: ${brief(detail)}`);
+  }
+  if (baseRef && res.stderr?.trim()) {
+    throw new Error("Base ambígua ou com aviso do Git: " + brief(baseRef) + ". Use o nome completo da referência ou o SHA.");
   }
   return res.stdout;
 }
@@ -82,22 +88,25 @@ export function inspectGitDiff(repoDir, { baseRef = "HEAD~1", headRef = "HEAD", 
   const repo = path.resolve(repoDir);
   const filesMap = new Map();
 
-  const resolve = (ref) => runGit(repo, ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`]).trim();
+  const resolve = (ref, base = false) => runGit(repo, ["-c", "core.warnAmbiguousRefs=true", "rev-parse", "--verify",
+    "--end-of-options", `${ref}^{commit}`], { baseRef: base ? ref : undefined }).trim();
   const emptyTree = () => runGit(repo, ["hash-object", "-t", "tree", "--stdin"]).trim();
   const baseSha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(baseRef) && baseRef.toLowerCase() === emptyTree()
-    ? baseRef.toLowerCase() : resolve(baseRef);
+    ? baseRef.toLowerCase() : resolve(baseRef, true);
   const dirty = includeWorkingTree && hasLocalChanges(repo);
   const headSha = dirty ? null : resolve(includeWorkingTree && !checksGreen ? "HEAD" : headRef);
   if (checksGreen && headRef !== "HEAD" && headSha !== resolve("HEAD")) {
     throw new Error("Com --checks-green, --head deve identificar o HEAD atual.");
   }
   const refs = dirty ? [baseSha] : [baseSha, headSha];
-  const args = ["diff", "--numstat", "-z", "-M", "--ignore-submodules=none", ...refs, "--"];
-  let stats = runGit(repo, args);
+  const args = ["--numstat", "-z", "-M", "--ignore-submodules=none", ...refs, "--"];
+  let stats = runGit(repo, ["diff", ...args]);
+  let attributes = [];
   if (/(?:^|\0)-\t-\t/.test(stats)) {
-    // O Git pode classificar texto como binário pelos atributos da árvore de trabalho.
-    try { stats = runGit(repo, ["--attr-source=" + emptyTree(), ...args]); }
-    catch { /* Sem suporte à opção, mantenha a contagem desconhecida para o Tribunal. */ }
+    // Ao retirar os atributos, preserve a equivalência LF/CRLF da prévia.
+    attributes = ["--attr-source=" + emptyTree()];
+    try { stats = runGit(repo, [...attributes, "diff", ...(dirty ? ["--ignore-cr-at-eol"] : []), ...args]); }
+    catch { attributes = []; } // Git sem --attr-source. Confira os atributos ainda em vigor.
   }
   const records = stats.split("\0");
   for (let i = 0; i < records.length - 1; i++) {
@@ -125,6 +134,19 @@ export function inspectGitDiff(repoDir, { baseRef = "HEAD~1", headRef = "HEAD", 
   }
 
   const files = [...filesMap.values()].sort((a, b) => a.path.localeCompare(b.path));
+  const binaryPaths = files.filter((f) => f.binary).flatMap((f) => f.previous_path ? [f.previous_path, f.path] : [f.path]);
+  if (binaryPaths.length) {
+    // Atributos locais ainda podem determinar o resultado mesmo com --attr-source.
+    const root = runGit(repo, ["rev-parse", "--show-toplevel"]).trim();
+    const fields = runGit(root, [...attributes, "check-attr", "-z", "--stdin", "diff"], { input: binaryPaths.join("\0") + "\0" }).split("\0");
+    const hidden = new Set();
+    for (let i = 0; i < fields.length - 1; i += 3) {
+      if (fields[i + 2] !== "unspecified") hidden.add(fields[i]);
+    }
+    for (const file of files) {
+      if (hidden.has(file.path) || hidden.has(file.previous_path)) file.count_unavailable = true;
+    }
+  }
   const totalLines = files.reduce((acc, f) => acc + f.lines, 0);
   return { files, totalLines, fileCount: files.length, head_sha: headSha, base_sha: baseSha, dirty };
 }
@@ -157,7 +179,7 @@ export function evaluateReviewLevel({
   if (structuralHits.length) {
     triggers.push({ code: "structural_api_or_infra", files: structuralHits });
   }
-  if (normalizedFiles.length > maxSingleFiles || lineTotal > maxSingleLines || normalizedFiles.some((f) => f.binary)) {
+  if (normalizedFiles.length > maxSingleFiles || lineTotal > maxSingleLines || normalizedFiles.some((f) => f.count_unavailable)) {
     triggers.push({ code: "large_change", file_count: normalizedFiles.length, total_lines: lineTotal });
   }
   if (isComplexBundle) {

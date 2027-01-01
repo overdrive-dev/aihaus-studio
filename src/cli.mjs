@@ -20,6 +20,7 @@ import {
   setSecret,
 } from "./vault.mjs";
 import { runDiffCheck } from "./runtime/diff-check.mjs";
+import { brief } from "./runtime/nested-repositories.mjs";
 import { checkSpec } from "./spec-check.mjs";
 import { resolveModel, validateModelHierarchy } from "./runtime/model-resolver.mjs";
 import { validateObservabilityConfig } from "./runtime/observability.mjs";
@@ -835,7 +836,8 @@ export async function main(argv) {
         err.code === "EEXIST" ? "invalid_output" : "optimizer_report_error" });
       return 2;
     }
-    print({ ok: false, error: err?.message ?? String(err) });
+    const message = err?.message ?? String(err);
+    print({ ok: false, error: cmd === "diff-check" ? brief(message) : message });
     return 2;
   }
 }

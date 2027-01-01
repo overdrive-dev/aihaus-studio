@@ -13,7 +13,7 @@ import { validateObservabilityConfig } from "../src/runtime/observability.mjs";
 import { scanMemory } from "../src/runtime/memory-prune.mjs";
 import { checkWorktreeCapacity, runWatchdog } from "../src/runtime/watchdog.mjs";
 import { cleanupWorktreeP02, planBundle, testQueue, verifyBundle, verifyGate } from "../src/runtime/gates.mjs";
-import { inspectNestedRepositories } from "../src/runtime/nested-repositories.mjs";
+import { brief, inspectNestedRepositories } from "../src/runtime/nested-repositories.mjs";
 import { createTask, initKanban, listTasks, moveTask, nextEligibleTask } from "../src/runtime/kanban.mjs";
 import { runIcmDoctor } from "../src/runtime/icm-doctor.mjs";
 import { translateJornadaToIcm } from "../src/jornada-to-icm.mjs";
@@ -374,7 +374,7 @@ test("diff-check: Git -z preserva renomes nos dois sentidos, remoções, binári
     const result = runCli(0, "diff-check", "--repo", repo, "--sensitive", file);
     assert.equal(result.level, "tribunal_3_3");
     assert.deepEqual(result.triggers[0], { code: "sensitive_paths", files: [file] });
-    assert.ok(result.reasons.includes("large_change"));
+    assert.deepEqual(result.reasons, ["sensitive_paths"]);
     assert.equal(result.file_count, 3);
     assert.equal(result.total_lines, 1);
     assert.equal(result.files.find((f) => f.path === target).lines, 0);
@@ -386,6 +386,29 @@ test("diff-check: Git -z preserva renomes nos dois sentidos, remoções, binári
   writeFileSync(path.join(repo, untracked), "local");
   const work = runDiffCheck({ repo, baseRef: "HEAD", includeWorkingTree: true, sensitivePaths: [untracked] });
   assert.deepEqual(work.triggers[0].files, [untracked]);
+});
+
+test("diff-check: imagem incluída, renomeada, com modo alterado ou removida mantém revisão comum", (t) => {
+  const repo = tempDir("diff-");
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = initGitRepo(repo);
+  function check() {
+    git("commit", "-m", "imagem");
+    const report = runDiffCheck({ repo, baseRef: "HEAD~1", checksGreen: true });
+    assert.equal(report.file_count, 1);
+    assert.equal(report.level, "single_reviewer");
+    assert.equal(report.total_lines, 0);
+  }
+  writeFileSync(path.join(repo, "imagem.png"), Buffer.from([0, 1, 2]));
+  git("add", "imagem.png");
+  check();
+  git("mv", "imagem.png", "foto.png");
+  check();
+  git("update-index", "--chmod=+x", "foto.png");
+  git("config", "core.filemode", "false");
+  check();
+  git("rm", "foto.png");
+  check();
 });
 
 test("diff-check: conta texto com -diff e encaminha contagem indisponível ao Tribunal", (t) => {
@@ -401,6 +424,98 @@ test("diff-check: conta texto com -diff e encaminha contagem indisponível ao Tr
   assert.equal(report.level, "tribunal_3_3");
   assert.deepEqual(report.reasons, ["large_change"]);
   if (spawnSync("git", ["--attr-source=HEAD", "--version"]).status === 0) assert.equal(report.total_lines, 301);
+  writeFileSync(path.join(repo, ".git/info/attributes"), "*.md -diff\n");
+  const unknown = runDiffCheck({ repo });
+  assert.equal(unknown.total_lines, 0);
+  assert.deepEqual(unknown.reasons, ["large_change"]);
+});
+
+test("diff-check: prévia com CRLF conta só as linhas alteradas", (t) => {
+  const repo = tempDir("diff-");
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = initGitRepo(repo);
+  git("config", "core.autocrlf", "false");
+  writeFileSync(path.join(repo, ".gitattributes"), "*.txt text eol=crlf -diff\n*.md text eol=crlf\n");
+  const files = ["texto.txt", "README.md"];
+  for (const name of files) writeFileSync(path.join(repo, name), "linha\r\n".repeat(200));
+  git("add", ".");
+  git("commit", "-m", "texto");
+  for (const name of files) appendFileSync(path.join(repo, name), "nova\r\n");
+  const report = runDiffCheck({ repo, baseRef: "HEAD", includeWorkingTree: true });
+  assert.equal(report.dirty, true);
+  assert.equal(report.files.find((f) => f.path === "README.md").lines, 1);
+  if (spawnSync("git", ["--attr-source=HEAD", "--version"]).status === 0) assert.equal(report.total_lines, 2);
+});
+
+test("diff-check: recusa base ambígua e mantém SHA, tag, branch remota e ancestral", (t) => {
+  const repo = tempDir("diff-");
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = initGitRepo(repo);
+  const base = git("rev-parse", "HEAD");
+  git("tag", "inicio");
+  git("update-ref", "refs/remotes/origin/main", base);
+  git("commit", "--allow-empty", "-m", "candidato");
+  for (const baseRef of [base, "inicio", "origin/main", "HEAD~1"]) assert.equal(runDiffCheck({ repo, baseRef }).base_sha, base);
+  git("branch", "origin/main");
+  git("config", "core.warnAmbiguousRefs", "false");
+  assert.match(runCli(2, "diff-check", "--repo", repo, "--base", "origin/main").error, /base ambígua.*origin\/main/i);
+});
+
+test("diff-check: o ambiente Git herdado não muda o repositório", (t) => {
+  const repo = tempDir("diff-");
+  const other = tempDir("diff-");
+  t.after(() => { for (const dir of [repo, other]) rmSync(dir, { recursive: true, force: true }); });
+  const git = initGitRepo(repo);
+  git("commit", "--allow-empty", "-m", "candidato");
+  initGitRepo(other);
+  const head = git("rev-parse", "HEAD");
+  const env = process.env;
+  try {
+    process.env = { ...env, GIT_DIR: path.join(other, ".git"), GIT_WORK_TREE: other };
+    assert.equal(runDiffCheck({ repo, baseRef: "HEAD~1", checksGreen: true }).head_sha, head);
+  } finally { process.env = env; }
+});
+
+test("diff-check e verify-gate: conferem o candidato original com substituição local", (t) => {
+  const repo = tempDir("diff-");
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = initGitRepo(repo);
+  writeFileSync(path.join(repo, "logica.js"), "const valor = 1;\n");
+  git("add", ".");
+  git("commit", "-m", "candidato");
+  const sha = git("rev-parse", "HEAD");
+  const baseRef = git("rev-parse", "HEAD~1");
+  git("replace", sha, baseRef);
+  const diffReport = runDiffCheck({ repo, baseRef, checksGreen: true });
+  assert.equal(diffReport.head_sha, sha);
+  assert.deepEqual(diffReport.files.map((f) => f.path), ["logica.js"]);
+  const gate = { repo, expectedSha: sha, reviewLevel: diffReport.level, devActor: "dev", diffReport,
+    verdicts: [{ role: "reviewer", actor: "rev", verdict: "pass", sha }] };
+  assert.equal(verifyGate(gate).ok, true);
+  git("restore", "--source=" + baseRef, "--staged", "--worktree", "--", ".");
+  assert.equal(verifyGate(gate).violations[0].code, "dirty_worktree");
+  assert.throws(() => runDiffCheck({ repo, baseRef, checksGreen: true }), /alterações locais/);
+});
+
+test("diff-check: filtra o erro e preserva as pontas do texto", (t) => {
+  const repo = tempDir("diff-");
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  initGitRepo(repo);
+  const error = runCli(2, "diff-check", "--repo", repo, "--base", "início\u202e\n" + "a".repeat(240) + "fim").error;
+  assert.doesNotMatch(error, /[\p{Cc}\p{Cf}]/u);
+  assert.match(error, /início a+…/);
+  assert.ok(error.length <= 200);
+  const file = runCli(2, "diff-check", "--input", path.join(repo, "fi\u202echa.json")).error;
+  assert.match(file, /ficha\.json/);
+});
+
+test("brief: preserva caracteres inteiros nas duas bordas e remove formatos invisíveis", () => {
+  const cut = brief("a".repeat(99) + "😀" + "b".repeat(20) + "😀" + "c".repeat(98));
+  assert.ok(cut.isWellFormed() && cut.length <= 200);
+  const emoji = "👩🏽‍💻";
+  assert.equal(brief("a".repeat(99) + emoji + "b".repeat(20) + emoji + "c".repeat(98)), "a".repeat(99) + "…" + "c".repeat(98));
+  assert.equal(brief(emoji), emoji);
+  assert.equal(brief("a\u0600b"), "ab");
 });
 
 test("diff-check: inclui mudança de submódulo mesmo com ignore = all", (t) => {
@@ -922,6 +1037,11 @@ for (const reviewLevel of ["quick_path", "single_reviewer", "tribunal_3_3"]) {
     ["Dev vazio", { devActor: " " }, "missing_dev_actor"],
     ["Dev com formato invisível", { devActor: "de\u200bv" }, "missing_dev_actor"],
     ["Dev com controle", { devActor: "\tdev" }, "missing_dev_actor"],
+    ["Dev com braille em branco", { devActor: "de\u2800v" }, "missing_dev_actor"],
+    ["autor com formato não ignorável", { verdicts: review({ actor: "re\u0600v" }) }, "review_not_independent"],
+    ["autor com braille em branco", { verdicts: review({ actor: "re\u2800v" }) }, "review_not_independent"],
+    ["equivalência canônica", { devActor: "revisão", verdicts: review({ actor: "REVISA\u0303O" }) }, "review_not_independent"],
+    ["espaços repetidos", { devActor: "papel dev", verdicts: review({ actor: "papel   dev" }) }, "review_not_independent"],
     ["autor com formato invisível", { verdicts: review({ actor: "re\u034fv" }) }, "review_not_independent"],
     ["autor com espaço inseparável", { verdicts: review({ actor: "re\u00a0v" }) }, "review_not_independent"],
     ["autor com controle", { verdicts: review({ actor: "rev\n" }) }, "review_not_independent"],
@@ -977,6 +1097,13 @@ for (const reviewLevel of ["quick_path", "single_reviewer", "tribunal_3_3"]) {
     const notes = verifyGate({ ...gate, verdicts });
     assert.equal(notes.status, "pass_with_notes");
     assert.deepEqual(notes.notes.map((n) => n.severity), ["P2", "P3"]);
+  });
+
+  test(`verify-gate: ${reviewLevel} aceita emoji composto e filtra autor recusado`, () => {
+    const result = verifyGate({ ...gate, devActor: "dev 👩🏽‍💻", verdicts: review({ actor: "rev 🏳️‍🌈" }) });
+    assert.equal(result.ok, true);
+    const invalid = verifyGate({ ...gate, verdicts: review({ actor: "re\u202ev\n" + "x".repeat(250) + "fim" }) });
+    assert.match(invalid.violations[0].actor, /^rev x+…x+fim$/);
   });
 
   test(`verify-gate: ${reviewLevel} respeita o nível mínimo do diff`, () => {
@@ -2433,6 +2560,35 @@ test("p02: commit privado também no reflog de HEAD só sugere criar branch", (t
 });
 
 for (const reftable of [false, true]) {
+  test("p02: preserva commits de raízes por cadeias compartilhadas em " + (reftable ? "reftable" : "arquivos"), (t) => {
+    if (reftable && !spawnSync("git", ["init", "-h"], { encoding: "utf8" }).stdout.includes("ref-format")) {
+      return t.skip("Git sem suporte a reftable");
+    }
+    const { wt, git, clean, record, receiptOut } = p02Fixture(t, ...(reftable ? ["--ref-format=reftable"] : []));
+    const local = (...args) => git("-C", wt, ...args);
+    const id = path.basename(local("rev-parse", "--absolute-git-dir"));
+    const sha = git("commit-tree", "HEAD^{tree}", "-m", "revisão");
+    record.head_sha = sha;
+    for (const ref of ["HEAD", "ORIG_HEAD", "BACKUP_HEAD"]) local("update-ref", ref, sha);
+    for (const dest of ["HEAD", "ORIG_HEAD", "BACKUP_HEAD", "worktrees/" + id + "/HEAD"]) {
+      local("symbolic-ref", "refs/heads/copia", dest);
+      assert.equal(local("rev-parse", "refs/heads/copia"), sha);
+      assert.throws(() => clean(), /sem branch local/);
+      assert.equal(existsSync(receiptOut), false);
+    }
+    git("update-ref", "refs/wip/base", sha);
+    local("symbolic-ref", "BACKUP_HEAD", "refs/wip/base");
+    local("symbolic-ref", "refs/heads/copia", "BACKUP_HEAD");
+    assert.throws(() => clean(), /sem branch local/);
+    git("symbolic-ref", "refs/heads/copia", "refs/wip/base");
+    git("symbolic-ref", "refs/heads/revisao", "refs/heads/copia");
+    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/heads/revisao");
+    assert.equal(clean().worktree_removed, true);
+    assert.equal(existsSync(wt), false);
+    assert.ok(git("rev-list", "--all").split("\n").includes(sha));
+    assert.equal(git("rev-parse", "refs/remotes/origin/HEAD"), sha);
+  });
+
   test("p02: FETCH_HEAD não guarda trabalho local com " + (reftable ? "reftable" : "referências em arquivos"), (t) => {
     if (reftable && !spawnSync("git", ["init", "-h"], { encoding: "utf8" }).stdout.includes("ref-format")) {
       return t.skip("Git sem suporte a reftable");
@@ -2503,6 +2659,22 @@ test("p02: identifica o nome completo de branch e remota com espaço", (t) => {
     assert.throws(() => clean({ dryRun: true }), (err) => err.message.endsWith(ref));
     rmSync(file);
   }
+});
+
+test("p02: identifica o nome completo de referência privada com espaço", (t) => {
+  const { git, wt, clean, record } = p02Fixture(t);
+  const dir = git("-C", wt, "rev-parse", "--absolute-git-dir");
+  const ref = "refs/worktree/local 2";
+  mkdirSync(path.dirname(path.join(dir, ref)), { recursive: true });
+  writeFileSync(path.join(dir, ref), record.head_sha + "\n");
+  assert.throws(() => clean({ dryRun: true }), (err) => err.message.endsWith(ref));
+});
+
+test("p02: filtra a mensagem de worktree não registrada", (t) => {
+  const { repo, root } = p02Fixture(t);
+  const worktreePath = path.join(root, "ou\u0600tra");
+  mkdirSync(worktreePath);
+  assert.throws(() => cleanupWorktreeP02({ repo, worktreePath }), /Worktree não registrada.*outra$/);
 });
 
 test("p02: referência compartilhada quebrada fora de branches e remotas não bloqueia a worktree", (t) => {
