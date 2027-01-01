@@ -643,6 +643,7 @@ test("pipeline: aplicar, importar e recompilar sem Factory externo preserva a ro
   assertQueueBlueprint(second);
   assertCleanupBlueprint(second);
   const { transitions } = JSON.parse(second["adapters/orca/blueprint.json"]);
+  assert.ok(!Object.hasOwn(second, "core/governance/etapas-test-suite-hygiene.md"));
   assert.ok(transitions.some((e) => e.from === "po" && e.to === "test-suite-hygiene"));
   assert.ok(transitions.some((e) => e.from === "test-suite-hygiene" && e.to === "tool_test_queue"));
 });
@@ -1235,9 +1236,17 @@ test("higiene da suíte: gatilhos, leitura, prova e medição nos dois grafos", 
   const validation = validateGraph(graph);
   assert.equal(validation.status, "healthy", JSON.stringify(validation.issues));
   const v8 = compileGraph(graph).files;
-  const v2 = translateJornadaToIcm(loadWorkflowV2()).files;
+  const workflow = loadWorkflowV2();
+  const v2 = translateJornadaToIcm(workflow).files;
   const file = "core/workflows/test-suite-hygiene.md";
+  const detail = "core/governance/etapas-test-suite-hygiene.md";
+  const scheduled = /mensal|todo mês|\ba cada\b|diári[oa]|semanal|periódic|agendad|cron\b|FREQ=/i;
+  const suite = /test-suite-hygiene|higiene (?:e otimização )?da suíte|r_suite/i;
   const title = "Higiene e Otimização da Suíte de Testes";
+  const rules = workflow.diagrams.find((d) => d.id === "regras");
+  assert.ok(rules.nodes.some((n) => n.label === title && n.icm_binding.workflow === "test-suite-hygiene"));
+  assert.ok(rules.edges.some((e) => e.from === "r_suite_in" && e.to === "r_suite"));
+  assert.ok(v8["core/governance/CONTEXT.md"].includes("](etapas-test-suite-hygiene.md)"));
   assert.ok(v8["core/workflows/CONTEXT.md"].includes(`[${title}](test-suite-hygiene.md)`));
   const policyPath = path.join(factoryDir, "core/governance/POLICY.md");
   if (existsSync(policyPath)) {
@@ -1250,36 +1259,51 @@ test("higiene da suíte: gatilhos, leitura, prova e medição nos dois grafos", 
     assert.ok(text?.startsWith(`# ${title}\n`));
     assert.ok(estimateTokens(text) >= 200 && estimateTokens(text) <= 500);
     assert.deepEqual(text.match(/^## .+$/gm), ["## Inputs", "## Process", "## Outputs"]);
-    assert.ok(files["core/CONTEXT.md"].includes(`[${title}](workflows/test-suite-hygiene.md)`));
+    assert.ok(files["core/CONTEXT.md"].includes(`[${title}](workflows/test-suite-hygiene.md) (sob demanda)`));
     const policy = files["core/governance/perfis-e-auto-melhoria.md"];
-    assert.match(policy, /## Perfis de projeto\n[^#]*test-suite-hygiene\.md.*mensal no Complexo, mensal opcional no Padrão e só por sinal no Simples/);
-    assert.match(policy, /^\| Projeto \| Otimizador .*test-suite-hygiene\.md.*mensal.*sinal/im);
+    assert.match(policy, /## Perfis de projeto\n[^#]*sob demanda.*test-suite-hygiene\.md/);
+    assert.ok(!policy.split("\n").some((line) => line.startsWith("|") && suite.test(line)));
+    const bp = JSON.parse(files["adapters/orca/blueprint.json"]);
+    assert.doesNotMatch(JSON.stringify([bp.automations, bp.automation_templates, bp.routines_by_agent]), suite);
+    if (files === v8) {
+      assert.ok(bp.transitions.some((e) => e.from === "po" && e.to === "test-suite-hygiene"));
+      assert.ok(bp.transitions.some((e) => e.from === "test-suite-hygiene" && e.to === "tool_test_queue"));
+    }
+    for (const [name, content] of Object.entries(files)) {
+      if (!name.startsWith("core/") || !name.endsWith(".md")) continue;
+      for (const line of content.split("\n").filter((line) => suite.test(line))) assert.doesNotMatch(line, scheduled, name);
+    }
+    assert.doesNotMatch(text + files[detail], scheduled);
+    assert.match(files[detail], /## Tempo e pirâmide[\s\S]*testes e arquivos por duração.*branch.*suíte completa.*integração contínua.*redundâncias/);
+    assert.match(files[detail], /## Intermitência e vazamentos[\s\S]*ordem, paralelismo, fuso, relógio, cache e ambiente do host.*processos, handles ou conexões.*fila/);
+    assert.match(files[detail], /## Testes obsoletos e frágeis[\s\S]*texto ou detalhe interno antigo.*código removido ou duplicado/);
+    assert.match(files[detail], /## Relatório ao PO[\s\S]*tarefas pequenas.*prioridade.*evidência.*ganho esperado.*risco/);
     const steps = text.split("## Process\n")[1].split("## Outputs")[0].trim()
       .replace(/^- \*\*.*?:\*\* /, "").split(/\n+/);
     assert.deepEqual(steps, [
-      "Revisão mensal no Complexo, mensal opcional no Padrão e só por sinal no Simples.",
-      "Na diária, o Otimizador avisa o PO quando vence a revisão ou surge um dos sinais abaixo, em qualquer perfil.",
+      "O PO aciona este guia sob demanda quando precisar, sobretudo no perfil Complexo. Confira o histórico em L4 e mantenha uma revisão por projeto de cada vez.",
+      "O Otimizador só sugere a revisão ao PO se a leitura que já faz mostrar pelo menos um dos sinais abaixo.",
       "- `calibration.queue_wait_p95_min` do `optimizer-report` acima do teto com pelo menos 48 amostras (`calibration.samples`). O teto padrão de 30 minutos é ajustável em texto na ficha do projeto.",
       "- O mesmo teste falhou e depois passou sem mudança de código pelo menos 3 vezes em 7 dias.",
-      "O PO confere e registra em L4 uma revisão por projeto de cada vez. Não repita por sinal em menos de 7 dias.",
-      "O PO abre um worker Tech Lead somente leitura para a primeira passada. Use logs e medições existentes. Se indispensável, meça a suíte uma única vez pela fila `heavy-run`.",
-      "a) Liste testes e arquivos mais lentos. Na pirâmide, separe testes focados na branch dos reservados à suíte completa ou CI. Aponte redundâncias.",
-      "b) Investigue intermitência por ordem, paralelismo, fuso, relógio, cache e ambiente do host. Procure processos, handles ou conexões abertos que prendem a fila.",
-      "c) Identifique testes presos a texto ou detalhe interno antigo ou que cobrem código removido ou duplicado.",
-      "d) Entregue ao PO relatório curto e tarefas pequenas e priorizadas, cada uma com evidência, ganho esperado e risco. O PO prioriza e abre um card normal por correção, com Dev e revisão.",
+      "- Há evidência de testes obsoletos.",
+      "O PO abre um worker Tech Lead somente leitura para a primeira passada. Só então consulte as [etapas da revisão](../governance/etapas-test-suite-hygiene.md). Use logs e medições existentes. Se indispensável, rode a suíte uma única vez pela fila `heavy-run`.",
+      "O Tech Lead devolve ao PO um relatório curto e tarefas pequenas e priorizadas, cada uma com evidência, ganho esperado e risco. O PO prioriza e abre um card normal por correção, com Dev e revisão.",
       "Sem prova objetiva de redundância ou obsolescência e revisão independente, nunca apague, silencie, pule ou enfraqueça um teste, nem aumente prazo ou repetição automática para esconder falha. Prove que outra cobertura falha com a mesma quebra ou que o código coberto não existe mais.",
       "Compare antes e depois, pelo mesmo método, duração total, p95 de espera na fila, taxa de intermitência e número de testes. Sem ganho comprovado, reverta.",
     ]);
   }
   for (const name of ["core/roles/optimizer.md", "core/workflows/self-improvement.md"]) {
-    assert.ok(v2[name].includes("test-suite-hygiene.md"));
+    assert.match(v2[name], /sob demanda\]\((?:\.\.\/workflows\/)?test-suite-hygiene\.md\)/);
     assert.ok(estimateTokens(v2[name]) <= 500);
   }
   for (const name of ["docs/ROUTINES-AND-GOVERNANCE.md", "setup/harnesses/orca.md", "setup/templates/souls/optimizer.example.md"]) {
-    assert.ok(read(name).includes(file), name);
+    const content = read(name);
+    const links = content.split("\n").filter((line) => line.includes(file));
+    assert.equal(links.length, 1, name);
+    assert.match(links[0], /sob demanda/);
+    assert.doesNotMatch(links[0], scheduled);
+    assert.doesNotMatch(content.split("\n").filter((line) => line.includes("automations create")).join("\n"), suite);
   }
-  const bp = JSON.parse(v2["adapters/orca/blueprint.json"]);
-  assert.ok(bp.routines_by_agent.optimizer.routines.some((r) => r.label === title));
 });
 
 test("Otimizador embarcado mantém procedimento, modelos neutros e comandos do guia em sincronia", () => {

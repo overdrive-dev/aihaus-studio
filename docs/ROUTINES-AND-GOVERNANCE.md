@@ -89,12 +89,13 @@ Na diária, confira falhas, ociosidade, holds vencidos e possíveis decisões em
 
 ## Higiene e Otimização da Suíte de Testes
 
-Siga `core/workflows/test-suite-hygiene.md`. A revisão é mensal no Complexo, mensal opcional no Padrão e só por sinal no Simples. Na diária, o Otimizador avisa o PO pelo calendário ou por um dos sinais abaixo, em qualquer perfil.
+O PO aciona `core/workflows/test-suite-hygiene.md` sob demanda, sobretudo no perfil Complexo. O Otimizador só sugere a revisão ao PO se a leitura que já faz mostrar um destes sinais.
 
 - O `optimizer-report` mostra `calibration.queue_wait_p95_min` acima de 30 minutos com pelo menos 48 amostras. A ficha do projeto pode ajustar o teto em texto.
 - Nos logs, o mesmo teste falha e volta a passar sem mudança de código pelo menos 3 vezes em 7 dias.
+- Há evidência de testes obsoletos.
 
-O PO abre uma revisão por projeto de cada vez e não repete por sinal em menos de 7 dias. O Tech Lead trabalha em modo somente leitura, com logs e medições existentes. Se indispensável, mede a suíte uma vez pela fila `heavy-run`. O PO prioriza os achados e abre um card por correção com Dev e revisão. Preserve a cobertura, compare as mesmas métricas antes e depois e reverta se não houver ganho comprovado.
+O PO abre uma revisão por projeto de cada vez. Só então o Tech Lead lê as etapas indicadas no guia e trabalha em modo somente leitura, com logs e medições existentes. Se indispensável, mede a suíte uma vez pela fila `heavy-run`. O PO prioriza os achados e abre um card por correção com Dev e revisão. Preserve a cobertura, compare as mesmas métricas antes e depois e reverta se não houver ganho comprovado.
 
 ## Coleta do Vigia
 

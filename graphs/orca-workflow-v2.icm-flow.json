@@ -3869,6 +3869,64 @@
               "format": "3 opções + escopo completo"
             }
           }
+        },
+        {
+          "id": "r_suite_in",
+          "shape": "pill",
+          "label": "H) Revisão sob demanda",
+          "sublabel": "O PO decide quando acionar o guia",
+          "actor": "PO",
+          "actor_color": "#3b82f6",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ],
+          "badge": null,
+          "x": 3070,
+          "y": 40,
+          "orca_action": "Abrir uma revisão por projeto de cada vez.",
+          "icm_binding": {
+            "role": "po",
+            "workflow": null,
+            "policies": [],
+            "process_step": "Acione a [higiene da suíte sob demanda](../workflows/test-suite-hygiene.md) quando precisar, sobretudo no perfil Complexo. Abra um worker Tech Lead somente leitura e priorize o relatório.",
+            "output_artifact": null
+          }
+        },
+        {
+          "id": "r_suite",
+          "shape": "action",
+          "label": "Higiene e Otimização da Suíte de Testes",
+          "sublabel": "Tech Lead em leitura · PO prioriza correções",
+          "actor": "Tech Lead",
+          "actor_color": "#a855f7",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ],
+          "badge": null,
+          "x": 3070,
+          "y": 210,
+          "orca_action": "Revisar em modo somente leitura e devolver o relatório ao PO.",
+          "icm_binding": {
+            "role": null,
+            "workflow": "test-suite-hygiene",
+            "policies": [
+              {
+                "file": "core/governance/perfis-e-auto-melhoria.md",
+                "section": "Fluxo de execução em pipeline",
+                "why": "Medir pela fila única."
+              }
+            ],
+            "process_step": "O PO aciona este guia sob demanda quando precisar, sobretudo no perfil Complexo. Confira o histórico em L4 e mantenha uma revisão por projeto de cada vez.\n\nO Otimizador só sugere a revisão ao PO se a leitura que já faz mostrar pelo menos um dos sinais abaixo.\n- `calibration.queue_wait_p95_min` do `optimizer-report` acima do teto com pelo menos 48 amostras (`calibration.samples`). O teto padrão de 30 minutos é ajustável em texto na ficha do projeto.\n- O mesmo teste falhou e depois passou sem mudança de código pelo menos 3 vezes em 7 dias.\n- Há evidência de testes obsoletos.\n\nO PO abre um worker Tech Lead somente leitura para a primeira passada. Só então consulte as [etapas da revisão](../governance/etapas-test-suite-hygiene.md). Use logs e medições existentes. Se indispensável, rode a suíte uma única vez pela fila `heavy-run`.\n\nO Tech Lead devolve ao PO um relatório curto e tarefas pequenas e priorizadas, cada uma com evidência, ganho esperado e risco. O PO prioriza e abre um card normal por correção, com Dev e revisão.\n\nSem prova objetiva de redundância ou obsolescência e revisão independente, nunca apague, silencie, pule ou enfraqueça um teste, nem aumente prazo ou repetição automática para esconder falha. Prove que outra cobertura falha com a mesma quebra ou que o código coberto não existe mais.\n\nCompare antes e depois, pelo mesmo método, duração total, p95 de espera na fila, taxa de intermitência e número de testes. Sem ganho comprovado, reverta.",
+            "output_artifact": {
+              "artifact": "Relatório da suíte",
+              "location": "L4",
+              "format": "Diagnóstico e tarefas para o PO."
+            }
+          }
         }
       ],
       "edges": [
@@ -4116,6 +4174,13 @@
           "to": "r_inf_go",
           "label": "GO único via PM Global",
           "tone": "warn"
+        },
+        {
+          "id": "re_suite",
+          "from": "r_suite_in",
+          "to": "r_suite",
+          "label": "PO aciona",
+          "tone": "default"
         }
       ]
     },
@@ -4258,40 +4323,6 @@
             "policies": [],
             "process_step": "Coordena a varredura horária e a melhoria diária às 21h.",
             "output_artifact": null
-          }
-        },
-        {
-          "id": "ra_suite",
-          "shape": "action",
-          "label": "Higiene e Otimização da Suíte de Testes",
-          "sublabel": "Tech Lead em leitura · PO prioriza correções",
-          "actor": "Otimizador → PO",
-          "actor_color": "#a855f7",
-          "profiles": [
-            "simples",
-            "padrao",
-            "complexo"
-          ],
-          "badge": null,
-          "x": 40,
-          "y": 590,
-          "orca_action": "Avisar o PO por calendário ou sinal na diária existente.",
-          "icm_binding": {
-            "role": null,
-            "workflow": "test-suite-hygiene",
-            "policies": [
-              {
-                "file": "core/governance/perfis-e-auto-melhoria.md",
-                "section": "Fluxo de execução em pipeline",
-                "why": "Medir pela fila única."
-              }
-            ],
-            "process_step": "Revisão mensal no Complexo, mensal opcional no Padrão e só por sinal no Simples.\n\nNa diária, o Otimizador avisa o PO quando vence a revisão ou surge um dos sinais abaixo, em qualquer perfil.\n- `calibration.queue_wait_p95_min` do `optimizer-report` acima do teto com pelo menos 48 amostras (`calibration.samples`). O teto padrão de 30 minutos é ajustável em texto na ficha do projeto.\n- O mesmo teste falhou e depois passou sem mudança de código pelo menos 3 vezes em 7 dias.\n\nO PO confere e registra em L4 uma revisão por projeto de cada vez. Não repita por sinal em menos de 7 dias.\n\nO PO abre um worker Tech Lead somente leitura para a primeira passada. Use logs e medições existentes. Se indispensável, meça a suíte uma única vez pela fila `heavy-run`.\n\na) Liste testes e arquivos mais lentos. Na pirâmide, separe testes focados na branch dos reservados à suíte completa ou CI. Aponte redundâncias.\nb) Investigue intermitência por ordem, paralelismo, fuso, relógio, cache e ambiente do host. Procure processos, handles ou conexões abertos que prendem a fila.\nc) Identifique testes presos a texto ou detalhe interno antigo ou que cobrem código removido ou duplicado.\nd) Entregue ao PO relatório curto e tarefas pequenas e priorizadas, cada uma com evidência, ganho esperado e risco. O PO prioriza e abre um card normal por correção, com Dev e revisão.\n\nSem prova objetiva de redundância ou obsolescência e revisão independente, nunca apague, silencie, pule ou enfraqueça um teste, nem aumente prazo ou repetição automática para esconder falha. Prove que outra cobertura falha com a mesma quebra ou que o código coberto não existe mais.\n\nCompare antes e depois, pelo mesmo método, duração total, p95 de espera na fila, taxa de intermitência e número de testes. Sem ganho comprovado, reverta.",
-            "output_artifact": {
-              "artifact": "Relatório da suíte",
-              "location": "L4",
-              "format": "Diagnóstico e tarefas para o PO."
-            }
           }
         },
         {
@@ -5473,18 +5504,6 @@
           "from": "ra_otim",
           "to": "ra_otim_hourly",
           "label": "Hora cheia",
-          "tone": "parallel",
-          "profiles": [
-            "simples",
-            "padrao",
-            "complexo"
-          ]
-        },
-        {
-          "id": "rae35",
-          "from": "ra_otim",
-          "to": "ra_suite",
-          "label": "Calendário ou sinal",
           "tone": "parallel",
           "profiles": [
             "simples",

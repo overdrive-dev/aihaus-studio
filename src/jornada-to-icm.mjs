@@ -2,7 +2,7 @@
  * multi-flowchart JSON into ICM-style instructions (L0, L1, L2, L3 draft)
  * + Orca blueprint. Zero Node-specific imports so it runs in the browser HTML.
  */
-import { DISK_GUARD, HOST_GUARD, REVIEW_LOAD, ROUND_CLEANUP, SHARED_HOST, SUITE_PROFILES, SUITE_ROUTINE, assertGraphPaths, estimateTokens, headingKey, infraPolicySections, lineCount, pipelinePolicySections, relativePolicyHref } from "./icm-core.mjs";
+import { DISK_GUARD, HOST_GUARD, REVIEW_LOAD, ROUND_CLEANUP, SHARED_HOST, SUITE_POLICY, SUITE_PROFILES, SUITE_STEPS, assertGraphPaths, estimateTokens, headingKey, infraPolicySections, lineCount, pipelinePolicySections, relativePolicyHref } from "./icm-core.mjs";
 
 const ROLE_LABELS = {
   pm_global: "PM Global",
@@ -297,7 +297,7 @@ function buildProfilesAndSelfImprovementPolicy(hasSuite) {
     "  2. Sem contradição, o **Otimizador** faz a poda de C2/C3/C4 com registro e ressincroniza o espelho do Bot. Qualquer **contradição real entre regras** exige *Needs you* com 3 opções.",
     "",
     "## Rotinas e ativação por fases",
-    ...(hasSuite ? [] : [""]),
+    "",
     "As rotinas agendadas rodam em 3 escopos (**Global**, **Organização Horizontal** e **Projeto**), sempre priorizando precheck zero-IA antes de acordar qualquer modelo:",
     "",
     "| Escopo | Papel | Rotina agendada | Frequência | Fase | Perfis |",
@@ -307,7 +307,6 @@ function buildProfilesAndSelfImprovementPolicy(hasSuite) {
     "| Global (host) | Vigia | Coleta única com precheck de 180 s | 15 min | Piloto Ativo | Todos |",
     "| Global | Otimizador | Varredura Horária em leitura | Hora cheia, exceto 21h | Piloto Ativo | Todos |",
     "| Global | Otimizador | Melhoria Recursiva Diária | 21h | Piloto Ativo | Todos |",
-    ...(hasSuite ? [SUITE_ROUTINE] : []),
     "| Org Horizontal | SRE Infra | Saúde de servidor/cloud, SSL e backup cifrado | 1x/dia (05h20) | Fase 2 | Org multi-projeto |",
     "| Org Horizontal | Auditor Infra | Auditoria de isolamento, acessos e recuo | Semanal | Fase 2 | Org multi-projeto |",
     "| Org Horizontal | Watcher Infra | Vigia de erros novos em produção | 30 min | Fase 2 (opcional) | Org multi-projeto |",
@@ -471,6 +470,7 @@ export function translateJornadaToIcm(input) {
 
   const hasSuite = byWorkflow.has("test-suite-hygiene");
   const files = { "core/governance/perfis-e-auto-melhoria.md": buildProfilesAndSelfImprovementPolicy(hasSuite) };
+  if (hasSuite) files[SUITE_POLICY] = SUITE_STEPS;
   // As etapas completas ficam em L3. Mantenha em L2 as decisões e verificações do papel.
   const essentialSteps = {
     "tech_lead": ["j_analise", "j_dec_rev_level", "j_dec_rev", "j_retrabalho", "rt_auto_apply"],
@@ -579,7 +579,8 @@ export function translateJornadaToIcm(input) {
       if (key === "pm_global") processLines.push("- Consulte L4 antes de pedir status. Encaminhe código ao PO do projeto. Em produção crítica, só você confirma com `watchdog --ack` e avisa o titular imediatamente.");
       if (key === "optimizer") processLines.push("- Siga o [procedimento](../workflows/self-improvement.md#process) horário e diário. Encaminhe melhorias universais aprovadas ao PO do Core.");
       if (key === "self-improvement") processLines.push("", ...OPTIMIZER_PROCEDURE, "");
-      if (measurement && hasSuite) processLines.push(`- Avise o PO conforme a [higiene da suíte](${kind === "role" ? "../workflows/" : ""}test-suite-hygiene.md).`);
+      if (key === "self-improvement" && hasSuite) processLines.push("- Só sugira ao PO [higiene sob demanda](test-suite-hygiene.md).");
+      if (key === "optimizer" && hasSuite) processLines.push("- Só sugira ao PO a [higiene da suíte sob demanda](../workflows/test-suite-hygiene.md) se a leitura existente indicar testes obsoletos, o mesmo teste falhar e passar sem mudança de código 3 vezes em 7 dias ou `calibration.queue_wait_p95_min` superar o teto com pelo menos 48 amostras. O padrão é 30 minutos, ajustável em texto na ficha.");
       if (key === "pm_global" || key === "po") {
         processLines.push("- " + SHORT_AUTHORIZATION, ...RESERVED.map((line) => "- " + line), "- Dev/homologação fora de §4 com revisão independente ou Tribunal verde dispensa Needs you, mesmo sob handoff antigo. Segunda conferência interna pelo PM Global.");
       }
@@ -667,7 +668,7 @@ export function translateJornadaToIcm(input) {
   for (const [wf, groupNodes] of byWorkflow.entries()) {
     const built = buildContract(groupNodes, wf, "workflow");
     files[built.targetFile] = built.md;
-    ctxLines.push(`| ${wf} | [${built.title}](workflows/${wf}.md) |`);
+    ctxLines.push(`| ${wf} | [${built.title}](workflows/${wf}.md)${wf === "test-suite-hygiene" ? " (sob demanda)" : ""} |`);
     const tokens = estimateTokens(built.md);
     const lines = lineCount(built.md);
     contractStats.push({

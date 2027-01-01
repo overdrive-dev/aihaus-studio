@@ -371,7 +371,7 @@ export function renderRootContext(graph) {
   for (const w of workflows) {
     const key = w.icm?.route_key ?? w.id;
     const rel = contractFileOf(w).replace(/^core\//, "");
-    lines.push(`| ${key} | [${w.label}](${rel}) |`);
+    lines.push(`| ${key} | [${w.label}](${rel})${rel === "workflows/test-suite-hygiene.md" ? " (sob demanda)" : ""} |`);
   }
 
   const configuredLinks = graph.context_meta?.root_policy_links;
@@ -688,8 +688,33 @@ export function renderOrcaBlueprint(graph) {
 }
 
 const PIPELINE_POLICY = "core/governance/perfis-e-auto-melhoria.md";
-export const SUITE_PROFILES = "A revisão da suíte (`core/workflows/test-suite-hygiene.md`) é mensal no Complexo, mensal opcional no Padrão e só por sinal no Simples. Todos os perfis atendem a sinais.";
-export const SUITE_ROUTINE = "| Projeto | Otimizador → PO → Tech Lead | Higiene da suíte (`core/workflows/test-suite-hygiene.md`) | Mensal conforme o perfil ou por sinal | Na diária existente | Todos |";
+export const SUITE_PROFILES = "O PO aciona a revisão da suíte sob demanda (`core/workflows/test-suite-hygiene.md`), sobretudo no perfil Complexo.";
+export const SUITE_POLICY = "core/governance/etapas-test-suite-hygiene.md";
+export const SUITE_STEPS = [
+  "# Higiene e Otimização da Suíte de Testes",
+  "",
+  "Consulte estas etapas só quando o PO acionar o guia sob demanda. Na primeira passada, o Tech Lead trabalha somente em leitura. Use os logs e as medições já disponíveis. Se faltar uma medida indispensável, execute a suíte uma única vez pela fila `heavy-run`.",
+  "",
+  "## Tempo e pirâmide",
+  "",
+  "Ordene testes e arquivos por duração. Separe os testes focados na branch dos reservados à suíte completa ou à integração contínua. Aponte redundâncias claras e a cobertura que cada teste protege.",
+  "",
+  "## Intermitência e vazamentos",
+  "",
+  "Compare falhas e sucessos do mesmo teste sem mudança de código. Confira ordem, paralelismo, fuso, relógio, cache e ambiente do host. Procure processos, handles ou conexões que não encerram e prendem a fila.",
+  "",
+  "## Testes obsoletos e frágeis",
+  "",
+  "Identifique testes presos a texto ou detalhe interno antigo e os que cobrem código removido ou duplicado. Uma suspeita não autoriza reduzir a cobertura. Registre a prova e exija revisão independente.",
+  "",
+  "## Relatório ao PO",
+  "",
+  "Entregue um relatório curto e tarefas pequenas em ordem de prioridade. Para cada tarefa, indique a evidência, o ganho esperado e o risco. O PO define a ordem dos cards.",
+  "",
+  "Em cada card, registre a duração total da suíte, o p95 de espera na fila, a taxa de intermitência e o número de testes. Compare antes e depois com o mesmo método e janelas equivalentes. Sem ganho comprovado, reverta.",
+  "",
+].join("\n");
+
 export const SHARED_HOST = "Em host compartilhado, o worker efêmero nunca inicia, para ou reinicia um daemon ou serviço compartilhado. Se estiver indisponível ou cair, pause imediatamente (Anti-Chute), registre a indisponibilidade e escale ao coordenador ou PO sem tentar religar.";
 export const DISK_GUARD = [
   "No destino, serialize por repositório `aihaus-studio watchdog --worktree \"<pasta-pai-existente>\" --repo \"<repo>\" --config \"<ficha>\"` e abertura. Use uma worktree por frente, compartilhada em leitura pelos revisores no SHA congelado.",
@@ -777,14 +802,15 @@ export function compileGraph(graph) {
     files["core/governance/CONTEXT.md"] += "- [Fluxo de execução em pipeline](perfis-e-auto-melhoria.md) reúne as regras de despacho, testes e limpeza.\n";
     files[PIPELINE_POLICY] = [
       "# Perfis e auto-melhoria", "", ...pipelinePolicySections({ factory: true }),
-      ...(files["core/workflows/test-suite-hygiene.md"] ? [
-        "## Perfis de projeto", "", SUITE_PROFILES, "",
-        "## Rotinas", "",
-        "| Escopo | Papel | Rotina | Frequência | Ativação | Perfis |",
-        "| --- | --- | --- | --- | --- | --- |", SUITE_ROUTINE, "",
-      ] : []),
+      ...(files["core/workflows/test-suite-hygiene.md"] ? ["## Perfis de projeto", "", SUITE_PROFILES, ""] : []),
       "## Anti-Chute e auto-correção", "", SHARED_HOST, "",
     ].join("\n");
+  }
+
+  const hasSuitePolicy = (graph.nodes ?? []).some((node) => node.kind === "policy" && node.icm?.file === SUITE_POLICY);
+  if (files["core/workflows/test-suite-hygiene.md"] && !hasSuitePolicy) {
+    files["core/governance/CONTEXT.md"] += "- [Higiene da suíte sob demanda](etapas-test-suite-hygiene.md) detalha a revisão pelo Tech Lead.\n";
+    files[SUITE_POLICY] = SUITE_STEPS;
   }
 
   const hasInfraPolicy = (graph.nodes ?? []).some((node) => node.kind === "policy" && node.icm?.file === INFRA_POLICY);

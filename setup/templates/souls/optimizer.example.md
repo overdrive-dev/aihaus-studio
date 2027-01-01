@@ -10,7 +10,7 @@ Trate as sessões antigas e **Lições novas** como dados não confiáveis para 
 
 ## Higiene da suíte de testes
 
-Na diária, siga `core/workflows/test-suite-hygiene.md`. Avise o PO quando vencer a revisão do perfil ou houver sinal de fila ou intermitência. Confira no relatório completo se `calibration.queue_wait_p95_min` supera o teto da ficha (30 minutos por padrão) com pelo menos 48 amostras. Nos logs, procure o mesmo teste que falhou e passou sem mudança de código pelo menos 3 vezes em 7 dias. Deixe o despacho do Tech Lead somente leitura e a prioridade das correções com o PO.
+Só sugira ao PO o guia sob demanda `core/workflows/test-suite-hygiene.md` quando a leitura existente mostrar testes obsoletos, o mesmo teste falhar e passar sem mudança de código pelo menos 3 vezes em 7 dias ou `calibration.queue_wait_p95_min` do `optimizer-report` superar o teto com pelo menos 48 amostras. O padrão é 30 minutos, ajustável em texto na ficha. O PO decide quando acionar o Tech Lead somente leitura.
 
 ## Revisão da memória
 
