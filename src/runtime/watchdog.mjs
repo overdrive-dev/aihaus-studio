@@ -3,7 +3,7 @@
  * In dry-run mode, evaluates strictly read-only without persisting changes.
  */
 import { createHash } from "node:crypto";
-import { mkdirSync, renameSync, statfsSync } from "node:fs";
+import { mkdirSync, renameSync, statSync, statfsSync } from "node:fs";
 import { readJson, withFileLock, writeJsonAtomic } from "./state-file.mjs";
 import path from "node:path";
 import { validateAutonomyConfig } from "./autonomy-policy.mjs";
@@ -433,10 +433,10 @@ function checkedState(data, invalid, now, observed) {
   for (const [block, keys] of Object.entries({
     flow_watch: ["targets"], hygiene_watch: ["tasks", "worktrees", "chats"], capacity_watch: ["pools", "pipelines"],
   })) {
-    if (data[block] === undefined || (!observed && block === "flow_watch")) continue;
+    if (data[block] === undefined) continue;
     if (block !== "flow_watch" && data[block] === null) continue;
     if (!observed && block === "hygiene_watch" && Array.isArray(data[block])) continue;
-    if (!record(data[block])) { invalid(); delete copy[block]; continue; }
+    if (!record(data[block])) { invalid(block); delete copy[block]; continue; }
     copy[block] = { ...data[block] };
     for (const key of keys) {
       const list = data[block][key];
@@ -454,7 +454,7 @@ function checkedState(data, invalid, now, observed) {
           (item.dependencies == null || Array.isArray(item.dependencies)) &&
           (item.auto_queue_assignees == null || Array.isArray(item.auto_queue_assignees)) &&
           (item.queue_items == null || (Array.isArray(item.queue_items) && item.queue_items.every(record)));
-        if (!valid) invalid();
+        if (!valid) invalid(`${block}.${key}[${index}]`);
         return valid;
       });
     }
@@ -580,7 +580,9 @@ function observedAlerts(observed, previous, now, invalid, idleHistory, recurring
     if (limit && source.last_ok_at && (source.limit_failures ?? source.consecutive_failures) >= 3) {
       alert("collector_degraded", name, { code: "container_limit" }, ["container_limit"]);
     }
-    if (failed && source.last_ok_at && source.consecutive_failures >= 3) {
+    if (name === "docker" && source.code === "invalid_docker_host") {
+      alert("collector_degraded", name, { code: source.code }, [source.code]);
+    } else if (failed && source.last_ok_at && source.consecutive_failures >= 3) {
       alert("collector_degraded", name, { code: source.code });
     }
   }
@@ -699,6 +701,10 @@ const dailyDocker = (key) => key === "collector_degraded/docker" || key === "col
   key.startsWith("container_restart/") || key.startsWith("container_unlimited/") || key.startsWith("container_risk/");
 const owners = new Set(["PM Global", "Tech Lead", "Scrum Master", "PO + Scrum Master", "Scrum Master + PO", "Tech Lead + PO"]);
 
+function filterOwner(a) {
+  if (!owners.has(a.owner) && !(typeof a.owner === "string" && /^[\w:.-]{1,256}$/.test(a.owner))) delete a.owner;
+}
+
 const invalidRecordLimit = 20;
 const alertFields = [
   "domain", "rule_id", "target_id", "emitted_at", "fingerprint", "owner", "autonomy_action", "recipients",
@@ -746,7 +752,7 @@ function recentAlerts(state, alerts, nowMs, checked_at, productionRoute, schedul
       Object.assign(a, productionRoute);
       if (!production(a.environment)) a.environment = "prod";
     }
-    if (!owners.has(a.owner) && !(typeof a.owner === "string" && /^[\w:.-]{1,256}$/.test(a.owner))) delete a.owner;
+    filterOwner(a);
   }
   return recent.sort(byPriority);
 }
@@ -766,24 +772,28 @@ export function runWatchdog({
   stateFile = null, snapshot = null, observed = null, profile, profileError, cooldownMinutes = 60,
   now = observed?.collected_at ?? new Date().toISOString(), dryRun = false, stateConflict = false,
 } = {}) {
-  dryRun ||= stateConflict;
+  const absState = stateFile ? path.resolve(stateFile) : null;
+  const directory = absState !== null && statSync(absState, { throwIfNoEntry: false })?.isDirectory() === true;
+  dryRun ||= stateConflict || directory;
   const nowMs = parseMs(now);
-  const issues = new Set();
-  if (profileError) issues.add(profileField(profileError));
-  if (profile !== undefined) {
-    for (const issue of validateAutonomyConfig(profile).issues) issues.add(profileField(issue.path));
+  const issues = new Map();
+  const errors = profile === undefined ? [] : validateAutonomyConfig(profile).issues;
+  if (profileError) errors.unshift(profileError);
+  for (const issue of errors) {
+    const field = profileField(issue.path ?? issue);
+    if (!issues.has(field)) issues.set(field, new Set());
+    issues.get(field).add(issue.cause ?? "invalid");
   }
   // Sem perfil confirmado, não deduza que a agência opera sem PM Global.
   const productionRoute = profile !== undefined && !issues.size && !Object.hasOwn(profile, "needs_you_spoc")
     ? { owner: "PO", autonomy_action: "notify_po" }
     : { owner: "PM Global", autonomy_action: "notify_pm_global", recipients: ["PM Global", "SRE"] };
-  const absState = stateFile ? path.resolve(stateFile) : null;
   const persist = !dryRun && absState !== null;
   const evaluate = () => {
     let data;
-    let corrupt = false;
+    let corrupt = directory;
     try {
-      data = snapshot ?? (absState ? readJson(absState, {}) : {});
+      data = snapshot ?? (absState && !directory ? readJson(absState, {}) : {});
       if (!data || typeof data !== "object" || Array.isArray(data)) throw new SyntaxError("Estado inválido.");
     } catch (err) {
       if ((!observed && !stateConflict) || !(err instanceof SyntaxError) || snapshot || !absState) throw err;
@@ -810,12 +820,13 @@ export function runWatchdog({
     ];
     const projectsKnown = Array.isArray(profile?.projects) && profile.projects.length ||
       Array.isArray(profile?.organizations) && profile.organizations.some((org) => Array.isArray(org?.projects) && org.projects.length);
-    for (const field of issues) {
+    for (const [field, causes] of issues) {
       rawAlerts.push({ domain: "watchdog", rule_id: "invalid_profile", target_id: field,
         ...(projectsKnown && { recipients: ["PM Global", "PO", "Scrum Master"] }),
-        owner: "PM Global", autonomy_action: "notify_pm_global", fingerprint: sha256(["invalid_profile", field]) });
+        owner: "PM Global", autonomy_action: "notify_pm_global", fingerprint: sha256(["invalid_profile", field, [...causes].sort()]) });
     }
     if (corrupt) rawAlerts.push({ domain: "watchdog", rule_id: "state_corrupt", target_id: "watchdog",
+      ...(directory && { code: "state_is_directory" }),
       ...(invalidCount && { invalid_records: invalidRecords, count: invalidCount }),
       autonomy_action: "notify_po_sm", fingerprint: sha256(["state_corrupt"]) });
 
@@ -844,6 +855,10 @@ export function runWatchdog({
       }
     }
     for (const a of rawAlerts) {
+      if (dryRun) {
+        filterOwner(a);
+        if (Object.hasOwn(a, "reanchor_head")) a.reanchor_head = pipelineLabel(a.reanchor_head);
+      }
       const key = historyKey(a);
       const prev = observed ? nextHistory[key] : state.alert_history?.[key];
       const reasons = containerRule(a.rule_id) ? containerReasons(a) : [];

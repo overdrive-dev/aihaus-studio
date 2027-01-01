@@ -122,16 +122,21 @@ function watchdogProfile(file, watchdogFile) {
   const dir = path.dirname(file);
   const profileConflict = sameWatchFile(file, watchdogFile);
   let profile, profileError, stateConflict = profileConflict;
-  try { profile = readGraph(file); } catch { /* sinalize sem expor o arquivo */ }
+  try { profile = readGraph(file); } catch (err) {
+    profileError = { path: "profile", cause: err instanceof SyntaxError ? "json" : err.code === "ENOENT" ? "missing" : "unreadable" };
+  }
   if (!profile || typeof profile !== "object" || Array.isArray(profile) || profileConflict) {
     profile = {};
-    profileError = "profile";
+    if (profileConflict) profileError = { path: "profile", cause: "state_conflict" };
+    profileError ??= { path: "profile", cause: "root" };
   } else {
     try {
       const queue = path.resolve(dir, hostLimits(profile).state_file);
       stateConflict = sameWatchFile(queue, watchdogFile);
-      if (stateConflict || sameWatchFile(queue, file)) profileError = "host_limits";
-    } catch { profileError = "host_limits"; }
+      if (stateConflict || sameWatchFile(queue, file)) {
+        profileError = { path: "host_limits", cause: stateConflict ? "queue_state" : "queue_profile" };
+      }
+    } catch (err) { profileError = { path: "host_limits", cause: err.cause ?? "queue_path" }; }
     if (profileError) delete profile.host_limits;
   }
   if (!profileError) return { profile };
