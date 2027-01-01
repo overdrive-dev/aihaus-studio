@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { conflictingOutputs, validOutputPath } from "./icm-core.mjs";
 
@@ -40,7 +40,7 @@ function packagePath(root, file) {
   return target;
 }
 
-export function writeCompiled(outDir, files, check = false, projectRoot = null) {
+export function writeCompiled(outDir, files, check = false, projectRoot = null, { warn = false } = {}) {
   const root = outputRoot(path.resolve(outDir));
   if (projectRoot && path.relative(path.join(outputRoot(projectRoot), "dist", "compiled-icm"), root)) {
     invalid("link dist/compiled-icm");
@@ -50,6 +50,18 @@ export function writeCompiled(outDir, files, check = false, projectRoot = null) 
   const conflicts = conflictingOutputs(targets.map((target) => path.relative(root, target).split(path.sep).join("/")));
   for (const i of conflicts) invalid(names[i]);
   if (!check) {
+    if (warn) {
+      const normalize = (text) => text.replace(/\r\n?/g, "\n");
+      const changed = names.filter((name, i) => {
+        const stat = lstatSync(targets[i], { throwIfNoEntry: false });
+        if (!stat) return false;
+        if (stat.size > 2 * Buffer.byteLength(files[name])) return true;
+        return normalize(readFileSync(targets[i], "utf8")) !== normalize(files[name]);
+      });
+      if (changed.length) process.stderr.write(JSON.stringify({
+        warning: "Arquivos com conteúdo diferente serão sobrescritos.", files: changed,
+      }) + "\n");
+    }
     for (const [i, target] of targets.entries()) {
       mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, files[names[i]], "utf8");

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { request } from "node:http";
+import { connect } from "node:net";
 import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,7 +10,7 @@ import { test } from "node:test";
 import { compileGraph, conflictingOutputs, estimateTokens, validateGraph, validOutputPath } from "../src/icm-core.mjs";
 import { importFactoryGraph, loadPolicyTexts } from "../src/reverse-parser.mjs";
 import { buildStandaloneHtml } from "../src/build-html.mjs";
-import { verifyWithFactory } from "../src/cli.mjs";
+import { main, verifyWithFactory } from "../src/cli.mjs";
 import { startServer } from "../src/server.mjs";
 
 const STUDIO_ROOT = path.resolve(import.meta.dirname, "..");
@@ -32,20 +33,42 @@ function outputFixture(t) {
 }
 
 async function localServer(t, file, mode) {
+  const write = process.stdout.write.bind(process.stdout);
+  let printed;
+  const output = t.mock.method(process.stdout, "write", (data, ...args) => {
+    if (typeof data !== "string") return write(data, ...args);
+    printed = JSON.parse(data);
+    return true;
+  });
   const server = startServer({ graphPath: file, mode, port: 0 });
   t.after(() => server.close());
   await once(server, "listening");
+  output.mock.restore();
   const { address, port } = server.address();
+  assert.equal(printed.url, "http://127.0.0.1:" + port);
   assert.equal(address, "127.0.0.1");
   const send = async (route, headers, body) => {
     const req = request({ host: address, port, path: route, method: body === undefined ? "GET" : "POST", headers });
+    // A resposta pode terminar enquanto o cliente ainda escreve o corpo.
+    const errors = [];
+    const closed = headers?.Connection === "close" && new Promise((resolve) => {
+      req.on("error", (err) => errors.push(err));
+      req.once("socket", (socket) => socket.once("close", resolve));
+    });
     req.end(body);
     const [res] = await once(req, "response");
     let text = "";
     for await (const chunk of res.setEncoding("utf8")) text += chunk;
+    if (closed) {
+      await closed;
+      assert.ok(res.complete);
+      for (const err of errors) {
+        if (res.statusCode < 400 || res.statusCode >= 500 || !["EPIPE", "ECONNRESET"].includes(err.code)) throw err;
+      }
+    }
     return { status: res.statusCode, headers: res.headers, text };
   };
-  return { port, send };
+  return { port, send, server };
 }
 
 test("servidor: confere Host em leituras e gravações e recusa antes de interpretar o corpo", async (t) => {
@@ -80,6 +103,71 @@ test("servidor: confere Host em leituras e gravações e recusa antes de interpr
   }
 });
 
+test("servidor: normaliza caixa e porta padrão e prioriza Origin sobre Sec-Fetch-Site", async (t) => {
+  const { file, graph } = outputFixture(t);
+  writeFileSync(file, JSON.stringify(graph));
+  const { port, send, server } = await localServer(t, file);
+  const headers = { HOST: "LOCALHOST:" + port, "CONTENT-TYPE": "APPLICATION/JSON; CHARSET=UTF-8" };
+  const post = (extra) => send("/api/compile", { ...headers, ...extra }, "{}");
+  assert.equal((await post({ "Sec-Fetch-Site": "none" })).status, 200);
+  assert.equal((await post({ Origin: "http://localhost:" + port, "Sec-Fetch-Site": "cross-site" })).status, 200);
+  assert.equal((await post({ Origin: "null", "Sec-Fetch-Site": "same-origin" })).status, 403);
+  for (const HOST of ["LOCALHOST", "LOCALHOST:80", "LOCALHOST:81"]) {
+    // Simula a porta padrão sem abrir uma porta privilegiada.
+    server.prependOnceListener("request", (req) => Object.defineProperty(req.socket, "localPort", { value: 80, configurable: true }));
+    assert.equal((await post({ HOST, Origin: "http://localhost" })).status, HOST.endsWith(":81") ? 403 : 200);
+  }
+});
+
+test("servidor: recusa Host e Content-Type repetidos, mesmo quando o primeiro é válido", async (t) => {
+  const { file } = outputFixture(t);
+  const { port, send } = await localServer(t, file);
+  const headers = ["Host", "localhost:" + port, "Content-Type", "application/json"];
+  for (const [name, value, status] of [["HOST", "example.invalid", 403], ["CONTENT-TYPE", "text/plain", 415]]) {
+    const res = await send("/api/save", [...headers, name, value], "{}");
+    assert.equal(res.status, status, res.text);
+    assert.equal(existsSync(file), false);
+  }
+});
+
+test("servidor: entrega a recusa com corpo grande mesmo com Connection close", { timeout: 10000 }, async (t) => {
+  const { file } = outputFixture(t);
+  const { send } = await localServer(t, file);
+  const body = Buffer.alloc(12 * 1024 * 1024);
+  for (const [extra, status] of [
+    [{ Origin: "null" }, 403], [{ "Content-Type": "text/plain" }, 415],
+    [{}, 413], [{ "Transfer-Encoding": "chunked" }, 413],
+  ]) {
+    const res = await send("/api/save", { Connection: "close", "Content-Type": "application/json", ...extra }, body);
+    assert.equal(res.status, status);
+    assert.equal(JSON.parse(res.text).ok, false);
+    assert.equal(existsSync(file), false);
+  }
+});
+
+test("servidor: limita o descarte por bytes e encerra um envio incompleto", { timeout: 7000 }, async (t) => {
+  const { file } = outputFixture(t);
+  const { server, port } = await localServer(t, file);
+  const socket = connect(port, "127.0.0.1");
+  t.after(() => socket.destroy());
+  let response = "";
+  let discarded = 0, last = 0;
+  server.once("request", (req) => req.on("data", (chunk) => {
+    last = chunk.length;
+    discarded += last;
+  }));
+  socket.on("data", (chunk) => { response += chunk; });
+  // O fechamento com dados pendentes pode sinalizar reset depois da resposta.
+  socket.on("error", (err) => assert.ok(["ECONNRESET", "EPIPE"].includes(err.code)));
+  const closed = new Promise((resolve) => socket.once("close", resolve));
+  socket.write("POST /api/save HTTP/1.1\r\nHost: localhost:" + port + "\r\nConnection: close\r\nContent-Length: 20000000\r\n\r\n");
+  socket.write(Buffer.alloc(12 * 1024 * 1024));
+  await closed;
+  assert.match(response, /^HTTP\/1\.1 415 /);
+  assert.equal(JSON.parse(response.split("\r\n\r\n")[1]).ok, false);
+  assert.ok(discarded > 0 && discarded - last < 10 * 1024 * 1024);
+});
+
 for (const [mode, route] of [["studio", "/api/compile"], ["flowchart", "/api/save"]]) {
   test("servidor: salva JSON pela própria origem e pela linha de comando em " + mode, async (t) => {
     const { file, graph, out } = outputFixture(t);
@@ -88,6 +176,7 @@ for (const [mode, route] of [["studio", "/api/compile"], ["flowchart", "/api/sav
     const { port, send } = await localServer(t, file, mode);
     const page = await send("/");
     assert.equal(page.status, 200);
+    assert.equal(page.headers["content-security-policy"], "frame-ancestors 'none'");
     assert.ok(page.text.includes('fetch("' + route + '"'));
     for (const name of ["127.0.0.1", "localhost", "[::1]"]) {
       const Host = name + ":" + port;
@@ -152,6 +241,71 @@ test("saída ICM: conflitos entre nós e com destinos gerados aparecem antes da 
   reject("compile", "--graph", file, "--out", out, "--force");
   assert.equal(existsSync(out), false);
   if (HAS_FACTORY) reject("verify-with-factory", "--graph", file, "--factory", FACTORY_DIR);
+});
+
+test("saída ICM: sigma final e sigma comum colidem em arquivos e diretórios", () => {
+  assert.deepEqual([...conflictingOutputs(["ος.md", "οσ.md", "ΟΣ.md"])], [0, 1, 2]);
+  assert.deepEqual([...conflictingOutputs(["ς", "σ/a"])], [0, 1]);
+});
+
+test("saída ICM: avisa antes da primeira escrita e lista apenas os arquivos diferentes", async (t) => {
+  const { graph, file, out } = outputFixture(t);
+  writeFileSync(file, JSON.stringify(graph));
+  const { files } = compileGraph(graph);
+  const changed = ["core/CONTEXT.md", "core/governance/infra-squad.md"];
+  const same = "core/models/hierarchy.json";
+  const local = (name) => name === changed[0] ? "texto local" : "x".repeat(Buffer.byteLength(files[name]));
+  for (const name of [...changed, same]) {
+    const target = path.join(out, name);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, name === same ? files[name].replace(/\r?\n/g, "\r\n") : local(name));
+  }
+  const args = ["compile", "--graph", file, "--out", out];
+  const warnings = [];
+  const write = process.stdout.write.bind(process.stdout);
+  t.mock.method(process.stdout, "write", (data, ...args) => typeof data === "string" || write(data, ...args));
+  t.mock.method(process.stderr, "write", (line) => {
+    warnings.push(JSON.parse(line));
+    for (const name of changed) assert.equal(readFileSync(path.join(out, name), "utf8"), local(name));
+    assert.equal(existsSync(path.join(out, "adapters")), false);
+    return true;
+  });
+  assert.equal(await main([...args, "--check"]), 0);
+  assert.equal(readFileSync(path.join(out, changed[0]), "utf8"), "texto local");
+  assert.equal(await main(args), 0);
+  assert.equal(warnings.length, 1);
+  assert.deepEqual(warnings[0].files.sort(), changed.sort());
+  assert.match(warnings[0].warning, /sobrescrit/);
+  for (const name of changed) assert.equal(readFileSync(path.join(out, name), "utf8"), files[name]);
+  assert.equal(await main(args), 0);
+  assert.equal(warnings.length, 1);
+});
+
+test("saída ICM: tradução e servidor avisam antes de sobrescrever", async (t) => {
+  const { graph, file, out } = outputFixture(t);
+  const name = "core/CONTEXT.md";
+  const target = path.join(out, name);
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, "local");
+  const cli = spawnSync(process.execPath, [path.join(STUDIO_ROOT, "bin/aihaus-studio.mjs"), "translate-jornada",
+    "--graph", path.join(STUDIO_ROOT, "graphs/orca-workflow-v2.icm-flow.json"), "--out", out], { encoding: "utf8" });
+  assert.equal(cli.status, 0, cli.stderr || cli.stdout);
+  assert.deepEqual(JSON.parse(cli.stderr).files, [name]);
+  assert.notEqual(readFileSync(target, "utf8"), "local");
+  rmSync(out, { recursive: true });
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, "local");
+  const { send } = await localServer(t, file);
+  const warnings = [];
+  t.mock.method(process.stderr, "write", (line) => {
+    assert.equal(readFileSync(target, "utf8"), "local");
+    warnings.push(JSON.parse(line).files);
+    return true;
+  });
+  const res = await send("/api/compile", { "Content-Type": "application/json" }, JSON.stringify({ graph }));
+  assert.equal(res.status, 200);
+  assert.deepEqual(warnings, [[name]]);
+  assert.equal(readFileSync(target, "utf8"), compileGraph(graph).files[name]);
 });
 
 test("saída ICM: raiz escolhida e link interno são válidos e --check não grava", async (t) => {

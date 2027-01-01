@@ -208,7 +208,7 @@ export function conflictingOutputs(names) {
       conflicts.add(i);
       continue;
     }
-    const key = name.normalize("NFC").toLowerCase();
+    const key = name.normalize("NFC").toLowerCase().replaceAll("ς", "σ");
     if (files.has(key)) conflicts.add(files.get(key)).add(i);
     files.set(key, i);
   }

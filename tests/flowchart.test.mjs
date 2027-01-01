@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 import { compileGraph, estimateTokens, headingKey } from "../src/icm-core.mjs";
 import { importFactoryGraph } from "../src/reverse-parser.mjs";
 import { translateJornadaToIcm } from "../src/jornada-to-icm.mjs";
@@ -902,6 +903,36 @@ test("translateJornadaToIcm gera L0, L1, L2, blueprint Orca e open_questions", (
   assert.ok(bp.needs_you_gates.some((g) => g.id === "n_needs_you"));
   assert.ok(bp.automations.some((a) => a.id === "n_trig_auto"));
   assert.ok(bp.transitions.length === j.edges.length);
+});
+
+test("fluxograma: Desfazer, Restaurar e Importar fecham o erro de tradução ao recuperar um modelo válido", () => {
+  const template = readFileSync(path.join(STUDIO_ROOT, "ui/flowchart.template.html"), "utf8");
+  const refresh = template.slice(template.indexOf("function refreshTranslation()"), template.indexOf("function openIcmModal()"));
+  const actions = template.slice(template.indexOf('$("btn-undo").addEventListener'), template.indexOf('$("btn-translate").addEventListener'));
+  const classes = new Set();
+  const handlers = {};
+  const controls = {
+    "icm-modal": { classList: { add: (key) => classes.add(key), remove: (key) => classes.delete(key) } },
+    "m-file-list": { replaceChildren() {} },
+  };
+  const valid = { valid: true, diagrams: [], project_presets: [] };
+  const context = {
+    $: (id) => controls[id] ??= { addEventListener: (_, handler) => { handlers[id] = handler; } },
+    RAW_INITIAL: valid, CONFIG: { serverMode: true }, undoStack: [JSON.stringify(valid)],
+    FileReader: class { readAsText(file) { this.result = file; this.onload(); } },
+    JornadaIcm: { translateJornadaToIcm(model) { if (!model.valid) throw new Error("inválido"); return {}; } },
+    normalizeModel: (value) => value, pushUndo() {}, fitView() {}, saveDraft() {}, renderAll() {}, toast() {},
+  };
+  runInNewContext(refresh + actions, context);
+  for (const id of ["btn-undo", "btn-reset", "import-input"]) {
+    context.model = {};
+    context.refreshTranslation();
+    assert.ok(classes.has("open"));
+    assert.equal(controls["btn-copy-icm"].disabled, true);
+    handlers[id]({ target: { files: [JSON.stringify(valid)] } });
+    assert.equal(classes.has("open"), false, id);
+    assert.equal(controls["btn-copy-icm"].disabled, false);
+  }
 });
 
 test("buildFlowchartHtml gera HTML offline <512KB, sem 100vh, com losangos e rótulos", () => {
