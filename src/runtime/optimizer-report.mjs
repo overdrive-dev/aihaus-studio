@@ -118,7 +118,8 @@ function finding({ rule_id, target_id, elapsed_minutes, since, updated_at, faile
 }
 
 const sourceCodes = new Set(["ETIMEDOUT", "ENOENT", "offline", "not_configured", "invalid_json", "read_failed",
-  "incomplete", "scope", "cursor", "bot_failed", "read_limit", "invalid_project", "container_limit", "inspect_failed", "remote"]);
+  "incomplete", "scope", "cursor", "bot_failed", "read_limit", "invalid_project", "container_limit", "inspect_failed", "remote",
+  "invalid_docker_host"]);
 
 function telemetrySources(observed, sources) {
   for (const key of ["cpu", "ram", "processes", "docker", "queue", "disk", "orca", "worktrees", "workers", "bots", "items", "automations", "reads"]) {
