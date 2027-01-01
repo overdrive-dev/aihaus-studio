@@ -11,32 +11,32 @@ const defaults = Object.fromEntries(Object.entries(fields).map(([key, field]) =>
 export function validateAutonomyConfig(config, { scope = "agency" } = {}) {
   const issues = [];
   const blocks = [];
-  function issue(path, message) {
-    issues.push({ code: "invalid_autonomy_policy", path, message });
+  function issue(path, cause, message) {
+    issues.push({ code: "invalid_autonomy_policy", path, cause, message });
   }
 
   function check(scope, rule, path = "") {
     if (!scope || typeof scope !== "object" || Array.isArray(scope)) {
-      return issue(path || "$", "Esperado um objeto.");
+      return issue(path || "$", "object", "Esperado um objeto.");
     }
     const prefix = path ? path + "." : "";
     for (const key of Object.keys(scope)) {
-      if (key !== "autonomy_policy" && policyName.test(key)) issue(prefix + key, "Use autonomy_policy.");
-      if (key !== "needs_you_spoc" && spocName.test(key)) issue(prefix + key, "Use needs_you_spoc.");
+      if (key !== "autonomy_policy" && policyName.test(key)) issue(prefix + key, "policy_name", "Use autonomy_policy.");
+      if (key !== "needs_you_spoc" && spocName.test(key)) issue(prefix + key, "spoc_name", "Use needs_you_spoc.");
     }
     if (Object.hasOwn(scope, "needs_you_spoc") &&
         (!rule.properties.needs_you_spoc || scope.needs_you_spoc !== rule.properties.needs_you_spoc.const)) {
-      issue(prefix + "needs_you_spoc", "Use pm_global somente na raiz do perfil.");
+      issue(prefix + "needs_you_spoc", rule.properties.needs_you_spoc ? "spoc_value" : "spoc_scope", "Use pm_global somente na raiz do perfil.");
     }
     if (Object.hasOwn(scope, "autonomy_policy")) {
       const block = scope.autonomy_policy;
       const location = prefix + "autonomy_policy";
       if (!rule.properties.autonomy_policy || !block || typeof block !== "object" || Array.isArray(block)) {
-        issue(location, "Use um objeto na raiz ou em organizations[].projects[].");
+        issue(location, rule.properties.autonomy_policy ? "policy_object" : "policy_scope", "Use um objeto na raiz ou em organizations[].projects[].");
       } else {
         for (const [key, value] of Object.entries(block)) {
           if (!Object.hasOwn(fields, key) || (fields[key].const ? value !== fields[key].const : !mode.enum.includes(value))) {
-            issue(location + "." + key, "Categoria ou modo de autonomia inválido.");
+            issue(location + "." + key, Object.hasOwn(fields, key) ? "mode" : "category", "Categoria ou modo de autonomia inválido.");
           }
         }
         blocks.push(location);
@@ -45,7 +45,7 @@ export function validateAutonomyConfig(config, { scope = "agency" } = {}) {
     for (const key of ["organizations", "projects"]) {
       if (!rule.properties[key] || !Object.hasOwn(scope, key)) continue;
       const items = rule.properties[key].items ?? schema.$defs.projects.items;
-      if (!Array.isArray(scope[key])) issue(prefix + key, "Esperada uma lista.");
+      if (!Array.isArray(scope[key])) issue(prefix + key, "list", "Esperada uma lista.");
       else scope[key].forEach((item, i) => check(item, items, `${prefix}${key}[${i}]`));
     }
   }

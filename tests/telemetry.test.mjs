@@ -106,6 +106,40 @@ test("Vigia renova a confirmação pela CLI e mantém a repetição normal sob a
 const deployment = { pipeline_id: "p", stage: "build", execution_id: "one", status: "Failed", environment: "prod" };
 const pmProfile = { needs_you_spoc: "pm_global" };
 
+for (const [location, block] of [
+  ["flow_watch.targets[0]", { flow_watch: { targets: [null, { id: "ok", cycle: 4 }] } }],
+  ["hygiene_watch", { hygiene_watch: "SENTINELA" }],
+  ["hygiene_watch", { hygiene_watch: 42 }],
+]) test("Vigia localiza entrada inválida e mantém produção: " + JSON.stringify(block), (t) => {
+  const { stateFile, dir } = files(t);
+  const profile = path.join(dir, "profile.json");
+  writeJsonAtomic(profile, {});
+  for (const collect of [[], ["--collect", "--collect-input", path.join(fixtures, "clean.json")]]) {
+    writeJsonAtomic(stateFile, { ...block, capacity_watch: { pipelines: [deployment] } });
+    const result = watchdogCli(0, "--precheck", "--state-file", stateFile, "--profile", profile, ...collect);
+    assert.deepEqual(rules(result), ["pipeline_stage_failed", ...(block.flow_watch ? ["review_limits"] : []), "state_corrupt"]);
+    assert.deepEqual(result.alerts.at(-1).invalid_records, [location]);
+    assert.doesNotMatch(JSON.stringify(result), /SENTINELA/);
+    assert.deepEqual(readJson(stateFile)[location.split(".")[0]], Object.values(block)[0]);
+  }
+});
+
+test("Vigia sinaliza pasta no lugar do estado e avalia os dados disponíveis sem gravar", (t) => {
+  const { stateFile, dir } = files(t);
+  mkdirSync(stateFile);
+  const profile = path.join(dir, "profile.json");
+  const input = path.join(dir, "input.json");
+  writeJsonAtomic(profile, {});
+  writeJsonAtomic(input, { capacity_watch: { pipelines: [deployment] } });
+  for (const args of [[], ["--input", input], ["--collect", "--collect-input", path.join(fixtures, "clean.json")]]) {
+    const result = watchdogCli(0, "--precheck", "--state-file", stateFile, "--profile", profile, ...args);
+    assert.deepEqual(rules(result), args.includes("--input") ? ["pipeline_stage_failed", "state_corrupt"] : ["state_corrupt"]);
+    assert.equal(result.alerts.at(-1).code, "state_is_directory");
+    assert.equal(result.persisted, false);
+    assert.deepEqual(readdirSync(stateFile), []);
+  }
+});
+
 function pipelineRounds(t, start = Date.now() - 60000) {
   const { stateFile } = files(t);
   const run = (min, ...pipelines) => runWatchdog({ stateFile, profile: pmProfile,
@@ -540,6 +574,29 @@ test("Vigia tolera recuo de um minuto, descarta só o aviso malformado e rejeita
   const res = runWatchdog({ stateFile, now: iso(1) });
   assert.deepEqual(res.alerts.filter((a) => a.rule_id === "ghost_doing").map((a) => a.target_id), ["b"]);
   assert.deepEqual(readJson(stateFile).last_alerts.slice(0, 2), state.last_alerts.slice(0, 2));
+});
+
+test("Vigia distingue causas do mesmo campo sem incorporar valores ao fingerprint", (t) => {
+  const { dir, stateFile } = files(t);
+  const profile = path.join(dir, "profile.json");
+  const fingerprint = (raw, field) => {
+    if (raw !== undefined) writeFileSync(profile, raw);
+    const result = watchdogCli(3, "--profile", profile, "--state-file", stateFile, "--dry-run");
+    assert.deepEqual(rules(result), ["invalid_profile"]);
+    assert.equal(result.alerts[0].target_id, field);
+    assert.doesNotMatch(JSON.stringify(result), /SENTINELA/);
+    return result.alerts[0].fingerprint;
+  };
+  const root = (raw) => fingerprint(raw, "profile");
+  assert.equal(new Set([root(), root("{"), root("[]")]).size, 3);
+  assert.equal(root("{"), root("{SENTINELA"));
+  const host = (host_limits) => fingerprint(JSON.stringify({ host_limits }), "host_limits");
+  assert.equal(new Set([host({ SENTINELA: 1 }), host({ max_ram_percent: -1 }), host({ small_ram_percent: 1 }),
+    host({ state_file: "watch.json" }), host({ state_file: "profile.json" })]).size, 5);
+  assert.equal(host({ max_ram_percent: -1 }), host({ max_ram_percent: "SENTINELA" }));
+  assert.equal(host({ SENTINELA: 1 }), host({ other: 2 }));
+  const policy = (autonomy_policy) => fingerprint(JSON.stringify({ autonomy_policy }), "autonomy_policy");
+  assert.notEqual(policy(false), policy({ SENTINELA: "x" }));
 });
 
 test("Vigia continua com padrões e campos conhecidos quando o perfil falha", (t) => {
@@ -1803,6 +1860,28 @@ test("avisos legados usam a hora da rodada e toleram pequeno recuo do relógio",
   }
 });
 
+test("Vigia filtra responsável e destino também nos alertas suprimidos em dry-run", (t) => {
+  const { stateFile } = files(t);
+  const target = { id: "a", owner: "SENTINELA\n", blocked_since: iso(121), status: "migration_waiting" };
+  const flow_watch = { targets: [target], destination_head: "<SENTINELA>" };
+  writeJsonAtomic(stateFile, { flow_watch });
+  const dry = () => watchdogCli(3, "--state-file", stateFile, "--dry-run", "--now", iso(0));
+  const first = dry();
+  assert.deepEqual(rules(first), ["queue_freeze"]);
+  assert.doesNotMatch(JSON.stringify(first), /SENTINELA/);
+  runWatchdog({ stateFile, now: iso(0) });
+  const next = runWatchdog({ stateFile, now: iso(0), dryRun: true });
+  assert.equal(next.suppressed_count, 1);
+  assert.doesNotMatch(JSON.stringify(next), /SENTINELA/);
+  target.owner = "team:lead-1";
+  flow_watch.destination_head = "a".repeat(40);
+  writeJsonAtomic(stateFile, { flow_watch });
+  const [valid] = dry().alerts;
+  assert.equal(valid.owner, target.owner);
+  assert.equal(valid.reanchor_head, flow_watch.destination_head);
+  assert.equal(valid.fingerprint, first.alerts[0].fingerprint);
+});
+
 test("last_alerts preserva papéis fixos e IDs de responsável, sem texto livre", (t) => {
   const { stateFile } = files(t);
   const tasks = [undefined, "team:lead-1", "texto livre", "a/b", "x".repeat(257)]
@@ -2201,6 +2280,27 @@ test("Docker mantém os avisos com o Tech Lead quando o destino de produção mu
   }
 });
 
+test("Docker avisa na primeira rodada sobre DOCKER_HOST sem esquema aceito antes da conversão para TCP", (t) => {
+  const { opts } = liveCollection(t, { held: false });
+  const { dir, stateFile } = files(t);
+  for (const DOCKER_HOST of ["SENTINELA", "tpc://SENTINELA", "127.0.0.1:2375", "unix:/SENTINELA"]) {
+    const calls = [];
+    const observed = collectTelemetry({ ...opts, env: { ...opts.env, DOCKER_CONFIG: dir, DOCKER_HOST },
+      run(command, args, options) {
+        if (command !== "docker") return opts.run(command, args, options);
+        calls.push(args[0]);
+        return "tcp://SENTINELA:2375";
+      } });
+    const result = runWatchdog({ stateFile, observed, snapshot: { capacity_watch: { pipelines: [deployment] } } });
+    assert.deepEqual(rules(result), ["pipeline_stage_failed", "collector_degraded"]);
+    assert.equal(result.alerts[1].code, "invalid_docker_host");
+    assert.equal(observed.sources.docker.code, "invalid_docker_host");
+    assert.equal(observed.host.containers, null);
+    assert.deepEqual(calls, []);
+    assert.doesNotMatch(JSON.stringify([result, readJson(stateFile)]), /SENTINELA/);
+  }
+});
+
 test("Docker ignora destinos remotos, inclusive no contexto ativo, sem guardar o endereço", (t) => {
   const { opts } = liveCollection(t, { held: false });
   const { stateFile } = files(t);
@@ -2210,7 +2310,8 @@ test("Docker ignora destinos remotos, inclusive no contexto ativo, sem guardar o
   partial.sources.docker = { status: "partial", code: "inspect_failed" };
   runWatchdog({ stateFile, observed: partial });
   for (const [env, endpoint] of [[{ DOCKER_HOST: remote }, remote], [{ DOCKER_CONTEXT: "external" }, remote],
-    [{ DOCKER_HOST: "127.0.0.1:2375" }, "tcp://127.0.0.1:2375"], [{ DOCKER_HOST: "  " + remote + " " }, remote],
+    [{ DOCKER_HOST: "http://SENTINELA" }, "http://SENTINELA"], [{ DOCKER_HOST: "https://SENTINELA" }, "https://SENTINELA"],
+    [{ DOCKER_HOST: "fd://" }, "fd://"], [{ DOCKER_HOST: "  " + remote + " " }, remote],
     [{ DOCKER_HOST: "tcp://127.0.0.1" }, "tcp://127.0.0.1"], [{}, "tcp://localhost:2375"],
     [{}, "npipe:////SENTINELA/pipe/engine"], [{}, "tcp://SENTINELA"], [{ DOCKER_HOST: "unix:///tmp/example.sock", DOCKER_CONTEXT: "external" }, remote]]) {
     const calls = [];
