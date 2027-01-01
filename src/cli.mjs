@@ -663,10 +663,10 @@ export async function main(argv) {
       const snapshot = flags.input ? readGraph(flags.input) : null;
       const res = runWatchdog({
         stateFile: flags["state-file"] || null,
-        snapshot: stateConflict ? {} : snapshot, observed, profile, profileError,
+        snapshot: profileConflict ? {} : snapshot, observed, profile, profileError, stateConflict,
         cooldownMinutes: flags["cooldown-minutes"] ? Number(flags["cooldown-minutes"]) : 60,
         now: flags.now || observed?.collected_at || new Date().toISOString(),
-        dryRun: Boolean(flags["dry-run"] || stateConflict),
+        dryRun: Boolean(flags["dry-run"]),
       });
       print(res);
       if (flags.precheck) return res.alert_count > 0 ? 0 : 1;

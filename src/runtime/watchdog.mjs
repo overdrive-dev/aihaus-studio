@@ -764,8 +764,9 @@ function compact({ collected_at, host, orca }) {
 
 export function runWatchdog({
   stateFile = null, snapshot = null, observed = null, profile, profileError, cooldownMinutes = 60,
-  now = observed?.collected_at ?? new Date().toISOString(), dryRun = false,
+  now = observed?.collected_at ?? new Date().toISOString(), dryRun = false, stateConflict = false,
 } = {}) {
+  dryRun ||= stateConflict;
   const nowMs = parseMs(now);
   const issues = new Set();
   if (profileError) issues.add(profileField(profileError));
@@ -785,10 +786,10 @@ export function runWatchdog({
       data = snapshot ?? (absState ? readJson(absState, {}) : {});
       if (!data || typeof data !== "object" || Array.isArray(data)) throw new SyntaxError("Estado inválido.");
     } catch (err) {
-      if (!observed || !(err instanceof SyntaxError) || snapshot || !absState) throw err;
+      if ((!observed && !stateConflict) || !(err instanceof SyntaxError) || snapshot || !absState) throw err;
       if (persist) renameSync(absState, absState + ".corrupt-" + nowMs);
       data = {};
-      corrupt = true;
+      corrupt = Boolean(observed);
     }
     const invalidRecords = [];
     let invalidCount = 0;

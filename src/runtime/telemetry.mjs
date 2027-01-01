@@ -105,13 +105,14 @@ function collectDocker(input, read, now, sources, env) {
   try {
     if (input && input.docker == null) failed("ENOENT");
     if (!input) {
-      const host = read("docker", ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], { env }).trim();
+      const dockerEnv = { ...env, DOCKER_TLS_VERIFY: "", DOCKER_TLS: "", DOCKER_CERT_PATH: "" };
+      const host = read("docker", ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], { env: dockerEnv }).trim();
       if (!localDocker(host)) {
         sources.docker = { status: "unavailable", code: "remote", consulted: false };
         return { containers_running: null, containers: null };
       }
       // Fixe o destino verificado mesmo que o contexto mude entre as consultas.
-      options = { env: { ...env, DOCKER_CONTEXT: "", DOCKER_HOST: host, DOCKER_TLS_VERIFY: "", DOCKER_TLS: "" } };
+      options = { env: { ...dockerEnv, DOCKER_CONTEXT: "", DOCKER_HOST: host } };
     }
     output = input ? input.docker : read("docker", ["ps", "--all", "--no-trunc", "--format", "{{.ID}}|{{.State}}"], options);
     if (typeof output !== "string") failed();
