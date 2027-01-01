@@ -43,8 +43,7 @@ export function startServer({ graphPath, factoryDir = null, port = 4173, mode = 
   const outCompileDir = path.join(root, "dist/compiled-icm");
 
   function save(graph, files, check) {
-    const written = writeCompiled(root, Object.fromEntries(Object.entries(files)
-      .map(([file, text]) => ["dist/compiled-icm/" + file, text])), check);
+    const written = writeCompiled(outCompileDir, files, check, root);
     mkdirSync(path.dirname(graphPath), { recursive: true });
     writeFileSync(graphPath, JSON.stringify(graph, null, 2) + "\n", "utf8");
     return written.length;

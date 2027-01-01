@@ -7,10 +7,11 @@
  */
 import { spawnSync } from "node:child_process";
 import {
-  existsSync, lstatSync, mkdirSync, opendirSync, readdirSync, readFileSync,
+  existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
   realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { inspectNestedRepositories } from "./nested-repositories.mjs";
 import { LEVEL_RANK } from "./diff-check.mjs";
 import { localOwner, pidAlive, readJson, withFileLock, writeJsonAtomic } from "./state-file.mjs";
 
@@ -21,7 +22,7 @@ const DEFAULT_MIGRATION_RE = /(?:^|\/)(?:migrations|alembic\/versions|db\/migrat
 function git(repo, args, opts = {}) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
   const res = spawnSync("git", ["-C", repo, ...args], {
-    encoding: opts.binary ? null : "utf8", env, input: opts.input, timeout: opts.timeout, maxBuffer: 32 * 1024 * 1024,
+    encoding: opts.binary ? null : "utf8", env, input: opts.input, maxBuffer: 32 * 1024 * 1024,
   });
   if (res.status !== 0 && opts.check !== false) {
     throw new Error(`git ${args.join(" ")} falhou: ${String(res.stderr || res.stdout || "").trim()}`);
@@ -533,70 +534,8 @@ export function listLinkedWorktrees(repo) {
 
 const REGENERABLE_DIRS = ["node_modules", "__pycache__", ".next", "vendor", "dist"];
 
-function nestedRepositoryRisk(dir, marker, remaining) {
-  // Fixe a árvore e o marcador para o Git não consultar o repositório pai.
-  const run = (...args) => {
-    const result = git(dir, ["--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false",
-      "--git-dir=" + marker, "--work-tree=.", ...args], { timeout: remaining() });
-    if (result.error || result.stderr) throw new Error("git_incomplete");
-    return result.stdout;
-  };
-  const status = run("status", "--porcelain=v2", "--show-stash", "--untracked-files=all", "--ignore-submodules=none");
-  if (status.startsWith("# stash ")) return "stash";
-  if (status) return "alterações locais ou arquivos não rastreados";
-  for (const entry of run("ls-files", "-v", "-z").split("\0")) {
-    remaining();
-    if (/^[a-zS] /.test(entry) && lstatSync(path.join(dir, entry.slice(2)), { throwIfNoEntry: false })) {
-      return "alterações locais não verificáveis";
-    }
-  }
-  if (run("rev-list", "-1", "--all", "--reflog", "--not", "--remotes")) return "commit sem referência remota";
-}
-
-function inspectNestedRepositories(root, discarded) {
-  const deadline = performance.now() + 30000;
-  const pending = discarded.map((name) => name.slice(0, -1));
-  const remaining = () => {
-    const ms = Math.ceil(deadline - performance.now());
-    if (ms <= 0) throw new Error("timeout");
-    return ms;
-  };
-  while (pending.length) {
-    const relative = pending.pop();
-    const dir = path.join(root, relative);
-    let reason;
-    try {
-      remaining();
-      if (!lstatSync(dir).isDirectory()) throw new Error("invalid_directory");
-      const entries = opendirSync(dir);
-      try {
-        for (let entry; (entry = entries.readSync());) {
-          remaining();
-          if (entry.name.toLowerCase() !== ".git") {
-            if (entry.isDirectory()) pending.push(relative + "/" + entry.name);
-            continue;
-          }
-          if (!entry.isDirectory() && !entry.isFile()) throw new Error("invalid_git_dir");
-          reason = nestedRepositoryRisk(dir, entry.name, remaining);
-          if (reason) break;
-        }
-      } finally {
-        entries.closeSync();
-      }
-      remaining();
-    } catch {
-      reason = "conferência incompleta";
-    }
-    if (reason) {
-      const error = new Error("p02_nested_repository: " + relative + " (" + reason + ")");
-      error.code = "p02_nested_repository";
-      error.path = relative;
-      throw error;
-    }
-  }
-}
-
 function inspectWorktree(dir, allowed) {
+  inspectNestedRepositories(dir);
   const gitDir = git(dir, ["rev-parse", "--absolute-git-dir"]).stdout.trim();
   if (["MERGE_HEAD", "rebase-apply", "rebase-merge"].some((file) => existsSync(path.join(gitDir, file)))) {
     throw new Error("Recusado: merge ou rebase em andamento.");
@@ -621,7 +560,6 @@ function inspectWorktree(dir, allowed) {
     }
   }
   if (blocked.length) throw new Error(`Recusado: alterações locais ou ignorados protegidos: ${blocked.join(", ")}`);
-  inspectNestedRepositories(dir, discarded);
 
   // O reflog de HEAD é próprio da worktree e desaparece com ela.
   const history = git(dir, ["reflog", "show", "--format=%H", "HEAD"]).stdout;

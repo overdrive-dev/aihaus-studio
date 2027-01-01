@@ -34,7 +34,8 @@ test("saída ICM: validate aponta o nó e compile recusa nomes não portáveis",
   const { graph } = outputFixture(t);
   const node = graph.nodes.find((n) => n.kind === "role");
   for (const file of ["../a", "core/../a", "/a", "D:a", "D:/a", "//share/a", "\\\\share\\a",
-    "core\\a", "a:extra", "con.md", "a/Lpt1.txt", "COM²", "NUL .md", "aux/a", "a./b", "a ", "", 1]) {
+    "core\\a", "a:extra", "con.md", "a/Lpt1.txt", "COM²", "NUL .md", "aux/a", "a./b", "a ", "", 1,
+    ".GiT/a", "core/GiT~1/config", "a/.git", "á".repeat(128), "a".repeat(256) + "/b"]) {
     node.icm.file = file;
     const result = validateGraph(graph);
     assert.ok(result.issues.some((i) => i.nodeId === node.id && i.code === "invalid_output_path" && i.severity === "error"), String(file));
@@ -45,6 +46,54 @@ test("saída ICM: validate aponta o nó e compile recusa nomes não portáveis",
   node.id = "../a";
   assert.equal(validateGraph(graph).status, "needs_attention");
   assert.throws(() => compileGraph(graph), /invalid_output_path/);
+});
+
+test("saída ICM: conflitos entre nós e com destinos gerados aparecem antes da escrita", (t) => {
+  const { graph, file, out, reject } = outputFixture(t);
+  const [first, last] = graph.nodes.filter((n) => n.kind === "role");
+  for (const name of ["CORE/roles", "Core/Context.MD", "adapters/orca/BLUEPRINT.JSON/a",
+    first.icm.file, first.icm.file.toUpperCase(), first.icm.file.toUpperCase() + "/a"]) {
+    last.icm.file = name;
+    const result = validateGraph(graph);
+    assert.ok(result.issues.some((i) => i.nodeId === last.id && i.code === "invalid_output_path"), name);
+    if (name.toLowerCase().startsWith(first.icm.file)) assert.equal(result.nodeMetrics[first.id].status, "error");
+  }
+  writeFileSync(file, JSON.stringify(graph));
+  reject("compile", "--graph", file, "--out", out, "--force");
+  assert.equal(existsSync(out), false);
+  if (HAS_FACTORY) reject("verify-with-factory", "--graph", file, "--factory", FACTORY_DIR);
+});
+
+test("saída ICM: raiz escolhida e link interno são válidos e --check não grava", async (t) => {
+  const { dir, graph, file, out } = outputFixture(t);
+  const root = path.join(dir, "saida");
+  const contracts = path.join(root, "textos");
+  mkdirSync(contracts, { recursive: true });
+  mkdirSync(path.dirname(out));
+  const type = process.platform === "win32" ? "junction" : "dir";
+  symlinkSync(root, out, type);
+  symlinkSync(contracts, path.join(root, "core"), type);
+  writeFileSync(file, JSON.stringify(graph));
+  const target = path.join(contracts, "CONTEXT.md");
+  for (const check of [true, false]) {
+    const args = ["compile", "--graph", file, "--out", out];
+    if (check) args.push("--check");
+    const res = spawnSync(process.execPath, [path.join(STUDIO_ROOT, "bin/aihaus-studio.mjs"), ...args], { encoding: "utf8" });
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    assert.equal(existsSync(target), !check);
+    assert.equal(existsSync(path.join(root, "adapters")), !check);
+  }
+  const project = path.join(dir, "projeto");
+  const alias = path.join(dir, "atalho");
+  mkdirSync(project);
+  symlinkSync(project, alias, type);
+  const server = startServer({ graphPath: path.join(alias, "graphs", "graph.json"), port: 0 });
+  t.after(() => server.close());
+  await once(server, "listening");
+  const { address, port } = server.address();
+  const res = await fetch("http://" + address + ":" + port + "/api/compile", { method: "POST", body: JSON.stringify({ graph }) });
+  assert.equal(res.status, 200, await res.text());
+  assert.ok(existsSync(path.join(project, "dist", "compiled-icm", "core", "CONTEXT.md")));
 });
 
 test("saída ICM: a CLI confere o pacote inteiro antes de criar a pasta", (t) => {
@@ -79,7 +128,7 @@ test("saída ICM: links em pastas e arquivos impedem gravação parcial na CLI e
     if (endpoint === "save") graph.nodes.find((n) => n.kind === "role").icm.file = "../a.md";
     const res = await fetch("http://" + address + ":" + port + "/api/" + endpoint, { method: "POST", body: JSON.stringify({ graph }) });
     assert.equal(res.ok, false);
-    assert.match(await res.text(), /invalid_output_path/);
+    assert.match(await res.text(), endpoint === "compile" ? /invalid_output_path.*adapters\/orca/ : /invalid_output_path/);
     assert.equal(readFileSync(file, "utf8"), "{}");
   }
   assert.equal(existsSync(path.join(external, "blueprint.json")), false);
@@ -98,6 +147,9 @@ test("saída ICM: import confere as rotas antes de salvar", { skip: !HAS_FACTORY
   const { dir, file, reject } = outputFixture(t);
   for (const name of ["manifest.json", "core"]) cpSync(path.join(FACTORY_DIR, name), path.join(dir, name), { recursive: true });
   const index = path.join(dir, "core", "CONTEXT.md");
+  const dev = path.join(dir, "core", "roles", "dev.md");
+  linkSync(dev, path.join(dir, "copia"));
+  assert.ok(importFactoryGraph(dir).nodes.some((node) => node.id === "dev"));
   writeFileSync(index, readFileSync(index, "utf8") + "\n| extra | [Extra](roles/../roles/dev.md) |\n");
   reject("import", "--factory", dir, "--out", file);
   assert.equal(existsSync(file), false);

@@ -1,7 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { headingKey, lineCount } from "./icm-core.mjs";
-import { packagePath } from "./icm-output.mjs";
+import { headingKey, lineCount, validOutputPath } from "./icm-core.mjs";
 
 function readText(filePath) {
   return readFileSync(filePath, "utf8").replace(/\r\n/g, "\n");
@@ -232,7 +231,7 @@ export function importFactoryGraph(factoryDir) {
   ];
 
   for (const relFile of policySources) {
-    const abs = packagePath(root, relFile);
+    const abs = path.join(root, relFile);
     if (!existsSync(abs)) continue;
     const text = readText(abs);
     policyTexts[relFile] = text;
@@ -310,7 +309,8 @@ export function importFactoryGraph(factoryDir) {
   }
 
   function importL2(relFile, kind) {
-    const text = readText(packagePath(root, relFile));
+    if (!validOutputPath(relFile)) throw new Error("invalid_output_path: " + relFile);
+    const text = readText(path.join(root, relFile));
     const { title, sections } = splitSections(text);
     const id = path.basename(relFile, ".md");
     const routeKey = routeMap.get(relFile) ?? id;

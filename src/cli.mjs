@@ -322,11 +322,9 @@ export async function main(argv) {
     if (cmd === "verify-with-factory") {
       if (!flags.graph || !flags.factory) throw new Error("Uso: verify-with-factory --graph <graph.json> --factory <dir>");
       const graph = readGraph(flags.graph);
-      // Note: async path handled via top-level wrapper
-      return verifyWithFactory(graph, flags.factory).then((res) => {
-        print(res);
-        process.exitCode = res.ok ? 0 : 2;
-      });
+      const res = await verifyWithFactory(graph, flags.factory);
+      print(res);
+      return res.ok ? 0 : 2;
     }
 
     if (cmd === "build-html") {

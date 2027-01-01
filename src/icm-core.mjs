@@ -187,27 +187,70 @@ function sanitizeNoH2(text) {
   return String(text ?? "").replace(/^ {0,3}##(?=[ \t])/gm, "###");
 }
 
+const outputEncoder = new TextEncoder();
+
 export function validOutputPath(file) {
   return typeof file === "string" && file.split("/").every((part) =>
-    part && !/[<>:"\\|?*\x00-\x1f]|[. ]$/.test(part) &&
+    part && outputEncoder.encode(part).length <= 255 && !/^(?:\.git|git~\d+)$/i.test(part) &&
+    !/[<>:"\\|?*\x00-\x1f]|[. ]$/.test(part) &&
     !/^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³]) *(?:\.|$)/i.test(part));
+}
+
+export function conflictingOutputs(names) {
+  const conflicts = new Set();
+  const files = new Map();
+  for (const [i, name] of names.entries()) {
+    const key = name.normalize("NFC").toLowerCase();
+    if (files.has(key)) conflicts.add(files.get(key)).add(i);
+    files.set(key, i);
+  }
+  for (const [key, i] of files) {
+    for (let pos = key.indexOf("/"); pos >= 0; pos = key.indexOf("/", pos + 1)) {
+      const parent = files.get(key.slice(0, pos));
+      if (parent !== undefined) conflicts.add(parent).add(i);
+    }
+  }
+  return conflicts;
 }
 
 function outputPathIssues(graph) {
   const nodes = [...(graph.nodes ?? []), ...(graph.diagrams ?? []).flatMap((d) => d.nodes ?? [])];
   const issues = [];
+  const outputs = [
+    "core/CONTEXT.md", "core/roles/CONTEXT.md", "core/workflows/CONTEXT.md", "core/governance/CONTEXT.md",
+    "core/models/CONTEXT.md", "core/models/hierarchy.json", "core/roles/templates/AGENTS.md",
+    "core/roles/templates/CLAUDE.md", "core/roles/templates/SOUL.md", PIPELINE_POLICY, INFRA_POLICY,
+    "adapters/orca/blueprint.json", "adapters/orca/README.md", "adapters/orca/SKILL.md",
+  ].map((file) => ({ file }));
+  const bindings = new Set();
   for (const node of nodes) {
     const paths = [];
     if (node.icm && Object.hasOwn(node.icm, "file")) paths.push(node.icm.file);
     else if (node.kind === "role" || node.kind === "workflow") paths.push(node.id);
-    for (const key of [node.icm_binding?.role, node.icm_binding?.workflow]) {
-      if (key != null) paths.push(key);
+    if (node.kind === "role" || node.kind === "workflow") {
+      outputs.push({ node, file: contractFileOf(node) });
+    }
+    for (const kind of ["role", "workflow"]) {
+      const key = node.icm_binding?.[kind];
+      if (key == null) continue;
+      paths.push(key);
+      const file = "core/" + kind + "s/" + key + ".md";
+      if (!bindings.has(file)) outputs.push({ node, file });
+      bindings.add(file);
     }
     for (const file of paths) {
       if (!validOutputPath(file)) {
         issues.push({ severity: "error", code: "invalid_output_path", nodeId: node.id, file,
           message: "Caminho de saída inválido no nó " + node.id + "." });
       }
+    }
+  }
+  const names = outputs.map(({ file }) => typeof file === "string" ? file : "");
+  const conflicts = conflictingOutputs(names);
+  for (const [i, { node, file }] of outputs.entries()) {
+    if (node && (conflicts.has(i) || !validOutputPath(file)) && !issues.some((issue) => issue.nodeId === node.id)) {
+      issues.push({ severity: "error", code: "invalid_output_path", nodeId: node.id, file,
+        message: "Destino inválido ou em conflito no nó " + node.id + "." });
     }
   }
   return issues;
