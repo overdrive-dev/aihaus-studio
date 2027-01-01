@@ -958,8 +958,7 @@
   let connectMode = false;
   let connectFromId = null;
   let activeCompiledFile = "core/CONTEXT.md";
-  let validation = IcmCore.validateGraph(graph);
-  let compiled = IcmCore.compileGraph(graph);
+  let validation, compiled;
 
   // Pan & Zoom state
   let scale = 0.72;
@@ -1029,9 +1028,18 @@
     });
   }
 
-  function recompute({ fullRender = false } = {}) {
-    compiled = IcmCore.compileGraph(graph);
+  function refreshPackage() {
     validation = IcmCore.validateGraph(graph);
+    const blocked = validation.issues.some((issue) => issue.code === "invalid_output_path");
+    compiled = blocked ? { files: {}, summary: { total_files: 0, l2_contracts: 0 } } : IcmCore.compileGraph(graph);
+    $("btn-download-bundle").disabled = blocked;
+    $("btn-server-save").disabled = blocked;
+    $("btn-server-verify").disabled = blocked;
+    return !blocked;
+  }
+
+  function recompute({ fullRender = false } = {}) {
+    refreshPackage();
     saveDraft();
     updateHealthBadge();
     $("graph-meta-sub").textContent = `${graph.nodes.length} nós · ${graph.edges.length} arestas · ${compiled.summary.l2_contracts} L2`;
@@ -1840,6 +1848,10 @@
   }
 
   function renderNodePreviewTab(node) {
+    if (!compiled.summary.total_files) {
+      inspBody.textContent = validation.issues[0].message;
+      return;
+    }
     let label = "Trecho Blueprint Orca";
     let content = "";
     if (node.kind === "role" || node.kind === "workflow") {
@@ -1864,8 +1876,7 @@
 
   // Compiled Modal
   function openCompiledModal(tab = "files") {
-    compiled = IcmCore.compileGraph(graph);
-    validation = IcmCore.validateGraph(graph);
+    if (!refreshPackage()) tab = "issues";
     $("compiled-summary").textContent = `${compiled.summary.total_files} arquivos · ${validation.error_count} erro(s) · ${validation.warning_count} aviso(s)`;
     $("compiled-modal").classList.add("open");
     $("btn-server-save").style.display = STUDIO_CONFIG.serverMode ? "inline-flex" : "none";
@@ -1998,7 +2009,7 @@
         graph = parsed;
         recompute({ fullRender: true });
         fitView();
-        toast("Grafo importado");
+        toast(compiled.summary.total_files ? "Grafo importado" : validation.issues[0].message);
       } catch (err) {
         toast("Erro ao importar: " + err.message);
       }
@@ -2097,6 +2108,7 @@
 
   // Initial render
   recompute({ fullRender: true });
+  if (!compiled.summary.total_files) openCompiledModal("issues");
   setTimeout(fitView, 40);
 })();
 </script>

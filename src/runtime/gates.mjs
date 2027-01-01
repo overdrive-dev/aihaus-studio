@@ -11,6 +11,7 @@ import {
   realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { inspectNestedRepositories } from "./nested-repositories.mjs";
 import { LEVEL_RANK } from "./diff-check.mjs";
 import { localOwner, pidAlive, readJson, withFileLock, writeJsonAtomic } from "./state-file.mjs";
 
@@ -608,12 +609,14 @@ function inspectWorktree(dir, allowed) {
   }
   const blocked = [];
   const discarded = [];
-  const files = git(dir, ["ls-files", "-v", "-z"]).stdout.split("\0");
+  const submodules = new Set();
+  const files = git(dir, ["ls-files", "-v", "--stage", "-z"]).stdout.split("\0");
   for (const entry of files) {
-    if (/^[a-zS] /.test(entry) && lstatSync(path.join(dir, entry.slice(2)), { throwIfNoEntry: false })) {
-      blocked.push(entry.slice(2));
-    }
+    const name = entry.slice(entry.indexOf("\t") + 1);
+    if (/^. 160000 /.test(entry)) submodules.add(path.join(dir, name));
+    if (/^[a-zS] /.test(entry) && lstatSync(path.join(dir, name), { throwIfNoEntry: false })) blocked.push(name);
   }
+  inspectNestedRepositories(dir, submodules, gitDir);
   const status = git(dir, ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all",
     "--ignored=matching", "--ignore-submodules=none"]).stdout;
   for (const entry of status.split("\0").filter(Boolean)) {

@@ -2,7 +2,8 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { compileGraph, validateGraph } from "./icm-core.mjs";
+import { assertGraphPaths, compileGraph, validateGraph } from "./icm-core.mjs";
+import { writeCompiled } from "./icm-output.mjs";
 import { importFactoryGraph, loadPolicyTexts } from "./reverse-parser.mjs";
 import { buildStandaloneHtml } from "./build-html.mjs";
 import { buildFlowchartHtml } from "./build-flowchart-html.mjs";
@@ -150,19 +151,6 @@ function writeJson(filePath, data) {
   return abs;
 }
 
-function writeCompiled(outDir, files) {
-  const abs = path.resolve(outDir);
-  mkdirSync(abs, { recursive: true });
-  const written = [];
-  for (const [rel, content] of Object.entries(files)) {
-    const target = path.join(abs, rel);
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, content, "utf8");
-    written.push(rel);
-  }
-  return written;
-}
-
 function print(obj) {
   process.stdout.write(JSON.stringify(obj, null, 2) + "\n");
 }
@@ -229,13 +217,8 @@ export async function verifyWithFactory(graph, factoryDir) {
     copyFactoryBase(factoryRoot, bundleDir);
 
     // Overlay compiled ICM files (keep L3 policies untouched)
-    for (const [rel, content] of Object.entries(compiled.files)) {
-      if (rel.startsWith("core/") || rel.startsWith("adapters/orca/")) {
-        const target = path.join(bundleDir, rel);
-        mkdirSync(path.dirname(target), { recursive: true });
-        writeFileSync(target, content, "utf8");
-      }
-    }
+    writeCompiled(bundleDir, Object.fromEntries(Object.entries(compiled.files)
+      .filter(([rel]) => rel.startsWith("core/") || rel.startsWith("adapters/orca/"))));
 
     const installerMod = await import(pathToFileURL(path.join(factoryRoot, "src/harness-installer.mjs")).href);
     const doctorMod = await import(pathToFileURL(path.join(factoryRoot, "src/doctor.mjs")).href);
@@ -305,9 +288,10 @@ export async function main(argv) {
       const outFile = flags.out ?? "graphs/factory-v8.icm-flow.json";
       if (!factoryDir) throw new Error("Uso: import --factory <dir> --out <graph.json>");
       const graph = importFactoryGraph(factoryDir);
-      const saved = writeJson(outFile, graph);
+      assertGraphPaths(graph);
       const policyTexts = loadPolicyTexts(factoryDir);
       const validation = validateGraph(graph, { policyTexts });
+      const saved = writeJson(outFile, graph);
       print({
         ok: true,
         out: saved,
@@ -334,16 +318,16 @@ export async function main(argv) {
       const graph = readGraph(flags.graph);
       const policyTexts = flags.factory ? loadPolicyTexts(flags.factory) : undefined;
       const validation = validateGraph(graph, { policyTexts });
-      const compiled = compileGraph(graph);
       if (validation.status !== "healthy" && !flags.force) {
         print({ ok: false, validation_status: validation.status, issues: validation.issues });
         return 2;
       }
+      const compiled = compileGraph(graph);
+      const written = writeCompiled(flags.out, compiled.files, flags.check);
       if (flags.check) {
-        print({ ok: true, mode: "check", files: Object.keys(compiled.files), summary: compiled.summary });
+        print({ ok: true, mode: "check", files: written, summary: compiled.summary });
         return 0;
       }
-      const written = writeCompiled(flags.out, compiled.files);
       print({ ok: true, mode: "write", out: path.resolve(flags.out), written_count: written.length, written, summary: compiled.summary });
       return 0;
     }
@@ -351,16 +335,15 @@ export async function main(argv) {
     if (cmd === "verify-with-factory") {
       if (!flags.graph || !flags.factory) throw new Error("Uso: verify-with-factory --graph <graph.json> --factory <dir>");
       const graph = readGraph(flags.graph);
-      // Note: async path handled via top-level wrapper
-      return verifyWithFactory(graph, flags.factory).then((res) => {
-        print(res);
-        process.exitCode = res.ok ? 0 : 2;
-      });
+      const res = await verifyWithFactory(graph, flags.factory);
+      print(res);
+      return res.ok ? 0 : 2;
     }
 
     if (cmd === "build-html") {
       if (!flags.graph || !flags.out) throw new Error("Uso: build-html --graph <graph.json> --out <file.html>");
       const graph = readGraph(flags.graph);
+      assertGraphPaths(graph);
       const result = buildStandaloneHtml(graph, flags.out);
       print(result);
       return 0;
@@ -369,6 +352,7 @@ export async function main(argv) {
     if (cmd === "build-flowchart") {
       if (!flags.graph || !flags.out) throw new Error("Uso: build-flowchart --graph <jornada.json> --out <file.html>");
       const jornada = readGraph(flags.graph);
+      assertGraphPaths(jornada);
       const result = buildFlowchartHtml(jornada, flags.out);
       print(result);
       return 0;
@@ -815,6 +799,10 @@ export async function main(argv) {
     });
     return 2;
   } catch (err) {
+    if (cmd === "p02" && err.code === "p02_nested_repository") {
+      print({ ok: false, code: err.code, path: err.path, error: err.message });
+      return 2;
+    }
     if (cmd === "optimizer-report") {
       const known = ["invalid_options", "invalid_inputs", "invalid_output"];
       print({ ok: false, error: known.includes(err.message) ? err.message :
