@@ -1602,7 +1602,7 @@ test("p02: protege ignorados e não rastreados em caminhos longos", (t) => {
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, "preservar");
     for (const dryRun of [true, false]) {
-      assert.throws(() => clean({ dryRun }), (err) => err.message.endsWith(rel.slice(0, 200)), rel);
+      assert.throws(() => clean({ dryRun }), (err) => err.message.endsWith(rel.slice(0, 100) + "…" + rel.slice(-99)), rel);
       assert.equal(readFileSync(file, "utf8"), "preservar");
       assert.equal(existsSync(receiptOut), false);
     }
