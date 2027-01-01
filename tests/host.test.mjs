@@ -189,21 +189,49 @@ test("revisor durante teste compartilha os limites de worker e espera a reserva 
   queue("complete", { seq });
   assert.ok((await review()).ok);
   assert.equal(Date.parse(read().workers[0].expires_at) - opts.now(), 240_000);
-  assert.equal(Date.parse(read().workers[1].expires_at) - opts.now(), 90_000);
+  assert.equal(Date.parse(read().workers[1].expires_at) - opts.now(), 240_000);
   advance(240_000);
   assert.ok((await checkHostCapacity({ ...opts, reserve: "worker", sample: sample(89) })).ok);
   advance(90_000);
   assert.ok((await review({ sample: sample(89) })).ok);
 });
 
-test("sem teste na concessão, revisor usa a mesma janela configurada do worker", () => {
+test("sem teste na concessão, revisor mantém 240 s independentemente da janela de CPU", () => {
   for (const cpu_window_seconds of [30, 60, 120]) {
     const check = (reserve) => admitHost({ jobs: [], samples: [counter(0)] }, 60_000, {
       kind: "worker", reserve, limits: { ...limits, cpu_window_seconds }, current: counter(60_000),
     });
     const worker = check("worker").reserve;
-    assert.equal(worker.ram, 4);
-    assert.deepEqual(check("reviewer").reserve, { ...worker, ram: 1 });
+    assert.deepEqual(worker, { cpu: 5, ram: 4, expires_at: iso(60_000 + (cpu_window_seconds + 30) * 1000) });
+    assert.deepEqual(check("reviewer").reserve, { cpu: 5, ram: 1, expires_at: iso(300_000) });
+  }
+});
+
+test("revisor com partida de 3 min antes do pequeno em host de 28 GiB", () => {
+  const total_bytes = 28 * 1024 ** 3;
+  for (const memory_mb of [768, 1024]) for (const cost of [1, 2]) {
+    const aborted = [];
+    for (let base = 85; base <= 88; base += 0.5) {
+      const state = { jobs: [], samples: [counter(-60_000)] };
+      const current = { ...counter(0, 40, base), total_bytes };
+      const { reserve } = admitHost(state, 0, { limits, current, kind: "worker", reserve: "reviewer" });
+      state.workers = [{ kind: "reviewer", admitted_at: iso(0), reserve, expires_at: reserve.expires_at }];
+      state.jobs.push({ seq: 1, lane: "heavy", status: "queued", created_at: iso(60_000), small: true, memory_mb });
+      // O pequeno permanece em execução até o revisor aparecer na RAM.
+      for (let now = 60_000; now <= 240_000; now += 5000) {
+        state.samples = [counter(now - 60_000)];
+        const sample = { ...counter(now, 40, base + (now >= 180_000 ? cost : 0)), total_bytes };
+        const result = admitHost(state, now, { limits, current: sample, small: true });
+        if (base === 85) assert.ok(result.ok);
+        if (!result.ok) continue;
+        const peak = base + cost + 100 * memory_mb * 1024 ** 2 / total_bytes;
+        if (peak > limits.abort_ram_percent) aborted.push(base);
+        break;
+      }
+    }
+    // A base não aborta. O único limite aceito é 86,5% com 1024 MiB e uso real de 2 pontos.
+    const allowed = memory_mb === 1024 && cost === 2 ? [86.5] : [];
+    if (aborted.length) assert.deepEqual(aborted, allowed, `memória=${memory_mb} uso=${cost}`);
   }
 });
 
@@ -217,7 +245,7 @@ test("custo personalizado do revisor vale com e sem teste, sem recalcular reserv
     return admitHost(state, now, { limits: config, kind: "worker", reserve: "reviewer", current: counter(now, 40, ram) });
   };
   assert.equal(check(100_000, 86).reason, "capacity_high");
-  assert.deepEqual(check(100_000, 85).reserve, { cpu: 9, ram: 2, expires_at: iso(190_000) });
+  assert.deepEqual(check(100_000, 85).reserve, { cpu: 9, ram: 2, expires_at: iso(340_000) });
   state.jobs.push({ lane: "heavy", status: "running" });
   assert.equal(check(239_999, 88).reason, "reviewer_reserved");
   assert.deepEqual(check(240_000, 88).reserve, { cpu: 9, ram: 2, expires_at: iso(480_000) });

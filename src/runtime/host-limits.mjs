@@ -200,7 +200,7 @@ export function admitHost(state, now, { limits, current, resources, kind = "heav
     if (projected_ram_percent > limits.worker_ram_percent) return deny("ram_reservation", { metric: "ram", projected_ram_percent });
   }
   if (projected >= ramThresholds(limits)[type]) return deny("capacity_high", { metric: "ram" });
-  const duration = reviewing ? reviewerReserveMs : (limits.cpu_window_seconds + 30) * 1000;
+  const duration = reviewer ? reviewerReserveMs : (limits.cpu_window_seconds + 30) * 1000;
   const expires_at = new Date(now + duration).toISOString();
   const reserve = { ...cost, expires_at };
   if (small) info.heavy_blocked = projected >= limits.max_ram_percent ||
