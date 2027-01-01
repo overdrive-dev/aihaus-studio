@@ -107,6 +107,7 @@ function hostOptions(flags, profile = readProjectConfig(flags.profile, "--profil
 }
 
 function sameWatchFile(a, b) {
+  if (b == null) return false;
   const resolve = (file) => {
     const absolute = path.resolve(file);
     if (existsSync(absolute)) return realpathSync.native(absolute);
@@ -627,6 +628,7 @@ export async function main(argv) {
       const unknown = Object.keys(flags).find((key) => !options.includes(key));
       if (subcmd || unknown !== undefined) throw new Error(`Opção desconhecida do watchdog: ${subcmd ?? "--" + unknown}`);
       let observed, profile, profileError, stateConflict, profileConflict, skipQueue;
+      const watchdogFile = flags["dry-run"] && flags.input ? null : flags["state-file"];
       if (flags["collect-input"] !== undefined && !flags.collect) throw new Error("--collect-input exige --collect.");
       if (flags.collect) {
         if (["worktree", "repo", "config", "reserve", "input", "hygiene"].some((key) => flags[key] !== undefined) ||
@@ -648,7 +650,7 @@ export async function main(argv) {
                  ["worktree", "repo", "config", "reserve"].every((key) => flags[key] === undefined)) {
         // O Vigia do projeto usa o perfil só para encaminhamento, sem coletar o host.
         if (!flags["state-file"].trim()) throw new Error("Use arquivos separados para perfil e estado do Vigia.");
-        ({ profile, profileError, stateConflict, profileConflict } = watchdogProfile(flags.profile, flags["state-file"]));
+        ({ profile, profileError, stateConflict, profileConflict } = watchdogProfile(flags.profile, watchdogFile));
       } else if (["worktree", "repo", "config", "profile", "reserve"].some((key) => flags[key] !== undefined)) {
         if (flags.precheck || flags.input || flags["state-file"] || (flags.profile !== undefined && flags["dry-run"])) {
           throw new Error("Use a guarda de worktree separadamente do Vigia periódico.");
@@ -667,7 +669,7 @@ export async function main(argv) {
       }
       const snapshot = flags.input ? readGraph(flags.input) : null;
       const res = runWatchdog({
-        stateFile: flags["state-file"] || null,
+        stateFile: watchdogFile || null,
         snapshot: profileConflict ? {} : snapshot, observed, profile, profileError, stateConflict,
         cooldownMinutes: flags["cooldown-minutes"] ? Number(flags["cooldown-minutes"]) : 60,
         now: flags.now || observed?.collected_at || new Date().toISOString(),
@@ -824,6 +826,10 @@ export async function main(argv) {
     });
     return 2;
   } catch (err) {
+    if (cmd === "watchdog" && err instanceof SyntaxError) {
+      print({ ok: false, error: "JSON inválido no estado do Vigia." });
+      return 2;
+    }
     if (cmd === "p02" && err.code === "p02_nested_repository") {
       print({ ok: false, code: err.code, path: err.path, error: err.message });
       return 2;
