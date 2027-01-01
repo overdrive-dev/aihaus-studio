@@ -4695,7 +4695,7 @@
                 "why": "Detectar travamentos e sobras com custo zero em rodada limpa."
               }
             ],
-            "process_step": "Host: colete a cada 15 min. Projeto: precheck de 10–30 min sem coleta. Avise sobre todo item de last_alerts sem recibo, mesmo de rodada anterior. Em falha crítica de produção, encaminhe imediatamente ao PM Global, que avisa o titular. Só sem PM Global configurado, o PO avisa o titular de imediato. Não espere triagem operacional.",
+            "process_step": "Host: colete a cada 15 min. Projeto: precheck de 10–30 min sem coleta. Avise sobre todo item de last_alerts sem recibo, mesmo de rodada anterior. Na falha crítica de produção, avise imediatamente PM Global e SRE. PM Global avisa o titular. Só sem PM Global configurado, PO avisa o titular imediatamente. Dispense triagem prévia.",
             "output_artifact": null
           }
         },

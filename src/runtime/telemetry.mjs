@@ -103,7 +103,7 @@ function collectDocker(input, read, now, sources) {
       ? { status: "unavailable", code: "offline" } : failure(err);
     return { containers_running: null, containers: null };
   }
-  const ids = new Set();
+  const ids = new Map();
   let containers_running = 0;
   for (const line of output.trim() ? output.trim().split(/\r?\n/) : []) {
     const [id, state, extra] = line.split("|");
@@ -111,11 +111,14 @@ function collectDocker(input, read, now, sources) {
       sources.docker = { status: "error", code: "read_failed" };
       return { containers_running: null, containers: null };
     }
-    ids.add(id);
+    ids.set(id, state);
     if (active(state)) containers_running++;
   }
   const containers = { inspected: 0, marked: 0, skipped: ids.size, stopped_over_24h: 0, restart: [], unlimited: [] };
-  const pending = new Set([...ids].slice(0, 128));
+  // O ps começa pelos mais novos. Preserve a ordem original quando não há corte.
+  const ordered = [...ids.keys()];
+  if (ids.size > 128) ordered.reverse().sort((a, b) => Number(active(ids.get(b))) - Number(active(ids.get(a))));
+  const pending = new Set(ordered.slice(0, 128));
   sources.docker = ids.size > pending.size ? partial("container_limit") : { status: "ok" };
   if (pending.size) {
     try {
@@ -190,21 +193,25 @@ function inventory(trees, projects, now, limits, sources) {
         busy: Boolean(a.toolName || (Array.isArray(a.children) && a.children.some((c) => c?.state === "working"))),
       });
     }
-    if (tree.workspaceKind !== "git" || tree.isMainWorktree !== false || !time(tree.lastActivityAt)) continue;
+    if (tree.workspaceKind !== "git" || tree.isMainWorktree !== false) continue;
     // O ID nativo de worktree inclui o caminho absoluto.
     const key = typeof tree.worktreeId === "string" && tree.worktreeId && createHash("sha256").update(tree.worktreeId).digest("hex");
     // A pasta pode sair da lista de ociosas sem mudança em lastActivityAt.
-    if (key) activity[key] = tree.lastActivityAt;
+    if (key) activity[key] = time(tree.lastActivityAt) ? tree.lastActivityAt : null;
+    if (!time(tree.lastActivityAt)) continue;
     if (tree.isPinned !== false || tree.isArchived !== false || tree.agents.some((a) => !a?.state || a.state === "working") ||
         now - tree.lastActivityAt < limits.idle_worktree_minutes * minute) continue;
     if (!key || !id(tree.repoId)) { sources.worktrees = partial(); continue; }
     idle.push({ id: key, repo_id: tree.repoId,
       last_activity_at: tree.lastActivityAt, at_limit: counts.get(tree.repoId) >= (repos.get(tree.repoId)?.max_worktrees ?? limits.max_worktrees) });
   }
+  if (sources.worktrees.status === "partial") {
+    for (const w of idle) if (!repos.has(w.repo_id)) w.at_limit = false;
+  }
   return { agents, idle_worktrees: idle, worktree_activity: activity };
 }
 
-function collectOrca({ input, read, command, sources, now, projects, limits, pending, reminders }) {
+function collectOrca({ input, read, command, sources, now, projects, limits, pending }) {
   const result = { workers_active: null, exited_workers: null, agents: null, idle_worktrees: null,
     waiting_items: null, decision_candidates: null, skipped_reads: null };
   function query(key, args, raw) {
@@ -265,6 +272,7 @@ function collectOrca({ input, read, command, sources, now, projects, limits, pen
   const checked = new Set();
   const cards = new Set();
   const waiting = [];
+  const reminders = [];
   for (const bot of bots) {
     const name = bot?.name;
     if (!label(name) || name.startsWith("-")) { sources.items = partial(); continue; }
@@ -279,14 +287,15 @@ function collectOrca({ input, read, command, sources, now, projects, limits, pen
         else if (item.chat?.id != null) complete = false;
         if (item.status !== "waiting") continue;
         if (!time(item.lastActivityAt) || (item.snoozedUntil != null && !time(item.snoozedUntil))) { complete = false; continue; }
-        for (const link of Array.isArray(item.links) ? item.links : []) {
-          if (link?.kind === "automation" && link.active === true && time(link.wakesAt)) {
-            reminders.push({ id: item.uid, wakesAt: link.wakesAt });
-          }
-        }
         if (item.snoozedUntil > now) continue;
         const since = Math.max(item.lastActivityAt, time(item.wait?.at) ? item.wait.at : 0);
-        waiting.push({ id: item.uid, bot: name, since });
+        const row = { id: item.uid, bot: name, since };
+        waiting.push(row);
+        for (const link of Array.isArray(item.links) ? item.links : []) {
+          if (link?.kind === "automation" && link.active === true && id(link.ref) && id(bot.id)) {
+            reminders.push({ row, botId: bot.id, ref: link.ref });
+          }
+        }
       }
       if (complete) checked.add(name);
       else sources.items = partial();
@@ -294,6 +303,19 @@ function collectOrca({ input, read, command, sources, now, projects, limits, pen
   }
   sources.items ??= { status: "ok" };
   if (checked.size || waiting.length || !bots.length) result.waiting_items = waiting;
+  if (reminders.length) {
+    try {
+      const { automations } = query("automations", ["automations", "list"], input?.automations);
+      if (!Array.isArray(automations)) failed();
+      const byId = new Map(automations.filter((a) => a?.enabled === true).map((a) => [a.id, a]));
+      for (const { row, botId, ref } of reminders) {
+        const a = byId.get(ref);
+        if (a?.bot?.botId !== botId) continue;
+        if (a.once == null) row.recurring = true;
+        else if (time(a.once?.by)) row.wakes_at = Math.max(row.wakes_at ?? 0, a.once.by);
+      }
+    } catch (err) { sources.automations = failure(err); }
+  }
   if (!result.agents || (bots.length && !checked.size)) return result;
 
   // Termine a fila anterior antes de voltar aos chats já lidos, mesmo em caso de empate.
@@ -463,8 +485,7 @@ export function collectTelemetry({
       if (Array.isArray(saved)) pending = saved.filter(id);
     } catch { /* O Vigia trata corrupção sob a trava ao persistir. */ }
   }
-  const reminders = [];
-  const orca = collectOrca({ input, read, command, sources, now: now(), projects, limits, pending, reminders });
+  const orca = collectOrca({ input, read, command, sources, now: now(), projects, limits, pending });
   orca.pending_reads ??= pending;
   const current = sample(1);
   const host = collectHost({ input, projects, stateFile, dryRun, limits, sources, orca, first, current, now, statfs, isAlive, delay, sample });
@@ -475,18 +496,7 @@ export function collectTelemetry({
   sources.cpu = { status: host.cpu_percent === null ? "unavailable" : "ok" };
   const ram_free_gb = ram_total_gb === null ? null : ram_total_gb * (100 - host.ram_percent) / 100;
   const { orca_command, state_file, ...publicLimits } = limits;
-  // Um lembrete pode vencer durante as consultas ou a janela de medição do host.
   const collectedAt = now();
-  const scheduled = new Map();
-  for (const { id, wakesAt } of reminders) {
-    if (wakesAt > collectedAt) scheduled.set(id, Math.max(scheduled.get(id) ?? 0, wakesAt));
-  }
-  if (scheduled.size) {
-    // O Otimizador pode reavaliar a amostra depois do último despertar.
-    for (const item of orca.waiting_items ?? []) if (scheduled.has(item.id)) item.wakes_at = scheduled.get(item.id);
-    // Só uma leitura completa pode cancelar avisos pendentes de rodadas anteriores.
-    if (sources.items.status === "ok" && sources.bots.status === "ok") orca.scheduled_item_ids = [...scheduled.keys()];
-  }
   return {
     collected_at: new Date(collectedAt).toISOString(),
     limits: { ...publicLimits, source: profile.host_limits ? "profile" : "default" }, sources,

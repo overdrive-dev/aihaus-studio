@@ -77,7 +77,7 @@ Valide o perfil com o [schema de autonomia do agency-profile](../schema/agency-p
 
 Na raiz do perfil, use `"needs_you_spoc": "pm_global"` quando houver PM Global. É o único valor aceito. Campo ausente significa que não há PM Global configurado, inclusive em perfis antigos. Não defina o campo na organização nem no projeto. Valor inválido exige correção. Indisponibilidade ou silêncio do PM não autoriza perguntas diretas ao titular. Siga o [fluxo de dúvidas](../docs/ROUTINES-AND-GOVERNANCE.md#fluxo-de-dúvidas).
 
-Em falha crítica de produção, se o PM Global não confirmar o recebimento em 15 minutos, o SRE ou, na ausência dele, o PO avisa o titular diretamente. É só aviso. Não faça perguntas nem peça decisões. O aviso não vale como aval nem autoriza ação. A exceção não vale para dúvidas normais nem para §4, que continuam só pelo PM Global.
+Em falha crítica de produção, o Vigia avisa PM Global e SRE. O PM Global avisa o titular imediatamente e confirma com `aihaus-studio watchdog --ack <fingerprint> --emitted-at <emitted_at> --by pm_global --state-file <estado>`. Sem confirmação, na primeira rodada a partir de 15 minutos da emissão, o SRE ou, na ausência dele, o PO avisa o titular diretamente. É só aviso, sem perguntas, pedido de decisão ou autorização para agir. A resposta escrita do titular ao aviso direto vale como registro dele só no escopo escrito. Quem recebe confere na origem, registra a referência e informa o PM Global. Dúvidas e §4 continuam pelo PM Global.
 
 O bloco `autonomy_policy` em `organizations[].projects[]` substitui o da raiz por inteiro. Projeto sem bloco usa o resultado da raiz. Campos ausentes no bloco escolhido usam `autonomous`, inclusive em perfis antigos.
 

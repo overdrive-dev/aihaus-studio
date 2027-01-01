@@ -120,9 +120,9 @@ const sourceCodes = new Set(["ETIMEDOUT", "ENOENT", "offline", "not_configured",
   "incomplete", "scope", "cursor", "bot_failed", "read_limit", "invalid_project", "container_limit", "inspect_failed"]);
 
 function telemetrySources(observed, sources) {
-  for (const key of ["cpu", "ram", "processes", "docker", "queue", "disk", "orca", "worktrees", "workers", "bots", "items", "reads"]) {
+  for (const key of ["cpu", "ram", "processes", "docker", "queue", "disk", "orca", "worktrees", "workers", "bots", "items", "automations", "reads"]) {
     const src = observed?.sources?.[key];
-    if ((!src || src.consulted === false) && ["reads", "disk"].includes(key)) continue;
+    if ((!src || src.consulted === false) && ["reads", "disk", "automations"].includes(key)) continue;
     const status = ["ok", "partial", "timeout", "error", "unavailable"].includes(src?.status) ? src.status : "unavailable";
     sources[key] = { status: src?.consulted === false ? "unavailable" : status };
     if (sourceCodes.has(src?.code)) sources[key].code = src.code;

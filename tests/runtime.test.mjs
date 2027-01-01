@@ -788,12 +788,13 @@ test("watchdog: fluxo, higiene, capacidade/pipeline e cooldown em dry-run", () =
     const migrated = JSON.parse(readFileSync(stateFile, "utf8"));
     assert.equal(migrated.observed, undefined);
     assert.deepEqual(migrated.last_alerts.find((a) => a.rule_id === "pipeline_stage_failed"),
-      { ...old, environment: "prod", owner: "PM Global", autonomy_action: "notify_pm_global" });
+      { ...old, environment: "prod", owner: "PM Global", autonomy_action: "notify_pm_global", recipients: ["PM Global", "SRE"] });
     for (const [config, owner, autonomy_action] of [[{}, "PO", "notify_po"], [profile, "PM Global", "notify_pm_global"]]) {
       writeFileSync(agency, JSON.stringify(config));
       runCli(0, ...args);
       const pending = JSON.parse(readFileSync(stateFile, "utf8")).last_alerts.filter((a) => a.rule_id === "pipeline_stage_failed");
-      assert.deepEqual(pending, [{ ...old, environment: "prod", owner, autonomy_action }]);
+      assert.deepEqual(pending, [{ ...old, environment: "prod", owner, autonomy_action,
+        ...(owner === "PM Global" && { recipients: ["PM Global", "SRE"] }) }]);
     }
     writeFileSync(stateFile, JSON.stringify(snap));
     const result = runCli(0, ...args, "--precheck");
