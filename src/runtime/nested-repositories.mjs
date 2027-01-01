@@ -18,10 +18,10 @@ const LONG_PATH = "caminho longo demais. Encurte o caminho e repita a simulaçã
 const PERMISSION = "sem permissão. Confira o proprietário e o acesso à pasta";
 const SUBMODULE = "repositório interno com submódulo. Preserve a pasta e revise o módulo separadamente";
 const MODULE_REMOVAL = "A limpeza parou aqui e não conferiu o restante da worktree. Preserve o trabalho. " +
-  "Confira a worktree inteira e cada módulo, mesmo após deinit. Revise os arquivos, os ignorados (git status --ignored), " +
-  "os commits e outros repositórios. O git worktree remove comum recusa essa pasta. " +
-  "Só --force permite removê-la e apaga tudo o que estiver na pasta, inclusive o trabalho não publicado. " +
-  "Depois de confirmar a cópia, use git worktree remove --force <worktree>";
+  "Confira a worktree inteira e cada módulo, mesmo após deinit. Confira os links e junções no caminho antes de entrar em cada módulo. Se encontrar algum, pare. " +
+  "Revise os arquivos e os ignorados (git status --ignored --ignore-submodules=all na worktree e dentro de cada módulo), os commits e outros repositórios. " +
+  "O git worktree remove comum recusa essa pasta. Nunca force a limpeza pelo p02. " +
+  "A remoção manual com --force é uma ação destrutiva que exige autorização conforme a política (§4, Needs you) e apaga tudo o que estiver na pasta, inclusive o trabalho não publicado.";
 
 export function inspectNestedRepositories(root, submodules = new Set(), worktreeGitDir) {
   const deadline = performance.now() + 30000;
@@ -48,7 +48,7 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
   let autocrlf;
   function lineEndings() {
     if (autocrlf !== undefined) return autocrlf;
-    const result = spawnSync("git", ["-C", root, "-c", "core.longpaths=true", "config", "--no-includes", "--get", "core.autocrlf"],
+    const result = spawnSync("git", ["-C", root, "-c", "core.longpaths=true", "-c", "core.fsmonitor=false", "config", "--no-includes", "--get", "core.autocrlf"],
       { encoding: "utf8", env: host, timeout: remaining(), windowsHide: true });
     if (result.error) throw result.error;
     if (![0, 1].includes(result.status) || result.stderr) refuse(INVALID);
@@ -56,7 +56,7 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
     if (!/^(true|false|input)$/i.test(autocrlf)) refuse(CONFIG);
     return autocrlf;
   }
-  function run(dir, args, input) {
+  function run(dir, args, input, failure = INVALID) {
     const result = spawnSync("git", ["-C", dir, "-c", "core.longpaths=true", "-c", "core.hooksPath=/dev/null",
       "-c", "core.fsmonitor=false", "-c", "protocol.allow=never", ...args], {
       encoding: "utf8", windowsHide: true, input, timeout: remaining(), maxBuffer: 8 * 1024 * 1024,
@@ -66,7 +66,7 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
     if (result.error) throw result.error;
     if (/dubious ownership|permission denied|access is denied/i.test(result.stderr)) refuse(PERMISSION);
     if (/filename too long|file name too long/i.test(result.stderr)) refuse(LONG_PATH);
-    if (result.status !== 0 || result.stderr) refuse(INVALID);
+    if (result.status !== 0 || result.stderr) refuse(failure);
     return result.stdout;
   }
 
@@ -186,11 +186,15 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
     if (index.some((entry) => /^. 160000 |\t\.gitmodules$/i.test(entry))) refuse(SUBMODULE);
     const head = git("rev-parse", "--revs-only", "HEAD").trim();
     if (head && git("ls-tree", "-rz", head).split("\0").some((entry) => /^160000 |\t\.gitmodules$/i.test(entry))) refuse(SUBMODULE);
-    const refs = git("for-each-ref", "--format=%(objecttype) %(refname)");
+    // Resolva também tags anotadas fora de refs/tags, sem abrir um processo por referência.
+    const missing = "tag ou referência com objeto ausente. Recupere o objeto antes da limpeza";
+    const objects = git("for-each-ref", "--format=%(objectname)^{} %(refname)");
+    const refs = objects && run(dir, ["cat-file", "--batch-check=%(objecttype) %(rest)"], objects, missing);
     for (const ref of refs.split("\n")) {
       if (!ref) continue;
       const [type, name] = ref.split(" ");
       if (name === "refs/stash") refuse("stash local. Preserve as alterações");
+      if (name === "missing") refuse(missing);
       if (type !== "commit" && !/^refs\/(tags|remotes)\//.test(name)) {
         refuse("referência própria sem commit. Preserve o objeto antes da limpeza");
       }
