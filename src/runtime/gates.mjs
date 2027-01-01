@@ -579,8 +579,12 @@ function canonicalPath(value) {
   }
 }
 
+function worktreeGit(repo, args, opts) {
+  return git(repo, ["-c", "core.longpaths=true", ...args], opts);
+}
+
 function inventory(repo, includePrunable = false) {
-  const output = git(repo, ["worktree", "list", "--porcelain", "-z"]).stdout;
+  const output = worktreeGit(repo, ["worktree", "list", "--porcelain", "-z"]).stdout;
   if (!output.startsWith("worktree ")) throw new Error("Inventário Git indisponível.");
   // A primeira entrada é sempre a raiz principal, mesmo a partir de uma auxiliar.
   const linked = [];
@@ -602,24 +606,45 @@ export function listLinkedWorktrees(repo) {
 
 const REGENERABLE_DIRS = ["node_modules", "__pycache__", ".next", "vendor", "dist"];
 
-function inspectWorktree(dir, allowed) {
-  const gitDir = git(dir, ["rev-parse", "--absolute-git-dir"]).stdout.trim();
+// Confira os dois sentidos do vínculo antes de abrir o Git no alvo.
+function registeredGitDir(repo, dir) {
+  const common = worktreeGit(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout.trim();
+  const parent = path.join(common, "worktrees");
+  const marker = path.join(dir, ".git");
+  function read(file) {
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    return stat?.isFile() && stat.size <= 1024 * 1024 ? readFileSync(file, "utf8").replace(/\r?\n$/, "") : "";
+  }
+  const pointer = /^gitdir: (.+)$/.exec(read(marker))?.[1];
+  const target = pointer && path.resolve(dir, pointer);
+  if (!target || pointer.replace(/^(?:\.\.[\\/])+/, "").split(/[\\/]/).includes("..") ||
+      path.relative(parent, path.dirname(target)) ||
+      !lstatSync(parent).isDirectory() || !lstatSync(target, { throwIfNoEntry: false })?.isDirectory() ||
+      path.relative(marker, path.resolve(target, read(path.join(target, "gitdir"))))) {
+    throw new Error("Recusado: diretório Git da worktree não corresponde ao registro. Confira o vínculo da pasta.");
+  }
+  return target;
+}
+
+function inspectWorktree(repo, dir, allowed) {
+  const gitDir = registeredGitDir(repo, dir);
   if (["MERGE_HEAD", "rebase-apply", "rebase-merge"].some((file) => existsSync(path.join(gitDir, file)))) {
     throw new Error("Recusado: merge ou rebase em andamento.");
   }
   const blocked = [];
   const discarded = [];
   const submodules = new Set();
-  const files = git(dir, ["ls-files", "-v", "--stage", "-z"]).stdout.split("\0");
+  const files = worktreeGit(dir, ["ls-files", "-v", "--stage", "-z"]).stdout.split("\0");
   for (const entry of files) {
     const name = entry.slice(entry.indexOf("\t") + 1);
     if (/^. 160000 /.test(entry)) submodules.add(path.join(dir, name));
     if (/^[a-zS] /.test(entry) && lstatSync(path.join(dir, name), { throwIfNoEntry: false })) blocked.push(name);
   }
   inspectNestedRepositories(dir, submodules, gitDir);
-  const status = git(dir, ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all",
-    "--ignored=matching", "--ignore-submodules=none"]).stdout;
-  for (const entry of status.split("\0").filter(Boolean)) {
+  const status = worktreeGit(dir, ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all",
+    "--ignored=matching", "--ignore-submodules=none"]);
+  if (status.stderr) throw new Error("Recusado: conferência incompleta. Revise os avisos do git status e o acesso às pastas.");
+  for (const entry of status.stdout.split("\0").filter(Boolean)) {
     const name = entry.slice(3);
     if (entry.startsWith("!! ") && name.endsWith("/") && allowed.includes(path.posix.basename(name)) &&
         lstatSync(path.join(dir, name.slice(0, -1))).isDirectory()) {
@@ -631,8 +656,8 @@ function inspectWorktree(dir, allowed) {
   if (blocked.length) throw new Error(`Recusado: alterações locais ou ignorados protegidos: ${blocked.join(", ")}`);
 
   // O reflog de HEAD é próprio da worktree e desaparece com ela.
-  const history = git(dir, ["reflog", "show", "--format=%H", "HEAD"]).stdout;
-  if (git(dir, ["rev-list", "-1", "HEAD", "--not", "--branches", "--remotes", "--stdin"], { input: history }).stdout) {
+  const history = worktreeGit(dir, ["reflog", "show", "--format=%H", "HEAD"]).stdout;
+  if (worktreeGit(dir, ["rev-list", "-1", "HEAD", "--not", "--branches", "--remotes", "--stdin"], { input: history }).stdout) {
     throw new Error("Recusado: commit de HEAD ou do reflog sem branch local ou referência remota.");
   }
   if (process.platform === "win32") {
@@ -706,7 +731,7 @@ export function cleanupWorktreeP02({
 
   let receipt = pending;
   if (matched && stat && existsSync(path.join(wtDir, ".git"))) {
-    const discarded = inspectWorktree(wtDir, allowed);
+    const discarded = inspectWorktree(repoDir, wtDir, allowed);
     receipt = {
       schema_version: 1, kind: "p02_cleanup_receipt", run_id: runId, repo: repoDir,
       worktree_removed: false, worktree_path: wtDir, target_id: targetId, head_sha: matched.head,
@@ -720,7 +745,7 @@ export function cleanupWorktreeP02({
     if (!pending) writeFileSync(out, JSON.stringify(receipt, null, 2) + "\n", { flag: "wx" });
 
     const current = lookup();
-    if (JSON.stringify(inspectWorktree(wtDir, allowed)) !== JSON.stringify(discarded) ||
+    if (JSON.stringify(inspectWorktree(repoDir, wtDir, allowed)) !== JSON.stringify(discarded) ||
         current?.head !== matched.head || current.branch !== matched.branch) {
       throw new Error("Worktree alterada durante a conferência. Repita a simulação.");
     }
@@ -736,7 +761,7 @@ export function cleanupWorktreeP02({
     rmdirSync(wtDir);
   }
 
-  if (matched) git(repoDir, ["worktree", "remove", wtDir]);
+  if (matched) worktreeGit(repoDir, ["worktree", "remove", wtDir]);
   if (lstatSync(wtDir, { throwIfNoEntry: false }) || lookup()) {
     throw new Error("Remoção incompleta. Confira o alvo e repita o p02 com o mesmo recibo.");
   }
