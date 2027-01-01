@@ -48,7 +48,7 @@ export function inspectNestedRepositories(root, submodules = new Set(), worktree
   let autocrlf;
   function lineEndings() {
     if (autocrlf !== undefined) return autocrlf;
-    const result = spawnSync("git", ["-C", root, "-c", "core.longpaths=true", "config", "--no-includes", "--get", "core.autocrlf"],
+    const result = spawnSync("git", ["-C", root, "-c", "core.longpaths=true", "-c", "core.fsmonitor=false", "config", "--no-includes", "--get", "core.autocrlf"],
       { encoding: "utf8", env: host, timeout: remaining(), windowsHide: true });
     if (result.error) throw result.error;
     if (![0, 1].includes(result.status) || result.stderr) refuse(INVALID);
