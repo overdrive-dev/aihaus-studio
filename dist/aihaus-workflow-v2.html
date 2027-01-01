@@ -793,7 +793,7 @@ function conflictingOutputs(names) {
       conflicts.add(i);
       continue;
     }
-    const key = name.normalize("NFC").toLowerCase();
+    const key = name.normalize("NFC").toLowerCase().replaceAll("ς", "σ");
     if (files.has(key)) conflicts.add(files.get(key)).add(i);
     files.set(key, i);
   }
@@ -3316,7 +3316,11 @@ window.JornadaIcm = { estimateTokens, lineCount, headingKey, relativePolicyHref,
     if (!undoStack.length) return;
     model = JSON.parse(undoStack.pop());
     $("btn-undo").disabled = undoStack.length === 0;
-    saveDraft(); renderAll(); if (refreshTranslation()) toast("Alteração desfeita");
+    saveDraft(); renderAll();
+    if (refreshTranslation()) {
+      $("icm-modal").classList.remove("open");
+      toast("Alteração desfeita");
+    }
   });
   $("btn-toggle-insp").addEventListener("click", () => { $("inspector").classList.toggle("collapsed"); setTimeout(fitView, 60); });
   $("btn-reset").addEventListener("click", () => {
