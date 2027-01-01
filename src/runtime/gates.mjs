@@ -30,11 +30,18 @@ function git(repo, args, opts = {}) {
   });
   if (res.status !== 0 && opts.check !== false) {
     const command = args.join(" ");
-    const detail = String(res.stderr || res.stdout || "").trim();
+    const detail = String(res.error?.message || res.stderr || res.stdout || "").trim();
     if (opts.cleanup) throw new Error(`git ${brief(command)} falhou: ${brief(detail)}`);
     throw new Error(`git ${command} falhou: ${detail}`);
   }
   return res;
+}
+
+function actorId(value) {
+  if (typeof value !== "string") return "";
+  // Sequências de emoji válidas podem conter seletores e caracteres de junção.
+  if (/(?! )[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/u.test(value.replace(/\p{RGI_Emoji}/gv, ""))) return "";
+  return value.trim().replace(/ +/g, " ").toLowerCase().normalize("NFC");
 }
 
 export function verifyGate({
@@ -55,11 +62,11 @@ export function verifyGate({
     violations.push({ code: "invalid_expected_sha", message: "Informe o SHA completo do candidato em expectedSha." });
   }
   if (repo) {
-    const head = git(path.resolve(repo), ["rev-parse", "HEAD"]).stdout.trim();
+    const head = git(path.resolve(repo), ["--no-replace-objects", "rev-parse", "HEAD"]).stdout.trim();
     if (!matchesSha(head)) {
       violations.push({ code: "head_mismatch", head, expected: expectedSha, message: "Confira o candidato em HEAD e atualize expectedSha." });
     }
-    const dirty = git(path.resolve(repo), ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]).stdout.trim();
+    const dirty = git(path.resolve(repo), ["--no-replace-objects", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]).stdout.trim();
     if (dirty.length > 0) {
       violations.push({ code: "dirty_worktree", message: "Resolva as alterações locais e confira o SHA com a árvore limpa." });
     }
@@ -90,8 +97,8 @@ export function verifyGate({
 
   const roles = ["reviewer", "qa", "cybersec"];
   const requiredRoles = reviewLevel === "tribunal_3_3" ? roles : ["reviewer"];
-  const dev = typeof devActor === "string" ? devActor.trim().toLowerCase() : "";
-  if (!dev) violations.push({ code: "missing_dev_actor", message: "Identifique o executor em devActor." });
+  const dev = actorId(devActor);
+  if (!dev) violations.push({ code: "missing_dev_actor", message: "Identifique o executor em devActor sem caracteres invisíveis ou de controle." });
   const seenActors = new Set([dev]);
   const byRole = new Map();
   for (const v of Array.isArray(verdicts) ? verdicts : []) {
@@ -108,9 +115,10 @@ export function verifyGate({
       violations.push({ code: "verdict_sha_mismatch", role, sha: v.sha, message: `Obtenha parecer de ${role} no SHA completo do candidato.` });
       continue;
     }
-    const actor = typeof v.actor === "string" ? v.actor.trim().toLowerCase() : "";
+    const actor = actorId(v.actor);
     if (!actor || seenActors.has(actor)) {
-      violations.push({ code: "review_not_independent", role, actor: v.actor, message: `Identifique um autor de ${role} distinto do Dev e dos demais revisores.` });
+      violations.push({ code: "review_not_independent", role, actor: typeof v.actor === "string" ? brief(v.actor) : null,
+        message: `Identifique um autor de ${role} distinto do Dev e dos demais revisores, sem caracteres invisíveis ou de controle.` });
       continue;
     }
     seenActors.add(actor);
@@ -710,7 +718,9 @@ function checkWorktreeConfig(repo, gitDir) {
 }
 
 const PRIVATE_REFS = ["refs/worktree/", "refs/bisect/", "refs/rewritten/"];
-const GIT_MESSAGES = new Set(["COMMIT_EDITMSG", "MERGE_MSG", "SQUASH_MSG", "TAG_EDITMSG", "NOTES_EDITMSG", "EDIT_DESCRIPTION"]);
+const SHARED_REFS = ["refs/heads/", "refs/remotes/"];
+const GIT_MESSAGES = new Set(["COMMIT_EDITMSG", "MERGE_MSG", "SQUASH_MSG", "TAG_EDITMSG", "NOTES_EDITMSG", "EDIT_DESCRIPTION",
+  "GITGUI_MSG", "LAZYGIT_PENDING_COMMIT"]);
 
 function rootRefs(gitDir) {
   // Leia só o prefixo, mesmo em arquivos grandes como o índice.
@@ -722,27 +732,53 @@ function rootRefs(gitDir) {
     const fd = openSync(file, "r");
     try {
       const value = header.toString("utf8", 0, readSync(fd, header));
-      return value.startsWith("ref:") || /^(?:[a-f0-9]{40}|[a-f0-9]{64})(?:\s|$)/i.test(value);
+      return value.startsWith("ref:") || /^(?:[a-f0-9]{40}|[a-f0-9]{64})(?:[\s\0]|$)/i.test(value);
     } finally { closeSync(fd); }
   });
 }
 
-function privateCommits(dir, gitDir) {
+function sharedRefError(stderr) {
+  const broken = stderr?.match(/refs\/(?:heads|remotes)\/[^\r\n]+/)?.[0];
+  if (broken) throw new Error("Recusado: referência compartilhada inválida — " + brief(broken));
+}
+
+function dependsOnPrivateRef(dir, name, target) {
+  // %(symref) mostra só o destino final. Cada elo precisa sobreviver à remoção.
+  if (!target) return false;
+  const shared = (ref) => ref.startsWith("refs/") && !PRIVATE_REFS.some((prefix) => ref.startsWith(prefix));
+  if (!shared(target)) return true;
+  const seen = new Set();
+  while (name !== target) {
+    if (seen.has(name)) throw new Error("Recusado: ciclo de referências simbólicas.");
+    seen.add(name);
+    name = worktreeGit(dir, ["symbolic-ref", "--no-recurse", name]).stdout.trim();
+    if (!shared(name)) return true;
+  }
+  return false;
+}
+
+function worktreeRefs(dir, gitDir) {
   // Com referências em arquivos, --include-root-refs também examina as compartilhadas.
   const reftable = existsSync(path.join(gitDir, "reftable"));
-  const refs = worktreeGit(dir, ["for-each-ref", "--format=%(refname)",
+  const refs = worktreeGit(dir, ["for-each-ref", "--format=%(refname)%09%(symref)",
     ...(reftable ? ["--include-root-refs", "[A-Z]*"] : []),
-    ...PRIVATE_REFS], { check: false });
+    ...PRIVATE_REFS, ...SHARED_REFS], { check: false });
   if (refs.status !== 0 || refs.stderr) {
-    const broken = refs.stderr?.match(/refs\/(?:worktree|bisect|rewritten)\/[^\s]+/)?.[0];
+    sharedRefError(refs.stderr);
+    const broken = refs.stderr?.match(/refs\/(?:worktree|bisect|rewritten)\/[^\r\n]+/)?.[0];
     if (broken) throw new Error("Recusado: referência privada inválida — " + brief(broken));
     throw new Error("Recusado: não foi possível conferir as referências privadas da worktree.");
   }
-  const names = refs.stdout.split("\n");
-  if (!reftable) names.push(...rootRefs(gitDir));
-  const local = names.filter((name) => name && name !== "HEAD" && name !== "FETCH_HEAD");
+  const local = reftable ? [] : rootRefs(gitDir);
+  const excluded = [];
+  for (const line of refs.stdout.split("\n")) {
+    const [name, target] = line.split("\t");
+    if (SHARED_REFS.some((prefix) => name.startsWith(prefix))) {
+      if (dependsOnPrivateRef(dir, name, target)) excluded.push(name);
+    } else if (name && name !== "HEAD" && name !== "FETCH_HEAD") local.push(name);
+  }
   const commits = new Map();
-  if (!local.length) return commits;
+  if (!local.length) return { commits, excluded };
   // O prefixo evita resolver uma tag homônima quando uma referência de raiz está quebrada.
   const prefix = "worktrees/" + path.basename(gitDir) + "/";
   // Os nomes locais já vêm do Git ou da seleção de raízes. O ID do registro vem do disco.
@@ -759,7 +795,7 @@ function privateCommits(dir, gitDir) {
     if (commit) commits.set(commit[1], name);
     else if (name.startsWith("refs/")) throw new Error("Recusado: referência privada " + brief(name) + " sem commit verificável.");
   });
-  return commits;
+  return { commits, excluded };
 }
 
 function inspectWorktree(dir, gitDir, allowed, head) {
@@ -804,16 +840,18 @@ function inspectWorktree(dir, gitDir, allowed, head) {
   }
   if (blocked.length) throw new Error("Recusado: alterações locais ou ignorados protegidos: " + blocked.map(brief).join(", "));
 
-  const commits = privateCommits(dir, gitDir);
+  const { commits, excluded } = worktreeRefs(dir, gitDir);
   const history = worktreeGit(dir, ["reflog", "show", "--format=%H %gD", "HEAD",
     ...PRIVATE_REFS.map((ref) => "--glob=" + ref + "*")]).stdout.split("\n").filter(Boolean);
   const input = [...history.map((line) => line.split(" ", 1)[0]), ...commits.keys()].join("\n");
-  // Os padrões mantêm o nome completo da referência no diagnóstico do Git.
-  const result = worktreeGit(dir, ["rev-list", "-1", "HEAD", "--not", "--glob=refs/heads/*", "--glob=refs/remotes/*", "--stdin"],
+  // Cada --glob consome suas exclusões. Um destino privado desaparece com a worktree.
+  const shared = SHARED_REFS.flatMap((prefix) => [
+    ...excluded.filter((name) => name.startsWith(prefix)).map((name) => "--exclude=" + name), "--glob=" + prefix + "*",
+  ]);
+  const result = worktreeGit(dir, ["rev-list", "-1", "HEAD", "--not", ...shared, "--stdin"],
     { input, check: false });
   if (result.status !== 0) {
-    const broken = result.stderr?.match(/refs\/(?:heads|remotes)\/[^\s]+/)?.[0];
-    if (broken) throw new Error("Recusado: referência compartilhada inválida — " + brief(broken));
+    sharedRefError(result.stderr);
     throw new Error("Recusado: não foi possível conferir os commits da worktree.");
   }
   const sha = result.stdout.trim();
@@ -849,7 +887,15 @@ function unlinkGeneratedLinks(dir) {
   }
 }
 
-export function cleanupWorktreeP02({
+export function cleanupWorktreeP02(options) {
+  try { return cleanupWorktree(options); }
+  catch (err) {
+    if (err.syscall) err.message = brief(err.message);
+    throw err;
+  }
+}
+
+function cleanupWorktree({
   repo, worktreePath, runId, config = {}, snapshot = null, snapshotFile = null,
   receiptOut = null, dryRun = true, now = new Date().toISOString(),
 } = {}) {
@@ -899,7 +945,7 @@ export function cleanupWorktreeP02({
   if (pending && ((stat && pending.target_id !== targetId) || (matched && pending.head_sha !== matched.head))) {
     throw new Error("Recibo já existente para outro alvo ou SHA.");
   }
-  if (!matched && !pending) throw new Error(`Worktree não registrada em ${repoDir}: ${wtDir}`);
+  if (!matched && !pending) throw new Error(brief(`Worktree não registrada em ${repoDir}: ${wtDir}`));
   const gitDir = matched && stat && existsSync(path.join(wtDir, ".git")) && registeredGitDir(repoDir, wtDir);
   checkIdle(matched?.head ?? pending?.head_sha);
 
@@ -935,7 +981,13 @@ export function cleanupWorktreeP02({
     rmdirSync(wtDir);
   }
 
-  if (matched) worktreeGit(repoDir, ["worktree", "remove", wtDir]);
+  if (matched) {
+    try { worktreeGit(repoDir, ["worktree", "remove", wtDir]); }
+    catch (err) {
+      lookup(); // A worktree pode ter sido trancada após a última conferência.
+      throw err;
+    }
+  }
   if (lstatSync(wtDir, { throwIfNoEntry: false }) || lookup()) {
     throw new Error("Remoção incompleta. Confira o alvo e repita o p02 com o mesmo recibo.");
   }
