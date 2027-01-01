@@ -1952,13 +1952,50 @@ test("avisos legados usam a hora da rodada e toleram pequeno recuo do relógio",
   }
 });
 
+test("Vigia devolve o caminho solicitado na guarda de capacidade", (t) => {
+  const { dir } = files(t);
+  const missing = path.join(dir, "pasta ausente");
+  assert.equal(watchdogCli(3, "--worktree", missing).path, missing);
+});
+
+test("Vigia só exibe o caminho da worktree se puder conservá-lo inteiro", (t) => {
+  const { stateFile, dir } = files(t);
+  const valid = [path.join(dir, "revisão local"), "x".repeat(4096)];
+  const invalid = [null, {}, "x".repeat(4097), ...["\0", "\t", "\r", "\n", "\u0085", "\u2028", "\u2029", "\u202e", "\u2066"]
+    .map((char) => "antes" + char + "depois")];
+  const worktrees = [...valid, ...invalid].map((path, run_id) => ({ run_id, path, exists: true, run_status: "done" }));
+  writeJsonAtomic(stateFile, { hygiene_watch: { worktrees } });
+  const args = ["--state-file", stateFile, "--now", iso(0)];
+  const dry = watchdogCli(3, ...args, "--dry-run");
+  const first = watchdogCli(0, ...args, "--precheck");
+  const next = watchdogCli(0, ...args);
+  for (const alerts of [dry.alerts, first.alerts, next.suppressed]) {
+    assert.deepEqual(alerts.map((a) => a.path), [...valid, ...invalid.map(() => null)]);
+  }
+  assert.deepEqual(readJson(stateFile).hygiene_watch.worktrees, worktrees);
+});
+
+test("Vigia mantém nomes comuns de tarefas, worktrees e chats legíveis", (t) => {
+  const { stateFile } = files(t);
+  const ids = ["feature/x", "Revisão da versão (2)", "conversa #2 – A+B & C"];
+  const hygiene_watch = { tasks: [{ id: ids[0], status: "doing" }],
+    worktrees: [{ run_id: ids[1], exists: true, run_status: "done" }], chats: [{ id: ids[2], idle: true }] };
+  writeJsonAtomic(stateFile, { hygiene_watch });
+  const args = ["--state-file", stateFile, "--now", iso(0)];
+  const first = watchdogCli(3, ...args);
+  const next = watchdogCli(0, ...args, "--dry-run");
+  for (const alerts of [first.alerts, next.suppressed, readJson(stateFile).last_alerts]) {
+    assert.deepEqual(alerts.map((a) => a.target_id), ids);
+  }
+});
+
 test("Vigia filtra textos na CLI e no histórico sem mudar as impressões digitais", (t) => {
   const { stateFile, dir } = files(t);
   const profile = path.join(dir, "profile.json");
   writeJsonAtomic(profile, {});
   const target = { id: "<SENTINELA>", owner: "SENTINELA\n", blocked_since: iso(121), status: "migration_waiting" };
   const snapshot = { flow_watch: { targets: [target], destination_head: "C:/SENTINELA/x" },
-    hygiene_watch: { worktrees: [{ run_id: "run:1", run_status: "done", exists: true, path: "/SENTINELA" }] },
+    hygiene_watch: { worktrees: [{ run_id: "run:1", run_status: "done", exists: true, path: "/SENTINELA\n" }] },
     capacity_watch: { pools: [{ pool_id: "/SENTINELA", queue_size: 1, free_since: iso(5) }] } };
   for (const collect of [[], ["--collect", "--collect-input", path.join(fixtures, "clean.json")]]) {
     writeJsonAtomic(stateFile, snapshot);
@@ -1975,8 +2012,6 @@ test("Vigia filtra textos na CLI e no histórico sem mudar as impressões digita
     assert.equal(first.alerts[1].target_id, "run:1");
     assert.deepEqual(saved.hygiene_watch, snapshot.hygiene_watch);
   }
-  const guard = watchdogCli(3, "--worktree", path.join(dir, "SENTINELA"));
-  assert.doesNotMatch(JSON.stringify(guard), /SENTINELA/);
 });
 
 test("Vigia filtra responsável e destino também nos alertas suprimidos em dry-run", (t) => {

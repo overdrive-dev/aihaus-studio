@@ -725,10 +725,14 @@ function filterAlert(a) {
     const project = a.rule_id === "disk_low" && typeof a.target_id === "string" &&
       /^[\p{L}\p{M}\d_. ()&+-][\p{L}\p{M}\d_./ ()&+-]*$/u.test(a.target_id) && !/(^|\/)\.{1,2}\//.test(a.target_id);
     const hold = ["hold_expired", "hold_recovered"].includes(a.rule_id) && /^[\w:.-]+\/[\w:.-]+$/.test(a.target_id);
-    if (!project && !hold) a.target_id = a.domain === "observed" ? null : sha256(a.target_id);
+    const name = a.domain !== "observed" && typeof a.target_id === "string" && a.target_id.trim() &&
+      !/^(?:[a-z]:|\.{0,2})\//i.test(a.target_id.trim()) && /^[\p{L}\p{M}\p{N}\p{Pd} ._:/#()&+',]{1,256}$/u.test(a.target_id);
+    if (!project && !hold && !name) a.target_id = a.domain === "observed" ? null : sha256(a.target_id);
   }
   if (a.reanchor_head != null && !identifier(a.reanchor_head)) delete a.reanchor_head;
-  delete a.path;
+  // Nunca ofereça ao p02 um caminho truncado ou alterado pelo filtro.
+  if (Object.hasOwn(a, "path") && (typeof a.path !== "string" || a.path.length > 4096 ||
+      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(a.path))) a.path = null;
   return a;
 }
 

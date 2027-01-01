@@ -664,7 +664,6 @@ export async function main(argv) {
         };
         const res = flags.profile === undefined ? checkWorktreeCapacity(guard) :
           await checkHostCapacity({ ...guard, ...hostOptions(flags), reserve: flags.reserve });
-        delete res.path;
         print(res);
         return res.ok ? 0 : 3;
       }
