@@ -117,26 +117,28 @@ function sameWatchFile(a, b) {
 }
 
 // Só o Vigia periódico pode prosseguir sem perfil. As guardas continuam estritas.
-function watchdogProfile(file, watchdogFile, collect = false) {
+function watchdogProfile(file, watchdogFile) {
   if (typeof file !== "string" || !file.trim()) throw new Error("Uso: --profile <perfil.json>");
-  let profile;
+  const dir = path.dirname(file);
+  const profileConflict = sameWatchFile(file, watchdogFile);
+  let profile, profileError, stateConflict = profileConflict;
   try { profile = readGraph(file); } catch { /* sinalize sem expor o arquivo */ }
-  if (!profile || typeof profile !== "object" || Array.isArray(profile)) return { profile: {}, profileError: "profile" };
-  try {
-    const limits = hostLimits(profile);
-    if (collect || profile.host_limits?.state_file !== undefined) {
-      const queue = path.resolve(path.dirname(file), limits.state_file);
-      if (sameWatchFile(queue, watchdogFile)) {
-        delete profile.host_limits;
-        return { profile, profileError: "host_limits", queueConflict: true };
-      }
-      if (sameWatchFile(queue, file)) throw new Error();
-    }
-  } catch {
-    delete profile.host_limits;
-    return { profile, profileError: "host_limits" };
+  if (!profile || typeof profile !== "object" || Array.isArray(profile) || profileConflict) {
+    profile = {};
+    profileError = "profile";
+  } else {
+    try {
+      const queue = path.resolve(dir, hostLimits(profile).state_file);
+      stateConflict = sameWatchFile(queue, watchdogFile);
+      if (stateConflict || sameWatchFile(queue, file)) profileError = "host_limits";
+    } catch { profileError = "host_limits"; }
+    if (profileError) delete profile.host_limits;
   }
-  return { profile };
+  if (!profileError) return { profile };
+  const fallback = path.resolve(dir, hostLimits().state_file);
+  const defaultConflict = sameWatchFile(fallback, watchdogFile);
+  return { profile, profileError, profileConflict, stateConflict: stateConflict || defaultConflict,
+    skipQueue: defaultConflict || sameWatchFile(fallback, file) };
 }
 
 function reportDestination(out, inputs) {
@@ -619,22 +621,18 @@ export async function main(argv) {
       const options = ["worktree", "repo", "config", "profile", "reserve", "precheck", "input", "state-file", "cooldown-minutes", "now", "dry-run", "hygiene", "collect", "collect-input"];
       const unknown = Object.keys(flags).find((key) => !options.includes(key));
       if (subcmd || unknown !== undefined) throw new Error(`Opção desconhecida do watchdog: ${subcmd ?? "--" + unknown}`);
-      let observed, profile, profileError, queueConflict;
+      let observed, profile, profileError, stateConflict, profileConflict, skipQueue;
       if (flags["collect-input"] !== undefined && !flags.collect) throw new Error("--collect-input exige --collect.");
       if (flags.collect) {
         if (["worktree", "repo", "config", "reserve", "input", "hygiene"].some((key) => flags[key] !== undefined) ||
             typeof flags["state-file"] !== "string" || !flags["state-file"].trim()) {
           throw new Error("Uso: watchdog --collect --profile <perfil.json> --state-file <estado.json> [--collect-input <bruto.json>]");
         }
-        ({ profile, profileError, queueConflict } = watchdogProfile(flags.profile, flags["state-file"], true));
-        const fallback = profileError && path.resolve(path.dirname(flags.profile), hostLimits().state_file);
-        const defaultConflict = fallback && sameWatchFile(fallback, flags["state-file"]);
-        if (defaultConflict) queueConflict = true;
-        const stateFile = fallback && (defaultConflict || sameWatchFile(fallback, flags.profile))
-          ? null : hostOptions(flags, profile).stateFile;
+        ({ profile, profileError, stateConflict, profileConflict, skipQueue } = watchdogProfile(flags.profile, flags["state-file"]));
+        const stateFile = skipQueue ? null : hostOptions(flags, profile).stateFile;
         const input = flags["collect-input"] === undefined ? undefined : readProjectConfig(flags["collect-input"], "--collect-input");
         if (input !== undefined && (!input || typeof input !== "object" || Array.isArray(input))) throw new Error("--collect-input inválido.");
-        const files = [flags.profile, stateFile, flags["state-file"], flags["collect-input"]].filter(Boolean)
+        const files = [flags.profile, stateFile, !profileConflict && flags["state-file"], flags["collect-input"]].filter(Boolean)
           .map((file) => process.platform === "win32" ? path.resolve(file).toLowerCase() : path.resolve(file));
         if (new Set(files).size !== files.length) throw new Error("Use arquivos separados para perfil, estados e coleta.");
         if (flags.now && !Number.isFinite(Date.parse(flags.now))) throw new Error("--now inválido.");
@@ -644,10 +642,8 @@ export async function main(argv) {
       } else if (flags.profile !== undefined && typeof flags["state-file"] === "string" &&
                  ["worktree", "repo", "config", "reserve"].every((key) => flags[key] === undefined)) {
         // O Vigia do projeto usa o perfil só para encaminhamento, sem coletar o host.
-        ({ profile, profileError } = watchdogProfile(flags.profile, flags["state-file"]));
-        if (!flags["state-file"].trim() || path.relative(flags.profile, flags["state-file"]) === "") {
-          throw new Error("Use arquivos separados para perfil e estado do Vigia.");
-        }
+        if (!flags["state-file"].trim()) throw new Error("Use arquivos separados para perfil e estado do Vigia.");
+        ({ profile, profileError, stateConflict, profileConflict } = watchdogProfile(flags.profile, flags["state-file"]));
       } else if (["worktree", "repo", "config", "profile", "reserve"].some((key) => flags[key] !== undefined)) {
         if (flags.precheck || flags.input || flags["state-file"] || (flags.profile !== undefined && flags["dry-run"])) {
           throw new Error("Use a guarda de worktree separadamente do Vigia periódico.");
@@ -667,10 +663,10 @@ export async function main(argv) {
       const snapshot = flags.input ? readGraph(flags.input) : null;
       const res = runWatchdog({
         stateFile: flags["state-file"] || null,
-        snapshot, observed, profile, profileError,
+        snapshot: profileConflict ? {} : snapshot, observed, profile, profileError,
         cooldownMinutes: flags["cooldown-minutes"] ? Number(flags["cooldown-minutes"]) : 60,
         now: flags.now || observed?.collected_at || new Date().toISOString(),
-        dryRun: Boolean(flags["dry-run"] || queueConflict),
+        dryRun: Boolean(flags["dry-run"] || stateConflict),
       });
       print(res);
       if (flags.precheck) return res.alert_count > 0 ? 0 : 1;

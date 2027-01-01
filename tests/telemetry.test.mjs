@@ -69,12 +69,16 @@ test("Vigia renova a confirmação pela CLI e mantém a repetição normal sob a
   const run = (min) => runWatchdog({ stateFile, profile, now: new Date(start + min * 60000).toISOString() });
   const { checked_at, alerts: [first] } = run(0);
   const ack = ["--state-file", stateFile, "--ack", first.fingerprint, "--emitted-at", checked_at, "--by", "pm_global"];
+  const stored = readJson(stateFile);
+  stored.last_alerts[0].extra = "SENTINELA";
+  writeJsonAtomic(stateFile, stored);
   const before = readFileSync(stateFile);
   watchdogCli(2, ...ack.slice(0, -1), "sre");
   watchdogCli(2, ...ack, "--collect");
   watchdogCli(2, ...ack, "--emitted-at", iso(1));
   assert.deepEqual(readFileSync(stateFile), before);
   let receipt = watchdogCli(0, ...ack).acknowledgement;
+  assert.equal(readJson(stateFile).last_alerts[0].extra, undefined);
   assert.deepEqual(receipt, { fingerprint: first.fingerprint, emitted_at: checked_at, by: "pm_global", at: receipt.at });
   assert.ok(Date.parse(receipt.at) >= start && Date.parse(receipt.at) <= Date.now());
   assert.deepEqual(Object.values(readJson(stateFile).capacity_alert_history)[0].acknowledgement, receipt);
@@ -120,23 +124,50 @@ test("Vigia aceita capacidade nula e distingue tipo errado com e sem coleta", ()
   }
 });
 
-test("Vigia isola registros de higiene malformados nas duas modalidades", () => {
+test("Vigia aceita bloco e listas de higiene nulos nas duas modalidades", () => {
+  for (const collect of [false, true]) {
+    for (const hygiene_watch of [null, { tasks: null }, { worktrees: null }, { chats: null }]) {
+      const result = runWatchdog({ snapshot: { hygiene_watch }, observed: collect ? observe(clean()) : undefined });
+      assert.deepEqual(rules(result), []);
+    }
+  }
+});
+
+test("Vigia conserva os registros de higiene aceitos pelo estado anterior", () => {
+  const hygiene_watch = {
+    tasks: [{ id: "task", status: "doing", has_active_worker: 0 }, { id: "draft" }],
+    worktrees: [{ run_id: "tree", run_status: "done", exists: 1 }, { run_status: "done", exists: true }],
+    chats: [{ id: "closed", idle: true, has_outcome: "feito" }, { id: "waiting", idle: true, has_outcome: "" }],
+  };
+  for (const collect of [false, true]) {
+    const result = runWatchdog({ snapshot: { hygiene_watch }, observed: collect ? observe(clean()) : undefined });
+    assert.deepEqual(rules(result), ["ghost_doing", "orphan_worktree", "orphan_worktree", "idle_chat_no_outcome"]);
+    assert.deepEqual(result.alerts.map((a) => a.target_id), ["task", "tree", undefined, "waiting"]);
+  }
+});
+
+test("Vigia isola registros de higiene malformados nas duas modalidades", (t) => {
   for (const collect of [false, true]) {
     const hygiene_watch = {
-      tasks: [null, { id: {}, status: "doing" }, { id: "task", status: "doing" }],
-      worktrees: [false, { run_status: "done", exists: true }, { run_id: "tree", run_status: "done", exists: true }],
-      chats: [[], { id: "bad", idle: "false" }, { id: "chat", idle: true }],
+      tasks: [null, { id: { toString: "SENTINELA" }, status: "doing" }, { id: "task", status: "doing" }],
+      worktrees: [{ run_id: "tree", run_status: "done", exists: true }, null],
+      chats: [null, { id: "chat", idle: true }],
     };
-    const result = runWatchdog({ snapshot: { hygiene_watch }, observed: collect ? observe(clean()) : undefined });
+    const { stateFile } = files(t);
+    const result = runWatchdog({ stateFile, snapshot: { hygiene_watch }, observed: collect ? observe(clean()) : undefined });
+    const locations = ["hygiene_watch.tasks[0]", "hygiene_watch.tasks[1]", "hygiene_watch.worktrees[1]", "hygiene_watch.chats[0]"];
+    assert.deepEqual(result.alerts.at(-1).invalid_records, locations);
+    assert.deepEqual(readJson(stateFile).last_alerts.at(-1).invalid_records, locations);
+    assert.doesNotMatch(JSON.stringify(result), /SENTINELA/);
     assert.deepEqual(result.alerts.map((a) => a.target_id), ["task", "tree", "chat", "watchdog"]);
     assert.deepEqual(rules(result), ["ghost_doing", "orphan_worktree", "idle_chat_no_outcome", "state_corrupt"]);
   }
 });
 
 test("Vigia identifica e confirma produção sem ID utilizável sem copiar texto livre", (t) => {
-  for (const pipeline_id of [undefined, null, "", false, {}, "texto livre"]) {
+  for (const pipeline_id of [undefined, null, "", false, {}, "texto\nlivre"]) {
     const { run, ack, stateFile } = pipelineRounds(t, Date.now() - 15 * 60000);
-    const pipe = { ...deployment, pipeline_id, stage: "etapa privada" };
+    const pipe = { ...deployment, pipeline_id, stage: "etapa<privada>" };
     const first = run(0, pipe);
     const target = first.alerts[0].target_id;
     assert.match(target, /^[a-f0-9]{64}$/);
@@ -145,10 +176,71 @@ test("Vigia identifica e confirma produção sem ID utilizável sem copiar texto
     assert.ok(next.alerts[0].direct_notice);
     assert.equal(next.alerts[0].target_id, target);
     assert.equal(readJson(stateFile).last_alerts.length, 2);
-    assert.doesNotMatch(JSON.stringify(readJson(stateFile).last_alerts), /texto livre|etapa privada/);
+    assert.doesNotMatch(JSON.stringify(readJson(stateFile).last_alerts), /texto|privada/);
     ack(next);
     assert.equal(run(28, pipe).alert_count, 0);
     assert.equal(run(34, pipe).alerts[0].direct_notice, undefined);
+  }
+});
+
+test("Vigia exibe campos de pipeline permitidos e conserva a identidade da emissão anterior", (t) => {
+  const pipe = { ...deployment, pipeline_id: "Publicação teste.1_2:/#-3", execution_id: "Execução #4 / 5",
+    stage: "Validação".padEnd(128, "a"), environment: "Production" };
+  const { run, ack, stateFile } = pipelineRounds(t, Date.now() - 15 * 60000);
+  const first = run(0, pipe);
+  const fp = createHash("sha256").update(JSON.stringify([pipe.pipeline_id, pipe.stage, pipe.execution_id])).digest("hex");
+  for (const alert of [first.alerts[0], readJson(stateFile).last_alerts[0]]) {
+    assert.deepEqual([alert.target_id, alert.execution_id, alert.stage, alert.environment, alert.fingerprint],
+      [pipe.pipeline_id, pipe.execution_id, pipe.stage, pipe.environment, fp]);
+  }
+  const legacy = readJson(stateFile);
+  delete legacy.last_alerts[0].stage;
+  legacy.last_alerts[0].environment = "prod";
+  writeJsonAtomic(stateFile, legacy);
+  assert.ok(run(14, pipe).alerts[0].direct_notice);
+  ack(first);
+  assert.equal(run(28, pipe).alert_count, 0);
+  assert.equal(run(34, pipe).alerts[0].direct_notice, undefined);
+});
+
+test("Vigia filtra execution_id bruto, etapa e ambiente na emissão e ao reler o histórico", (t) => {
+  for (const value of ["SENTINELA\n", "SENTINELA<1>", "SENTINELA".padEnd(129, "a")]) {
+    const { run, stateFile } = pipelineRounds(t);
+    const pipe = { ...deployment, execution_id: value, stage: value, environment: value };
+    const first = run(0, pipe);
+    const legacy = readJson(stateFile);
+    legacy.last_alerts[0].execution_id = value;
+    legacy.last_alerts[0].extra = "SENTINELA";
+    writeJsonAtomic(stateFile, legacy);
+    run(1, pipe);
+    const saved = readJson(stateFile).last_alerts;
+    for (const a of [first.alerts[0], saved[0]]) {
+      for (const field of ["execution_id", "stage", "environment"]) assert.match(a[field], /^[a-f0-9]{64}$/);
+      assert.doesNotMatch(JSON.stringify(a), /SENTINELA/);
+    }
+  }
+});
+
+test("Vigia herda o aviso direto legado sem direct_notice_at", (t) => {
+  const { run, stateFile } = pipelineRounds(t);
+  run(0, deployment);
+  run(14, deployment);
+  const legacy = readJson(stateFile);
+  const [entry] = Object.values(legacy.capacity_alert_history);
+  assert.equal(entry.direct_notice, true);
+  delete entry.direct_notice_at;
+  writeJsonAtomic(stateFile, legacy);
+  assert.equal(run(15, { ...deployment, execution_id: "two" }).alerts[0].direct_notice, undefined);
+  assert.ok(run(28, { ...deployment, execution_id: "three" }).alerts[0].direct_notice);
+});
+
+test("Vigia retira campos extras de last_alerts sem perder o aviso pendente", (t) => {
+  const { stateFile } = files(t);
+  const saved = { target_id: "t", rule_id: "ghost_doing", emitted_at: iso(5) };
+  for (const collect of [false, true]) {
+    writeJsonAtomic(stateFile, { last_alerts: [{ ...saved, extra: "SENTINELA" }] });
+    runWatchdog({ stateFile, now: iso(0), observed: collect ? observe(clean()) : undefined });
+    assert.deepEqual(readJson(stateFile).last_alerts, [saved]);
   }
 });
 
@@ -505,6 +597,28 @@ test("Vigia sinaliza colisão com a fila padrão e segue sem gravar em nenhum do
     "--collect-input", path.join(fixtures, "clean.json"));
   assert.deepEqual(rules(viaAlias), ["invalid_profile"]);
   assert.deepEqual(readFileSync(host), before);
+});
+
+test("Vigia repete o aviso em dry-run sem gravar fila ou perfil por junção, com e sem coleta", (t) => {
+  const { dir, host } = files(t);
+  const profile = path.join(dir, "profile.json");
+  const alias = path.join(files(t).dir, "alias");
+  symlinkSync(dir, alias, process.platform === "win32" ? "junction" : "dir");
+  for (const collect of [[], ["--collect", "--collect-input", path.join(fixtures, "clean.json")]]) {
+    for (const name of [path.basename(host), "queue.json", path.basename(profile)]) {
+      writeJsonAtomic(profile, name === "queue.json" ? { host_limits: { state_file: name } } : {});
+      const before = readFileSync(profile);
+      const target = path.join(alias, name);
+      for (const [flag, status] of [["--precheck", 0], ["--dry-run", 3]]) {
+        const result = watchdogCli(status, ...collect, "--profile", profile, "--state-file", target, flag);
+        assert.deepEqual(rules(result), ["invalid_profile"]);
+        assert.equal(result.persisted, false);
+        assert.deepEqual(readFileSync(profile), before);
+        assert.equal(existsSync(host), false);
+        assert.equal(existsSync(path.join(dir, "queue.json")), false);
+      }
+    }
+  }
 });
 
 function liveCollection(t, { seconds = 60, duration = 12000, platform = "linux", ram = 40, held = true } = {}) {
@@ -1014,6 +1128,33 @@ test("Vigia migra espera por nome para o ID sem perder prazo nem copiar o nome a
   assert.equal(state.last_alerts[0].bot, entry.bot.botId);
   assert.equal(state.last_alerts[0].fingerprint, fingerprint);
   assert.equal(state.alert_history["waiting_item/item/bot1"].emitted_at, saved.emitted_at);
+});
+
+test("Vigia migra recurring_waits pelo nome antigo sem renovar a espera", (t) => {
+  const { stateFile } = files(t);
+  const input = clean();
+  bot(input, "sample", [], [{ ...waitingItem, links: [reminder] }]);
+  automation(input, undefined);
+  writeJsonAtomic(stateFile, { recurring_waits: { [JSON.stringify(["sample", "item"])]: ago(1439) } });
+  assert.deepEqual(rules(runWatchdog({ stateFile, observed: observe(input) })), []);
+  assert.deepEqual(readJson(stateFile).recurring_waits, { [JSON.stringify(["bot1", "item"])]: ago(1439) });
+  const observed = collectTelemetry({ input, now: () => ago(-1) });
+  assert.deepEqual(rules(runWatchdog({ stateFile, observed })), ["waiting_item"]);
+});
+
+test("Vigia recupera lembrete em cache pelo nome antigo do bot até vencer", (t) => {
+  const { stateFile } = files(t);
+  const input = clean();
+  bot(input, "sample", [], [{ ...waitingItem, links: [reminder] }]);
+  automation(input, { by: ago(-15) });
+  runWatchdog({ stateFile, observed: observe(input) });
+  const state = readJson(stateFile);
+  state.observed.orca.waiting_items[0].bot = "sample";
+  writeJsonAtomic(stateFile, state);
+  delete input.automations;
+  const run = (min) => runWatchdog({ stateFile, observed: collectTelemetry({ input, now: () => ago(-min) }) });
+  assert.deepEqual(rules(run(14)), []);
+  assert.deepEqual(rules(run(15)), ["waiting_item"]);
 });
 
 test("Vigia preserva outro alerta do mesmo item até o instante exato do despertar", (t) => {
@@ -1946,6 +2087,7 @@ test("Docker ignora destinos remotos, inclusive no contexto ativo, sem guardar o
   partial.sources.docker = { status: "partial", code: "inspect_failed" };
   runWatchdog({ stateFile, observed: partial });
   for (const [env, endpoint] of [[{ DOCKER_HOST: remote }], [{ DOCKER_CONTEXT: "external" }, remote],
+    [{ DOCKER_HOST: "tcp://127.0.0.1" }], [{}, "tcp://localhost:2375"],
     [{}, "npipe:////SENTINELA/pipe/engine"], [{}, "tcp://SENTINELA"], [{ DOCKER_HOST: "unix:///tmp/example.sock", DOCKER_CONTEXT: "external" }, remote]]) {
     const calls = [];
     const observed = collectTelemetry({ ...opts, env: { ...opts.env, ...env }, run(command, args, options) {
@@ -1962,9 +2104,51 @@ test("Docker ignora destinos remotos, inclusive no contexto ativo, sem guardar o
     assert.doesNotMatch(JSON.stringify([result, readJson(stateFile)]), /SENTINELA/);
     assert.equal(observed.sources.docker.last_ok_at, iso(0));
     assert.equal(observed.sources.docker.inspection_failures, 1);
+    assert.equal(result.status, "clean");
     const report = optimizerReport({ profile: {}, watchdogFile: stateFile, now: opts.now });
     assert.equal(report.sources.docker.code, "remote");
+    assert.equal(report.status, "healthy");
   }
+});
+
+test("Guia explica o limite do aviso direto e o TCP local do Docker", () => {
+  const guide = readFileSync(path.join(import.meta.dirname, "../docs/ROUTINES-AND-GOVERNANCE.md"), "utf8");
+  assert.match(guide, /Até corrigir o caminho, o aviso direto não funciona/);
+  assert.match(guide, /não lê Docker por TCP.*tcp:\/\/127\.0\.0\.1.*localhost/);
+});
+
+test("Docker acusa destino malformado sem consultar containers nem expor o endereço", (t) => {
+  const { opts } = liveCollection(t, { held: false });
+  for (const host of ["SENTINELA", "ssh://", "tcp://SENTINELA:abc", "unix://SENTINELA", "unix:////SENTINELA",
+    "unix:///x\\SENTINELA", "npipe:////./pipe/..", "npipe:////./pipe/SENTINELA/other", "npipe:////./pipe/SENTINELA\\other",
+    "npipe:////./pipe/SENTINELA..x", "npipe:////./pipe//SENTINELA", "npipe:////./pipe/"]) {
+    const calls = [];
+    const observed = collectTelemetry({ ...opts, dryRun: true, run(command, args, options) {
+      if (command !== "docker") return opts.run(command, args, options);
+      calls.push(args[0]);
+      return host;
+    } });
+    assert.deepEqual(calls, ["context"]);
+    assert.deepEqual(observed.sources.docker, { status: "error", code: "read_failed" });
+    assert.equal(observed.host.containers_running, null);
+    assert.doesNotMatch(JSON.stringify(observed), /SENTINELA/);
+  }
+});
+
+test("Docker aceita contexto local com TLS definido sem transmitir TLS ao socket", (t) => {
+  const { opts } = liveCollection(t, { held: false });
+  const env = { ...opts.env, DOCKER_CONTEXT: "local", DOCKER_TLS_VERIFY: "1" };
+  const input = dockerInput([risky]);
+  const calls = [];
+  const observed = collectTelemetry({ ...opts, env, dryRun: true, run(command, args, options) {
+    if (command !== "docker") return opts.run(command, args, options);
+    if (args[0] === "context") return "unix:///example.sock";
+    calls.push([args[0], options.env.DOCKER_HOST, Boolean(options.env.DOCKER_TLS_VERIFY)]);
+    return args[0] === "ps" ? input.docker : input.docker_inspect;
+  } });
+  assert.deepEqual(calls, [["ps", "unix:///example.sock", false], ["inspect", "unix:///example.sock", false]]);
+  assert.equal(observed.sources.docker.status, "ok");
+  assert.equal(env.DOCKER_TLS_VERIFY, "1");
 });
 
 test("Docker mantém socket e pipe locais fixos nas duas consultas", (t) => {

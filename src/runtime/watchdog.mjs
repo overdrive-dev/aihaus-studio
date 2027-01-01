@@ -186,6 +186,14 @@ const clockSkewMs = 60_000;
 const fingerprintOf = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const dayMs = 86400000;
 const directInterval = 14 * 60_000;
+
+// O filtro só muda a exibição. O prazo e o recibo usam a identidade original.
+function pipelineLabel(value, fallback) {
+  if (Number.isSafeInteger(value) || (typeof value === "string" && value.trim() &&
+      /^[\p{L}\p{M}\p{N} ._:/#-]{1,128}$/u.test(value))) return value;
+  return fallback ?? (value == null ? null : sha256(value));
+}
+
 const identifier = (value) => Number.isSafeInteger(value) || (typeof value === "string" && /^[\w:.-]{1,256}$/.test(value));
 export const botIdentity = (name) => identifier(name) ? name : sha256(["bot", name]);
 // O mapa de migração só vale nesta coleta. Chaves Symbol não vão para o JSON.
@@ -224,6 +232,7 @@ export function acknowledgeProduction(file, fingerprint, emitted_at, by) {
     entry.acknowledgement = { fingerprint, emitted_at: known, by, at: new Date().toISOString() };
     delete entry.pending_since;
     if (alert) alert.acknowledgement = entry.acknowledgement;
+    if (Array.isArray(state.last_alerts)) state.last_alerts = state.last_alerts.filter(record).map(savedAlert);
     writeJsonAtomic(stateFile, state);
     return { ok: true, acknowledgement: entry.acknowledgement };
   });
@@ -356,10 +365,10 @@ function evaluateCapacity(cap, nowMs, prevHistory, productionRoute, lastAlerts) 
         alerts.push({
           domain: "capacity",
           rule_id: "pipeline_stage_failed",
-          target_id: identifier(pipe.pipeline_id) ? pipe.pipeline_id : scope,
-          stage: pipe.stage,
-          environment: pipe.environment,
-          execution_id: identifier(pipe.execution_id) ? pipe.execution_id : null,
+          target_id: pipelineLabel(pipe.pipeline_id, scope),
+          stage: pipelineLabel(pipe.stage),
+          environment: pipelineLabel(pipe.environment),
+          execution_id: pipelineLabel(pipe.execution_id),
           ...(prod ? productionRoute : { autonomy_action: "notify_po_sm", owner: "Tech Lead + PO" }),
           ...(overdue && { direct_notice: "SRE ou, na ausência dele, PO avisa o titular diretamente. É só aviso, sem pedir decisão nem autorizar ação." }),
           fingerprint: fp,
@@ -406,15 +415,12 @@ function profileField(field) {
 }
 
 function validHygiene(key, item) {
-  const target = key === "worktrees" ? item.run_id : item.id;
-  // O inventário antigo também aceita pastas sem execução associada.
-  const pathOnly = key === "worktrees" && target == null && item.run_status == null && typeof item.path === "string" && item.path;
-  if (!pathOnly && !Number.isSafeInteger(target) && !(typeof target === "string" && target.trim())) return false;
-  if (key === "tasks" && typeof item.status !== "string") return false;
-  if (key === "worktrees" && item.run_status != null && typeof item.run_status !== "string") return false;
-  const flags = key === "tasks" ? ["has_active_worker"] : key === "worktrees" ? ["exists"] :
-    ["idle", "has_active_or_queued_job", "has_outcome", "safe_to_close"];
-  return flags.every((flag) => item[flag] == null || typeof item[flag] === "boolean");
+  if (!record(item)) return false;
+  // A chave do histórico converte o alvo em texto. Preserve os campos opcionais do inventário antigo.
+  try {
+    String(key === "worktrees" ? item.run_id : item.id);
+    return true;
+  } catch { return false; }
 }
 
 function fields(entry, keys) {
@@ -428,16 +434,20 @@ function checkedState(data, invalid, now, observed) {
     flow_watch: ["targets"], hygiene_watch: ["tasks", "worktrees", "chats"], capacity_watch: ["pools", "pipelines"],
   })) {
     if (data[block] === undefined || (!observed && block === "flow_watch")) continue;
-    if (block === "capacity_watch" && data[block] === null) continue;
+    if (block !== "flow_watch" && data[block] === null) continue;
     if (!record(data[block])) { invalid(); delete copy[block]; continue; }
     copy[block] = { ...data[block] };
     for (const key of keys) {
       const list = data[block][key];
-      if (list === undefined || (block === "capacity_watch" && list === null)) continue;
+      if (list === undefined || (block !== "flow_watch" && list === null)) continue;
       if (!Array.isArray(list)) { invalid(); delete copy[block][key]; continue; }
-      copy[block][key] = list.filter((item) => {
-        const valid = record(item) && (block !== "hygiene_watch" || validHygiene(key, item)) &&
-          (item.blocked_since == null || timestamp(item.blocked_since)) &&
+      copy[block][key] = list.filter((item, index) => {
+        if (block === "hygiene_watch") {
+          if (validHygiene(key, item)) return true;
+          invalid(`${block}.${key}[${index}]`);
+          return false;
+        }
+        const valid = record(item) && (item.blocked_since == null || timestamp(item.blocked_since)) &&
           (item.free_since == null || timestamp(item.free_since)) &&
           (item.dependencies == null || Array.isArray(item.dependencies)) &&
           (item.auto_queue_assignees == null || Array.isArray(item.auto_queue_assignees)) &&
@@ -687,6 +697,24 @@ const dailyDocker = (key) => key === "collector_degraded/docker" || key === "col
   key.startsWith("container_restart/") || key.startsWith("container_unlimited/") || key.startsWith("container_risk/");
 const owners = new Set(["PM Global", "Tech Lead", "Scrum Master", "PO + Scrum Master", "Scrum Master + PO", "Tech Lead + PO"]);
 
+const alertFields = [
+  "domain", "rule_id", "target_id", "emitted_at", "fingerprint", "owner", "autonomy_action", "recipients",
+  "elapsed_minutes", "reason", "document_excess", "cycle_excess", "eligible_queue_size", "active_fronts",
+  "min_active_fronts", "consecutive_count", "cooldown_minutes", "stage", "environment", "execution_id",
+  "direct_notice", "acknowledgement", "code", "count", "reasons", "free_bytes", "min_free_gb", "baseline",
+  "hold_id", "session", "bot", "failed_at", "updated_at", "worktrees", "since", "confidence", "invalid_records",
+];
+
+function savedAlert(alert) {
+  const saved = fields(alert, alertFields);
+  if (saved.rule_id === "pipeline_stage_failed") {
+    for (const key of ["target_id", "stage", "environment", "execution_id"]) {
+      if (Object.hasOwn(saved, key)) saved[key] = pipelineLabel(saved[key]);
+    }
+  }
+  return saved;
+}
+
 // O precheck não sabe se houve entrega. Preserve a hora original até a leitura do agente.
 function recentAlerts(state, alerts, nowMs, checked_at, productionRoute, scheduled) {
   const recent = [];
@@ -697,9 +725,9 @@ function recentAlerts(state, alerts, nowMs, checked_at, productionRoute, schedul
     const emitted_at = a.emitted_at ?? state.alert_history?.[key]?.emitted_at ??
       state.capacity_alert_history?.[key]?.emitted_at ?? state.last_checked_at;
     const age = nowMs - Date.parse(emitted_at);
-    if (isoInstant(emitted_at) && age >= -clockSkewMs && age < 3600000) recent.push({ ...a, emitted_at });
+    if (isoInstant(emitted_at) && age >= -clockSkewMs && age < 3600000) recent.push({ ...savedAlert(a), emitted_at });
   }
-  for (const { path, stage, reanchor_head, ...a } of alerts) recent.push({ ...a, emitted_at: checked_at });
+  for (const a of alerts) recent.push({ ...savedAlert(a), emitted_at: checked_at });
   for (const a of recent) {
     if (a.rule_id === "invalid_profile") a.target_id = profileField(a.target_id);
     if (a.bot != null) a.bot = botIdentity(a.bot);
@@ -708,7 +736,8 @@ function recentAlerts(state, alerts, nowMs, checked_at, productionRoute, schedul
         ["escalate_needs_you", "notify_pm_global", "notify_po"].includes(a.autonomy_action))) {
       delete a.recipients;
       if (!productionRoute.recipients) delete a.direct_notice;
-      Object.assign(a, productionRoute, { environment: "prod" });
+      Object.assign(a, productionRoute);
+      if (!production(a.environment)) a.environment = "prod";
     }
     if (!owners.has(a.owner) && !(typeof a.owner === "string" && /^[\w:.-]{1,256}$/.test(a.owner))) delete a.owner;
   }
@@ -754,7 +783,11 @@ export function runWatchdog({
       data = {};
       corrupt = true;
     }
-    const invalid = () => { corrupt = true; };
+    const invalidRecords = [];
+    const invalid = (location) => {
+      corrupt = true;
+      if (location) invalidRecords.push(location);
+    };
     const state = checkedState(data, invalid, nowMs, observed);
     const idleHistory = observed && idleWorktreeHistory(state.idle_worktree_history, observed, nowMs, invalid);
     const recurring = { ...state.recurring_waits };
@@ -771,6 +804,7 @@ export function runWatchdog({
         owner: "PM Global", autonomy_action: "notify_pm_global", fingerprint: sha256(["invalid_profile", field]) });
     }
     if (corrupt) rawAlerts.push({ domain: "watchdog", rule_id: "state_corrupt", target_id: "watchdog",
+      ...(invalidRecords.length && { invalid_records: invalidRecords }),
       autonomy_action: "notify_po_sm", fingerprint: sha256(["state_corrupt"]) });
 
     const alerts = [];

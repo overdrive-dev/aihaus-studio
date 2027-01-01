@@ -91,6 +91,15 @@ const active = (state) => ["running", "paused", "restarting"].includes(state);
 const inspectFormat = '{{.Id}}|{{.State.Status}}|{{.State.FinishedAt}}|{{if index .Config.Labels "run_id"}}1{{else}}0{{end}}|' +
   "{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}|{{.HostConfig.CpuQuota}}|{{.HostConfig.CpusetCpus}}";
 
+function localDocker(host) {
+  if (/[\x00-\x1f\x7f]/.test(host)) failed();
+  if (/^unix:\/\/\/[^/\\][^\\]*$/.test(host)) return true;
+  const pipe = /^npipe:\/\/\/\/([\w.-]+)\/pipe\/([\w.-]+)$/i.exec(host.replaceAll("\\", "/"));
+  if (pipe && !pipe[1].includes("..") && !pipe[2].includes("..") && pipe[2] !== ".") return pipe[1] === ".";
+  if (/^(?:ssh|tcp):\/\/[^\s\\]+$/.test(host) && new URL(host).hostname) return false;
+  failed();
+}
+
 function collectDocker(input, read, now, sources, env) {
   let output, options;
   try {
@@ -98,13 +107,12 @@ function collectDocker(input, read, now, sources, env) {
     if (!input) {
       const host = env.DOCKER_HOST && !env.DOCKER_CONTEXT ? env.DOCKER_HOST :
         read("docker", ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]).trim();
-      if (!host || host === "<no value>") failed();
-      if (!/^unix:\/\/\/[^/]/.test(host) && !/^npipe:\/\/\/\/\.\/pipe\/.+/i.test(host.replaceAll("\\", "/"))) {
+      if (!localDocker(host)) {
         sources.docker = { status: "unavailable", code: "remote", consulted: false };
         return { containers_running: null, containers: null };
       }
       // Fixe o destino verificado mesmo que o contexto mude entre as consultas.
-      options = { env: { ...env, DOCKER_CONTEXT: "", DOCKER_HOST: host } };
+      options = { env: { ...env, DOCKER_CONTEXT: "", DOCKER_HOST: host, DOCKER_TLS_VERIFY: "", DOCKER_TLS: "" } };
     }
     output = input ? input.docker : read("docker", ["ps", "--all", "--no-trunc", "--format", "{{.ID}}|{{.State}}"], options);
     if (typeof output !== "string") failed();
