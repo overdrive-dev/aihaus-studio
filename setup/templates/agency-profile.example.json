@@ -18,6 +18,7 @@
     "cpu_window_seconds": 60,
     "heavy_cost": { "cpu": 20, "ram": 10 },
     "worker_cost": { "cpu": 5, "ram": 4 },
+    "reviewer_cost": { "cpu": 5, "ram": 1 },
     "max_heavy_tests": 1,
     "max_workers": null,
     "worker_silent_minutes": 25,

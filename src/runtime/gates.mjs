@@ -321,6 +321,11 @@ export const reviewerReserveMs = 240_000;
 
 export function refreshReservations(state, now) {
   let changed = false;
+  const last = state.last_reviewer_end;
+  if (last !== undefined && (!Number.isFinite(last) || last > now + clockSkewMs)) {
+    delete state.last_reviewer_end;
+    changed = true;
+  }
   function expiry(entry, reviewer) {
     const r = entry?.reserve;
     if (!r || ![r.cpu, r.ram].every((n) => Number.isFinite(n) && n >= 1 && n <= 100)) return;
