@@ -66,7 +66,12 @@ export function hostUsage(samples, current, limits, held = false) {
   const ram = current.ram;
   const high = cpu > limits.max_cpu_percent && elapsed >= window ? "cpu" :
     ram >= limits.max_ram_percent ? "ram" : null;
-  const recovered = Number.isFinite(ram) && elapsed >= window && cpu !== null && cpu < limits.max_cpu_percent;
+  // Uma falha pontual dos contadores não basta para trocar a métrica de recuperação.
+  const ramStart = !current.cpu && history.findLast((s) => age(s) >= window);
+  const recovered = Number.isFinite(ram) && (ramStart
+    ? ram < limits.max_ram_percent && history.every((s) => s.at < ramStart.at ||
+      (!s.cpu && Number.isFinite(s.ram) && s.ram < limits.max_ram_percent))
+    : elapsed >= window && cpu !== null && cpu < limits.max_cpu_percent);
   return { at: current.at, cpu, ram, elapsed, high, recovered };
 }
 
@@ -115,13 +120,18 @@ export async function measureHost(options) {
 function testHasPreference(state, now, limits) {
   const wait = limits.worker_wait_minutes * 60_000;
   const duration = 30 * 60_000;
-  // Uma janela que começa dentro da anterior ou encosta nela não prolonga a retenção.
   const previous = state.worker_preference;
+  if (previous && now < previous.until) {
+    if (state.jobs.some((j) => j.seq === previous.seq && j.status === "queued")) return true;
+    previous.until = now;
+  }
+  const next = previous ? previous.until + duration : -Infinity;
+  if (now < next) return false;
   for (const job of state.jobs) {
     if (job.lane !== "heavy" || job.status !== "queued") continue;
-    const start = Date.parse(job.created_at) + wait;
+    if (previous && job.seq <= previous.seq) continue;
+    const start = Math.max(Date.parse(job.created_at) + wait, next);
     if (!(start <= now && now < start + duration)) continue;
-    if (previous && job.seq !== previous.seq && start <= previous.until) continue;
     state.worker_preference = { seq: job.seq, until: start + duration };
     return true;
   }

@@ -12,6 +12,7 @@ child.on("exit", (status, signal) => {
 const signalGroup = (signal) => process.kill(-process.pid, signal);
 process.on("SIGINT", () => {});
 process.on("SIGTERM", () => {});
+process.on("disconnect", () => signalGroup("SIGKILL"));
 process.on("message", (signal) => {
   if (signal === "abort") {
     if (code !== undefined) return;
@@ -23,12 +24,12 @@ process.on("message", (signal) => {
   }
 });
 
-function finish(kill) {
+function finish(kill, leftovers = kill && !abort) {
   const end = () => {
     if (kill) signalGroup("SIGKILL");
     process.exit(code);
   };
-  if (process.connected) process.send({ code, peak_bytes: peak || null, leftovers: kill && !abort, aborted: abort }, end);
+  if (process.connected) process.send({ code, peak_bytes: peak || null, leftovers, aborted: abort }, end);
   else end();
 }
 
@@ -40,7 +41,11 @@ while (!abort) {
     if (group === process.pid && pid !== process.pid && pid !== ps.pid) bytes += rss * 1024;
   }
   peak = Math.max(peak, bytes);
-  if (code !== undefined && ps.status === 0 && !bytes) { finish(false); break; }
+  if (code !== undefined && (ps.status !== 0 || !bytes)) {
+    // Sem ps, encerre o grupo por segurança, sem anunciar sobras não observadas.
+    finish(ps.status !== 0, false);
+    break;
+  }
   if (Date.now() >= deadline) { finish(true); break; }
   await sleep(Math.min(250, deadline - Date.now()));
 }

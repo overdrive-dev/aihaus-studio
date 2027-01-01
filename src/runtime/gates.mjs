@@ -311,7 +311,9 @@ export function verifyBundle({ repo, baseRef, candidateRef = "HEAD", manifest } 
 const validPid = (pid) => Number.isSafeInteger(pid) && pid > 0 && pid <= 0x7fffffff;
 
 function cancelJob(state, job, reason, transfer = false) {
-  if (!transfer && job.returning && job.position && job.status === "queued") {
+  // O SHA pode mudar entre a admissão e o início do auxiliar.
+  const pending = job.status === "queued" || (job.status === "running" && !job.owner?.child_pid);
+  if (!transfer && job.returning && job.position && pending) {
     const displaced = state.jobs.find((j) => j.seq === job.position && j.status === "queued" && !j.returning);
     if (displaced) {
       delete displaced.position;
@@ -370,6 +372,11 @@ export function withQueueState({ stateFile, now = Date.now, isAlive = pidAlive, 
       state.workers = active;
     }
     const result = fn(state, nowMs);
+    const preference = state.worker_preference;
+    if (preference?.until > nowMs && !state.jobs.some((j) => j.seq === preference.seq && j.status === "queued")) {
+      preference.until = nowMs;
+      dirty = true;
+    }
     if (dirty) writeJsonAtomic(abs, state);
     return result;
   });
@@ -422,10 +429,10 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
         job.project = input.project || cwd;
         if (input.priority === "card-return") {
           job.returning = true;
-          // O SHA novo herda a troca sem deslocar o mesmo pedido pela segunda vez.
+          // Mesmo sem troca, o SHA novo conserva o lugar do primeiro retorno.
           if (replaced) {
-            job.position = replaced.position;
-            job.position_at = replaced.position_at;
+            job.position = replaced.position ?? replaced.seq;
+            job.position_at = replaced.position_at ?? replaced.created_at;
           } else {
             const first = state.jobs.filter((j) => j.lane === lane && j.status === "queued" &&
               j.priority === "card-dev" && !j.returning && !j.position && (j.project ?? j.cwd) === job.project)
