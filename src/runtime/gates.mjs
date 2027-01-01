@@ -11,7 +11,7 @@ import {
   realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { inspectNestedRepositories } from "./nested-repositories.mjs";
+import { brief, inspectNestedRepositories } from "./nested-repositories.mjs";
 import { LEVEL_RANK } from "./diff-check.mjs";
 import { localOwner, pidAlive, readJson, withFileLock, writeJsonAtomic } from "./state-file.mjs";
 
@@ -21,6 +21,7 @@ const DEFAULT_MIGRATION_RE = /(?:^|\/)(?:migrations|alembic\/versions|db\/migrat
 
 function git(repo, args, opts = {}) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+  if (opts.noLazyFetch) env.GIT_NO_LAZY_FETCH = "1";
   const res = spawnSync("git", ["-C", repo, ...args], {
     encoding: opts.binary ? null : "utf8", env, input: opts.input, maxBuffer: 32 * 1024 * 1024,
   });
@@ -606,7 +607,8 @@ function canonicalPath(value) {
 }
 
 function worktreeGit(repo, args, opts) {
-  return git(repo, ["-c", "core.longpaths=true", "-c", "core.fsmonitor=false", ...args], opts);
+  return git(repo, ["-c", "core.longpaths=true", "-c", "core.fsmonitor=false",
+    "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false", ...args], { ...opts, noLazyFetch: true });
 }
 
 function inventory(repo, includePrunable = false) {
@@ -656,35 +658,61 @@ function registeredGitDir(repo, dir) {
       !matches("gitdir", marker) || !matches("commondir", common)) {
     throw new Error("Recusado: diretório Git da worktree não corresponde ao registro. Confira o vínculo da pasta.");
   }
+  checkWorktreeConfig(repo, target);
   return target;
 }
 
-function brief(value) {
-  return value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").slice(0, 200);
+function checkWorktreeConfig(repo, gitDir) {
+  const file = path.join(gitDir, "config.worktree");
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return;
+  const invalid = "Recusado: config.worktree inválido ou ilegível.";
+  if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error(invalid);
+  const input = readFileSync(file);
+  if (input.includes(0)) throw new Error(invalid);
+  // Use o parser no repositório principal, sem abrir o alvo nem seguir inclusões.
+  const keys = worktreeGit(repo, ["config", "--file", "-", "--no-includes", "--name-only", "--null", "--list"],
+    { input, check: false });
+  if (keys.status !== 0 || keys.stderr) throw new Error(invalid);
+  for (const key of keys.stdout.split("\0").filter(Boolean)) {
+    if (!["core.sparsecheckout", "core.sparsecheckoutcone", "index.sparse"].includes(key)) {
+      throw new Error("Recusado: chave não aceita em config.worktree — " + brief(key.replace(/\..*\./s, ".*.")));
+    }
+  }
 }
+
+const PRIVATE_REFS = ["refs/worktree/", "refs/bisect/", "refs/rewritten/"];
 
 function privateCommits(dir, gitDir) {
   // Com referências em arquivos, --include-root-refs também examina as compartilhadas.
   const reftable = existsSync(path.join(gitDir, "reftable"));
   const refs = worktreeGit(dir, ["for-each-ref", "--format=%(refname)",
     ...(reftable ? ["--include-root-refs", "[A-Z]*"] : []),
-    "refs/worktree/", "refs/bisect/", "refs/rewritten/"], { check: false });
+    ...PRIVATE_REFS], { check: false });
   if (refs.status !== 0 || refs.stderr) {
+    const broken = refs.stderr?.match(/refs\/(?:worktree|bisect|rewritten)\/[^\s]+/)?.[0];
+    if (broken) throw new Error("Recusado: referência privada inválida — " + brief(broken));
     throw new Error("Recusado: não foi possível conferir as referências privadas da worktree.");
   }
-  const rootRef = /^(?:[A-Z_]+_HEAD|AUTO_MERGE|BISECT_EXPECTED_REV|NOTES_MERGE_PARTIAL|NOTES_MERGE_REF|MERGE_AUTOSTASH)$/;
   const names = refs.stdout.split("\n");
-  if (!reftable) names.push(...readdirSync(gitDir).filter((name) => rootRef.test(name)));
+  if (!reftable) names.push(...readdirSync(gitDir).filter((name) => /^[A-Z_]+$/.test(name)));
   const local = names.filter((name) => name && name !== "HEAD" && name !== "FETCH_HEAD");
   const commits = new Map();
   if (!local.length) return commits;
   // O prefixo evita resolver uma tag homônima quando uma referência de raiz está quebrada.
-  const input = local.map((name) => "worktrees/" + path.basename(gitDir) + "/" + name + "^{commit}\n").join("");
-  const batch = worktreeGit(dir, ["cat-file", "--batch-check=%(objectname)"], { input, check: false });
+  const prefix = "worktrees/" + path.basename(gitDir) + "/";
+  // Os nomes locais já vêm do Git ou da seleção de raízes. O ID do registro vem do disco.
+  if (worktreeGit(dir, ["check-ref-format", prefix + local[0]], { check: false }).status !== 0) {
+    throw new Error("Recusado: nome do registro da worktree inválido para uma referência privada.");
+  }
+  const input = local.map((name) => prefix + name + "^{}\n").join("");
+  const batch = worktreeGit(dir, ["cat-file", "--batch-check=%(objectname) %(objecttype)"], { input, check: false });
   if (batch.status !== 0) throw new Error("Recusado: não foi possível conferir as referências privadas da worktree.");
   const ids = batch.stdout.split("\n");
   local.forEach((name, i) => {
-    if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(ids[i])) commits.set(ids[i], name);
+    const commit = /^([a-f0-9]{40}|[a-f0-9]{64}) commit$/i.exec(ids[i]);
+    if (commit) commits.set(commit[1], name);
+    else if (name.startsWith("refs/")) throw new Error("Recusado: referência privada " + brief(name) + " sem commit verificável.");
   });
   return commits;
 }
@@ -706,7 +734,7 @@ function inspectWorktree(dir, gitDir, allowed) {
         const parent = name.slice(0, i);
         if (checked.has(parent)) continue;
         if (lstatSync(path.join(dir, parent), { throwIfNoEntry: false })?.isSymbolicLink()) {
-          throw new Error("Recusado: " + parent + " é link ou junção no caminho rastreado.");
+          throw new Error("Recusado: " + brief(parent) + " é link ou junção no caminho rastreado.");
         }
         checked.add(parent);
       }
@@ -730,17 +758,17 @@ function inspectWorktree(dir, gitDir, allowed) {
       blocked.push(name);
     }
   }
-  if (blocked.length) throw new Error(`Recusado: alterações locais ou ignorados protegidos: ${blocked.join(", ")}`);
+  if (blocked.length) throw new Error("Recusado: alterações locais ou ignorados protegidos: " + blocked.map(brief).join(", "));
 
-  const history = worktreeGit(dir, ["reflog", "show", "--format=%H", "HEAD"]).stdout;
   const commits = privateCommits(dir, gitDir);
+  const history = worktreeGit(dir, ["reflog", "show", "--format=%H", "HEAD", ...PRIVATE_REFS.map((ref) => "--glob=" + ref + "*")]).stdout;
   const input = history + [...commits.keys()].join("\n");
   const result = worktreeGit(dir, ["rev-list", "-1", "HEAD", "--not", "--branches", "--remotes", "--stdin"], { input, check: false });
   if (result.status !== 0) throw new Error("Recusado: não foi possível conferir os commits da worktree.");
   const sha = result.stdout.trim();
   if (commits.has(sha)) {
     throw new Error("Recusado: referência privada " + brief(commits.get(sha)) + " com commit sem branch local ou referência remota. " +
-      "Crie uma branch com " + sha + " ou apague a referência se puder descartar o commit.");
+      "Crie uma branch com " + sha + (history.split("\n").includes(sha) ? "." : " ou apague a referência se puder descartar o commit."));
   }
   if (sha) {
     throw new Error("Recusado: commit de HEAD ou do reflog sem branch local ou referência remota.");
