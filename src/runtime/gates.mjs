@@ -548,7 +548,7 @@ function inspectWorktree(dir, allowed) {
     if (/^. 160000 /.test(entry)) submodules.add(path.join(dir, name));
     if (/^[a-zS] /.test(entry) && lstatSync(path.join(dir, name), { throwIfNoEntry: false })) blocked.push(name);
   }
-  inspectNestedRepositories(dir, submodules);
+  inspectNestedRepositories(dir, submodules, gitDir);
   const status = git(dir, ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all",
     "--ignored=matching", "--ignore-submodules=none"]).stdout;
   for (const entry of status.split("\0").filter(Boolean)) {

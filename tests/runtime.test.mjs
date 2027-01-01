@@ -1197,14 +1197,17 @@ test("p02: teto cheio, ignorados protegidos, regeneráveis com link e vaga liber
   assert.equal(check().worktree_count, 3);
 });
 
-function guardedRepo(t) {
+function guardedRepo(t, asModule = false) {
   const fixture = p02Fixture(t);
-  const { wt, root, clean, receiptOut } = fixture;
+  const { wt, root, clean, receiptOut, git, repo } = fixture;
   const dir = path.join(wt, "dist");
-  mkdirSync(dir);
-  const git = initGitRepo(dir);
-  git("update-ref", "refs/remotes/origin/main", "HEAD");
-  const metadata = path.join(dir, ".git");
+  if (asModule) {
+    git("-C", wt, "-c", "protocol.file.allow=always", "submodule", "add", "-f", repo, "dist");
+  } else {
+    mkdirSync(dir);
+    initGitRepo(dir)("update-ref", "refs/remotes/origin/main", "HEAD");
+  }
+  const metadata = git("-C", dir, "rev-parse", "--absolute-git-dir");
   const mark = path.join(root, "marca");
   writeFileSync(path.join(dir, "prova.cjs"), "require('node:fs').writeFileSync(" + JSON.stringify(mark) + ", 'executado')");
   writeFileSync(path.join(dir, ".gitattributes"), "README.md filter=prova\n");
@@ -1225,6 +1228,59 @@ function guardedRepo(t) {
   };
   return { ...fixture, dir, metadata, filter, refuse };
 }
+
+test("p02: mensagem de configuração omite subseção e valor", (t) => {
+  const { metadata, clean } = guardedRepo(t);
+  const file = path.join(metadata, "config");
+  const original = readFileSync(file, "utf8");
+  for (const [section, key] of [["url", "insteadOf"], ["http", "extraHeader"], ["credential", "helper"], ["includeIf", "path"]]) {
+    const subsection = section === "includeIf" ? "gitdir:~/reservado/" : "https://teste:reservado@example.invalid";
+    writeFileSync(file, original + `[${section} "${subsection}"]\n ${key} = omitido\n`);
+    for (const dryRun of [true, false]) assert.throws(() => clean({ dryRun }), (err) => {
+      assert.equal(err.code, "p02_nested_repository");
+      assert.ok(err.message.endsWith(` — ${section}.*.${key})`.toLowerCase()));
+      assert.doesNotMatch(err.message, /reservado|omitido|example|gitdir/i);
+      return true;
+    });
+  }
+});
+
+for (const kind of ["dependência", "módulo", "módulo com config.worktree"]) {
+  test("p02: confere gitlink antes do status da worktree com " + kind, (t) => {
+    const { wt, dir, metadata, filter, refuse, git } = guardedRepo(t, kind !== "dependência");
+    if (kind === "dependência") {
+      const sha = git("-C", dir, "rev-parse", "HEAD");
+      git("-C", wt, "update-index", "--add", "--cacheinfo", "160000," + sha + ",dist");
+    }
+    const config = kind.endsWith("config.worktree") ? "config.worktree" : "config";
+    appendFileSync(path.join(metadata, config), filter);
+    const original = childProcess.spawnSync;
+    let statuses = 0;
+    t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+    t.mock.method(childProcess, "spawnSync", (cmd, args, opts) => {
+      if (args[1] === wt && args.includes("status")) statuses++;
+      return original(cmd, args, opts);
+    });
+    syncBuiltinESMExports();
+    refuse(/configuração não aceita.*filter\.\*\.clean/);
+    assert.equal(statuses, 0);
+  });
+}
+
+test("p02: gitlink exige destino sob modules da própria worktree e sem junção", (t) => {
+  const { dir, metadata, refuse, repo, filter } = guardedRepo(t, true);
+  const target = path.join(repo, ".git", "modules", "dist");
+  mkdirSync(target, { recursive: true });
+  writeFileSync(path.join(target, "config"), filter);
+  const marker = path.join(dir, ".git");
+  rmSync(marker);
+  writeFileSync(marker, "gitdir: " + target + "\n");
+  refuse(/destino externo/);
+  const alias = path.join(path.dirname(metadata), "alias");
+  symlinkSync(target, alias, process.platform === "win32" ? "junction" : "dir");
+  writeFileSync(marker, "gitdir: " + alias + "\n");
+  refuse(/destino externo/);
+});
 
 for (const [name, config] of [
   ["filter.clean", '[filter "prova"]\n clean = node prova.cjs'],
@@ -1412,6 +1468,10 @@ test("p02: submódulo da própria worktree segue o status normal e ainda protege
   record.head_sha = git("-C", wt, "rev-parse", "HEAD");
   git("update-ref", "refs/remotes/origin/auxiliar", record.head_sha);
   assert.equal(clean({ dryRun: true }).ok, true);
+  const change = path.join(wt, "modulo", "local");
+  writeFileSync(change, "novo");
+  for (const dryRun of [true, false]) assert.throws(() => clean({ dryRun }), /alterações locais ou ignorados protegidos: modulo/);
+  rmSync(change);
   const dir = path.join(wt, "modulo", "dist");
   mkdirSync(dir);
   initGitRepo(dir);

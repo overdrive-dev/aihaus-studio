@@ -17,8 +17,9 @@ const TIMEOUT = "prazo esgotado. Reduza a árvore a conferir e repita a simulaç
 const PERMISSION = "sem permissão. Confira o proprietário e o acesso à pasta";
 const SUBMODULE = "repositório interno com submódulo. Preserve a pasta e revise o módulo separadamente";
 
-export function inspectNestedRepositories(root, submodules = new Set()) {
+export function inspectNestedRepositories(root, submodules = new Set(), worktreeGitDir) {
   const deadline = performance.now() + 30000;
+  const modulesDir = worktreeGitDir && path.join(worktreeGitDir, "modules");
   let current = root;
   function refuse(reason) {
     const relative = path.relative(root, current).split(path.sep).join("/") || ".";
@@ -63,16 +64,22 @@ export function inspectNestedRepositories(root, submodules = new Set()) {
     return result.stdout;
   }
 
+  function ownModule(dir, target) {
+    if (!modulesDir || !submodules.has(dir)) return false;
+    const rel = path.relative(modulesDir, target);
+    return rel && !path.isAbsolute(rel) && rel.split(path.sep)[0] !== "..";
+  }
+
   // Confira a grafia antes de consultar qualquer componente do destino.
-  function internal(base, name) {
+  function internal(base, name, allowModule = false) {
     if (!name || name.length > 4096 || /^(?:[\\/]{2}|~|%|[a-z]:(?![\\/]))|[\0\r\n]/i.test(name) ||
         (process.platform !== "win32" && /\\|^[a-z]:/i.test(name))) refuse(EXTERNAL);
     const parts = name.replace(/^(?:\.\.?(?:[\\/]|$))+/, "").split(/[\\/]/);
     if (parts.includes("..") || parts.some((part) => /[. ]$/.test(part))) refuse(EXTERNAL);
     const target = path.resolve(base, name);
-    const rel = path.relative(root, target);
+    let cursor = allowModule && ownModule(base, target) ? worktreeGitDir : root;
+    const rel = path.relative(cursor, target);
     if (path.isAbsolute(rel) || rel.split(path.sep)[0] === "..") refuse(EXTERNAL);
-    let cursor = root;
     for (const part of rel.split(path.sep)) {
       remaining();
       cursor = path.join(cursor, part);
@@ -98,7 +105,8 @@ export function inspectNestedRepositories(root, submodules = new Set()) {
     const values = run(root, ["config", "--file", "-", "--no-includes", "--null", "--list"], text + "\n");
     for (const row of values.split("\0").filter(Boolean)) {
       const [key, value, extra] = row.split("\n");
-      if (extra !== undefined || !CONFIG_KEYS.some((re) => re.test(key))) refuse(CONFIG + " — " + key);
+      if (extra !== undefined) refuse(CONFIG);
+      if (!CONFIG_KEYS.some((re) => re.test(key))) refuse(CONFIG + " — " + key.replace(/\..*\./s, ".*."));
       if (key === "core.worktree") {
         const target = internal(dir, value);
         if (worktree && path.relative(worktree, target)) refuse(CONFIG + " — " + key);
@@ -137,13 +145,19 @@ export function inspectNestedRepositories(root, submodules = new Set()) {
 
   const isBare = (names) => ["HEAD", "objects", "refs"].every((name) => names.has(name));
   function inspect(dir, marker) {
-    if (lstatSync(path.join(dir, ".gitmodules"), { throwIfNoEntry: false })) refuse(SUBMODULE);
     let gitDir = marker ? path.join(dir, marker) : dir;
     if (marker && !lstatSync(gitDir).isDirectory()) {
       const pointer = readLocal(gitDir);
       if (!pointer?.startsWith("gitdir: ")) refuse(INVALID);
-      gitDir = internal(dir, pointer.slice(8));
+      gitDir = internal(dir, pointer.slice(8), true);
+      if (ownModule(dir, gitDir)) {
+        if (readLocal(path.join(gitDir, "commondir")) !== null) refuse(EXTERNAL);
+        checkConfig(gitDir, "config", dir);
+        checkConfig(gitDir, "config.worktree", dir);
+        return;
+      }
     }
+    if (lstatSync(path.join(dir, ".gitmodules"), { throwIfNoEntry: false })) refuse(SUBMODULE);
     const common = readLocal(path.join(gitDir, "commondir"));
     const shared = common === null ? gitDir : internal(gitDir, common);
     if (!lstatSync(path.join(gitDir, "HEAD")).isFile() || !lstatSync(path.join(shared, "objects")).isDirectory() ||
@@ -193,7 +207,7 @@ export function inspectNestedRepositories(root, submodules = new Set()) {
 
   try {
     for (const { dir, names } of walk(root, false)) {
-      if (dir === root || submodules.has(dir)) continue;
+      if (dir === root) continue;
       for (const name of names) {
         if (name.toLowerCase() === ".git") inspect(dir, name);
       }
