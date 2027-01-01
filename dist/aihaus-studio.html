@@ -1114,8 +1114,12 @@ function sanitizeNoH2(text) {
 
 const outputEncoder = new TextEncoder();
 
+function fitsOutputPath(file) {
+  return typeof file === "string" && file.length <= 1024 && outputEncoder.encode(file).length <= 1024;
+}
+
 function validOutputPath(file) {
-  return typeof file === "string" && file.split("/").every((part) =>
+  return fitsOutputPath(file) && file.split("/").every((part) =>
     part && outputEncoder.encode(part).length <= 255 && !/^(?:\.git|git~\d+)$/i.test(part) &&
     !/[<>:"\\|?*\x00-\x1f]|[. ]$/.test(part) &&
     !/^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³]) *(?:\.|$)/i.test(part));
@@ -1125,6 +1129,10 @@ function conflictingOutputs(names) {
   const conflicts = new Set();
   const files = new Map();
   for (const [i, name] of names.entries()) {
+    if (!fitsOutputPath(name)) {
+      conflicts.add(i);
+      continue;
+    }
     const key = name.normalize("NFC").toLowerCase();
     if (files.has(key)) conflicts.add(files.get(key)).add(i);
     files.set(key, i);
