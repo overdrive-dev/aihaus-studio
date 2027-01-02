@@ -693,6 +693,9 @@ export async function main(argv) {
           if (err instanceof SyntaxError) throw new Error("JSON inválido na entrada --input.");
           throw err;
         }
+        if ((snapshot !== null || !watchdogFile) && (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot))) {
+          throw new Error("A entrada --input deve ser um objeto JSON.");
+        }
       }
       const res = runWatchdog({
         stateFile: watchdogFile || null,

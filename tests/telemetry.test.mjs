@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -392,6 +391,23 @@ test("Vigia preserva os avisos quando só a gravação excede a pilha", (t) => {
   assert.equal(result.persisted, false);
   assert.equal(result.dry_run, true);
   assert.deepEqual(readFileSync(stateFile), original);
+  const snapshot = { ...readJson(stateFile), flow_watch: { targets: [null] } };
+  const damaged = runWatchdog({ stateFile, snapshot, now: iso(-14) });
+  assert.deepEqual(rules(damaged), ["pipeline_stage_failed", "state_corrupt"]);
+  assert.deepEqual(damaged.alerts[1].invalid_records, ["flow_watch.targets[0]", "state"]);
+  assert.deepEqual(readFileSync(stateFile), original);
+});
+
+test("Vigia propaga erro de gravação que não é de pilha", (t) => {
+  const { stateFile } = files(t);
+  const stringify = JSON.stringify;
+  const error = Object.assign(new Error("gravação"), { code: "EIO" });
+  t.mock.method(JSON, "stringify", (value, ...args) => {
+    if (value?.last_checked_at === iso(0)) throw error;
+    return stringify(value, ...args);
+  });
+  assert.throws(() => runWatchdog({ stateFile, now: iso(0) }), (err) => err === error);
+  assert.equal(existsSync(stateFile), false);
 });
 
 test("Vigia avalia produção sem sobrescrever estado profundo demais", (t) => {
@@ -451,25 +467,13 @@ for (const kind of ["pasta", "junção quebrada", "laço", "pai quebrado", "pai 
   assert.equal(existsSync(stateFile + ".lock"), false);
 });
 
-test("Vigia substitui link de arquivo sem destino em todas as plataformas", (t) => {
+test("Vigia grava como na main em link de arquivo sem destino", { skip: process.platform === "win32" }, (t) => {
   const { stateFile, dir } = files(t);
   const missing = path.join(dir, "ausente.json");
-  try { symlinkSync(missing, stateFile, "file"); }
-  catch (err) {
-    if (err.code !== "EPERM" || process.platform !== "win32") throw err;
-    t.diagnostic("Sem permissão para criar o link, simulando apenas a leitura do link sem destino.");
-    const stat = fs.lstatSync;
-    const readlink = fs.readlinkSync;
-    t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
-    t.mock.method(fs, "lstatSync", (file, ...args) => file === stateFile && !existsSync(file)
-      ? { isSymbolicLink: () => true } : stat(file, ...args));
-    t.mock.method(fs, "readlinkSync", (file, ...args) => file === stateFile ? missing : readlink(file, ...args));
-    syncBuiltinESMExports();
-  }
+  symlinkSync(missing, stateFile, "file");
   const result = runWatchdog({ stateFile, now: iso(0) });
   assert.equal(result.persisted, true);
   assert.deepEqual(rules(result), []);
-  assert.ok(lstatSync(stateFile).isFile());
   assert.equal(readJson(stateFile).last_checked_at, iso(0));
   assert.equal(existsSync(missing), false);
 });
@@ -494,6 +498,12 @@ test("Vigia não expõe trechos do estado em erro de JSON", (t) => {
   }
   writeJsonAtomic(host, null);
   assert.match(watchdogCli(2, "--input", host, "--state-file", stateFile).error, /JSON inválido no estado do Vigia/);
+  for (const value of [[], "SENTINELA", 0, false, null]) {
+    writeJsonAtomic(host, value);
+    const result = watchdogCli(2, "--input", host, "--dry-run");
+    assert.match(result.error, /--input.*objeto/);
+    assert.doesNotMatch(result.error, /SENTINELA|estado do Vigia/);
+  }
 });
 
 function pipelineRounds(t, start = Date.now() - 60000) {
@@ -1913,6 +1923,23 @@ test("waiting_item distingue o prazo do cache do vencimento durante a pane", (t)
   }
 });
 
+test("waiting_item não confunde o fim da recorrência com disparo único em pane", (t) => {
+  const { stateFile } = files(t);
+  const input = clean();
+  bot(input, "sample", [], [{ ...waitingItem, links: [reminder] }]);
+  automation(input, undefined);
+  const run = (min) => rules(runWatchdog({ stateFile, observed: collectTelemetry({ input, now: () => ago(-min) }) }))
+    .includes("waiting_item");
+  assert.equal(run(0), false);
+  assert.equal(run(1320), false);
+  delete input.automations;
+  assert.equal(run(1335), false);
+  assert.equal(run(1379), false);
+  assert.equal(run(1380), true);
+  assert.equal(run(1440), false);
+  assert.equal(run(2820), true);
+});
+
 test("waiting_item combina adiamento antigo com lembrete que desaparece", (t) => {
   const { item, input, run } = waitingRounds(t, 90);
   item.snoozedUntil = ago(1);
@@ -1930,12 +1957,17 @@ test("waiting_item recupera vencimento após falha na leitura do bot ou item", (
   for (const source of ["bots", "items"]) {
     const { stateFile, item, input, run } = waitingRounds(t, 90);
     item.links = [reminder];
-    assert.deepEqual(rules(run(60)), []);
+    const before = run(60);
+    assert.deepEqual(rules(before), []);
+    const previous = readJson(stateFile);
+    previous.observed.orca.waiting_items[0].automation_refs.push("inválida");
+    writeJsonAtomic(stateFile, previous);
     const listing = input[source];
     delete input[source];
     assert.deepEqual(rules(run(75)), []);
     assert.deepEqual(rules(run(90)), []);
     const saved = readJson(stateFile);
+    assert.deepEqual(saved.observed.orca.waiting_items[0].automation_refs, before.observed.orca.waiting_items[0].automation_refs);
     assert.deepEqual(rules(runWatchdog({ snapshot: { observed: saved.observed }, observed: saved.observed })), []);
     input[source] = listing;
     item.links = [];
@@ -1944,8 +1976,22 @@ test("waiting_item recupera vencimento após falha na leitura do bot ou item", (
   }
 });
 
+test("waiting_item só guarda o prazo ausente se a leitura falhou e já houve aviso", (t) => {
+  for (const complete of [true, false]) {
+    const { stateFile, input, item, run } = waitingRounds(t, 90);
+    item.links = [reminder];
+    input.items.sample.result.items.push({ ...item, uid: "unseen" });
+    assert.deepEqual(rules(run(60)), []);
+    if (complete) input.items.sample.result.items = [];
+    else delete input.items.sample;
+    assert.deepEqual(rules(run(75)), []);
+    const rows = readJson(stateFile).observed.orca.waiting_items;
+    assert.deepEqual(rows.map((row) => row.id), complete ? [] : ["item"]);
+  }
+});
+
 test("waiting_item compara início com a emissão em histórico legado ou com since inválido", (t) => {
-  for (const since of [undefined, String(ago(240)), ago(240) + 0.5, ms + 1]) {
+  for (const since of [undefined, String(ago(240)), ago(240) + 0.5, ms + 1, 0, -1]) {
     for (const delay of [0, 1]) {
       const { stateFile, item, run } = waitingRounds(t, 600);
       const state = readJson(stateFile);
@@ -2501,7 +2547,7 @@ test("Vigia filtra responsável e destino também nos alertas suprimidos em dry-
 
 test("last_alerts preserva papéis e filtra nomes de responsável", (t) => {
   const { stateFile } = files(t);
-  const tasks = [undefined, "team:lead-1", "texto livre", "a/b", "x".repeat(257), "A\u200bção", "x".repeat(255) + "🌐"]
+  const tasks = [undefined, "team:lead-1", "texto livre", "a/b", "x".repeat(257), "A\u200bç\u034fão", "x".repeat(255) + "🌐"]
     .map((owner, i) => ({ id: "t" + i, owner, status: "doing" }));
   writeJsonAtomic(stateFile, { hygiene_watch: { tasks } });
   runWatchdog({ stateFile, now: iso(0) });

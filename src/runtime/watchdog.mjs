@@ -3,7 +3,7 @@
  * In dry-run mode, evaluates strictly read-only without persisting changes.
  */
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readlinkSync, renameSync, statSync, statfsSync } from "node:fs";
+import { lstatSync, mkdirSync, renameSync, statSync, statfsSync } from "node:fs";
 import { readJson, withFileLock, writeJsonAtomic } from "./state-file.mjs";
 import path from "node:path";
 import { validateAutonomyConfig } from "./autonomy-policy.mjs";
@@ -516,7 +516,7 @@ function checkedState(data, invalid, now, observed) {
       }
       const saved = fields(entry, keys);
       if (key === "alert_history" && name.startsWith("waiting_item/") && Number.isSafeInteger(entry.since) &&
-          entry.since <= Date.parse(entry.emitted_at)) saved.since = entry.since;
+          entry.since > 0 && entry.since <= Date.parse(entry.emitted_at)) saved.since = entry.since;
       if (saved.count != null && (!Number.isSafeInteger(saved.count) || saved.count < 0)) {
         invalid(key, "entry");
         if (!name.startsWith(pipelineKey(""))) continue;
@@ -750,15 +750,16 @@ function observedAlerts(observed, previous, now, invalid, idleHistory, recurring
     const prior = cached.get(key);
     // O Orca pode retirar o disparo único da lista antes da leitura seguinte.
     if (prior?.wakes_at <= now) item.wakes_at = Math.max(item.wakes_at ?? 0, prior.wakes_at);
-    const scheduled = item.wakes_at > now && (observed !== previous || automations?.status === "ok");
+    const fresh = observed !== previous || automations?.status === "ok";
+    const scheduled = fresh && item.wakes_at > now;
     if (automations?.status !== "ok" && prior && Array.isArray(item.automation_refs) && item.automation_refs.length &&
         (prior.automation_refs === undefined || (Array.isArray(prior.automation_refs) && prior.automation_refs.length &&
           prior.automation_refs.every((ref) => fingerprintOf(ref) && item.automation_refs.includes(ref))))) {
-      const until = Math.max(prior.wakes_at ?? 0, prior.recurring && Number.isSafeInteger(recurring[key]) ? recurring[key] + dayMs : 0);
       // Uma hora limita o adiamento, mas não muda a data real do disparo.
-      if (until > now) item.wakes_at = Math.max(item.wakes_at ?? 0, until);
+      if (prior.wakes_at > now) item.wakes_at = Math.max(item.wakes_at ?? 0, prior.wakes_at);
+      if (reuse && prior.recurring && Number.isSafeInteger(recurring[key]) && now - recurring[key] < dayMs) item.recurring = true;
     }
-    if (item.recurring) {
+    if (item.recurring && (fresh || reuse)) {
       // nextRunAt avança a cada disparo e não pode renovar a janela.
       if (!Number.isSafeInteger(recurring[key]) || recurring[key] > now + 60000) recurring[key] = now;
       if (now - recurring[key] < 86400000) continue;
@@ -882,9 +883,8 @@ function unavailableState(file) {
   try {
     const info = statSync(file, { throwIfNoEntry: false });
     if (info) return info.isDirectory();
-    // No Windows a junção aponta para uma pasta. A troca atômica substitui o link de arquivo.
-    if (process.platform === "win32" && lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() &&
-        readlinkSync(file).endsWith("\\")) return true;
+    // No POSIX a troca atômica pode substituir um link de arquivo sem destino.
+    if (process.platform === "win32" && lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) return true;
     for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
       const parent = statSync(dir, { throwIfNoEntry: false });
       if (parent) return !parent.isDirectory();
