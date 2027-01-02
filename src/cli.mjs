@@ -686,7 +686,14 @@ export async function main(argv) {
         print(res);
         return res.ok ? 0 : 3;
       }
-      const snapshot = flags.input ? readGraph(flags.input) : null;
+      let snapshot = null;
+      if (flags.input) {
+        try { snapshot = readGraph(flags.input); }
+        catch (err) {
+          if (err instanceof SyntaxError) throw new Error("JSON inválido na entrada --input.");
+          throw err;
+        }
+      }
       const res = runWatchdog({
         stateFile: watchdogFile || null,
         snapshot: profileConflict ? {} : snapshot, observed, profile, profileError, stateConflict,
@@ -868,7 +875,7 @@ export async function main(argv) {
     return 2;
   } catch (err) {
     if (cmd === "watchdog" && err instanceof SyntaxError) {
-      print({ ok: false, error: flags.input ? "JSON inválido na entrada --input." : "JSON inválido no estado do Vigia." });
+      print({ ok: false, error: "JSON inválido no estado do Vigia." });
       return 2;
     }
     if (cmd === "p02" && err.code === "p02_nested_repository") {

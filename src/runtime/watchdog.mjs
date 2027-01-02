@@ -3,7 +3,7 @@
  * In dry-run mode, evaluates strictly read-only without persisting changes.
  */
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, renameSync, statSync, statfsSync } from "node:fs";
+import { lstatSync, mkdirSync, readlinkSync, renameSync, statSync, statfsSync } from "node:fs";
 import { readJson, withFileLock, writeJsonAtomic } from "./state-file.mjs";
 import path from "node:path";
 import { validateAutonomyConfig } from "./autonomy-policy.mjs";
@@ -515,7 +515,8 @@ function checkedState(data, invalid, now, observed) {
         continue;
       }
       const saved = fields(entry, keys);
-      if (key === "alert_history" && name.startsWith("waiting_item/") && Number.isSafeInteger(entry.since)) saved.since = entry.since;
+      if (key === "alert_history" && name.startsWith("waiting_item/") && Number.isSafeInteger(entry.since) &&
+          entry.since <= Date.parse(entry.emitted_at)) saved.since = entry.since;
       if (saved.count != null && (!Number.isSafeInteger(saved.count) || saved.count < 0)) {
         invalid(key, "entry");
         if (!name.startsWith(pipelineKey(""))) continue;
@@ -748,19 +749,21 @@ function observedAlerts(observed, previous, now, invalid, idleHistory, recurring
     const key = itemKey(item.bot, item.id);
     const prior = cached.get(key);
     // O Orca pode retirar o disparo único da lista antes da leitura seguinte.
-    if (item.wakes_at == null && prior?.wakes_at <= now) item.wakes_at = prior.wakes_at;
-    if (reuse && prior && Array.isArray(item.automation_refs) && item.automation_refs.length &&
+    if (prior?.wakes_at <= now) item.wakes_at = Math.max(item.wakes_at ?? 0, prior.wakes_at);
+    const scheduled = item.wakes_at > now && (observed !== previous || automations?.status === "ok");
+    if (automations?.status !== "ok" && prior && Array.isArray(item.automation_refs) && item.automation_refs.length &&
         (prior.automation_refs === undefined || (Array.isArray(prior.automation_refs) && prior.automation_refs.length &&
           prior.automation_refs.every((ref) => fingerprintOf(ref) && item.automation_refs.includes(ref))))) {
       const until = Math.max(prior.wakes_at ?? 0, prior.recurring && Number.isSafeInteger(recurring[key]) ? recurring[key] + dayMs : 0);
-      if (until > now) item.wakes_at = Math.max(item.wakes_at ?? 0, Math.min(until, expires));
+      // Uma hora limita o adiamento, mas não muda a data real do disparo.
+      if (until > now) item.wakes_at = Math.max(item.wakes_at ?? 0, until);
     }
     if (item.recurring) {
       // nextRunAt avança a cada disparo e não pode renovar a janela.
       if (!Number.isSafeInteger(recurring[key]) || recurring[key] > now + 60000) recurring[key] = now;
       if (now - recurring[key] < 86400000) continue;
     }
-    if (item.wakes_at > now) continue;
+    if (item.since == null || scheduled || (reuse && item.wakes_at > now)) continue;
     if (now - item.since >= limits.waiting_item_hours * 3600000) alert("waiting_item", item.id, { bot: item.bot, since: item.since }, [item.bot]);
   }
   for (const c of orca.decision_candidates ?? []) {
@@ -795,7 +798,8 @@ const dailyDocker = (key) => key.startsWith("collector_degraded/docker/") || key
 const cleanText = (value) => value.replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, "");
 
 function filterAlert(a) {
-  if (typeof a.owner === "string") a.owner = cleanText(a.owner).replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "").slice(0, 256);
+  if (typeof a.owner === "string") a.owner = cleanText(a.owner).replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
+    .slice(0, 256).replace(/[\uD800-\uDBFF]$/, "");
   else delete a.owner;
   if (a.rule_id === "invalid_profile") a.target_id = profileField(a.target_id);
   else if (a.rule_id === "pipeline_stage_failed") a.target_id = pipelineLabel(a.target_id);
@@ -878,8 +882,9 @@ function unavailableState(file) {
   try {
     const info = statSync(file, { throwIfNoEntry: false });
     if (info) return info.isDirectory();
-    // A troca atômica substituiria o próprio link sem destino no POSIX.
-    if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) return true;
+    // No Windows a junção aponta para uma pasta. A troca atômica substitui o link de arquivo.
+    if (process.platform === "win32" && lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() &&
+        readlinkSync(file).endsWith("\\")) return true;
     for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
       const parent = statSync(dir, { throwIfNoEntry: false });
       if (parent) return !parent.isDirectory();
@@ -954,10 +959,11 @@ export function runWatchdog({
         ...(projectsKnown && { recipients: ["PM Global", "PO", "Scrum Master"] }),
         owner: "PM Global", autonomy_action: "notify_pm_global", fingerprint: sha256(["invalid_profile", field, [code]]) });
     }
-    if (corrupt) rawAlerts.push({ domain: "watchdog", rule_id: "state_corrupt", target_id: "watchdog",
+    const corruptionAlert = () => ({ domain: "watchdog", rule_id: "state_corrupt", target_id: "watchdog",
       ...(directory && { code: "state_is_directory" }),
       ...(invalidCount && { invalid_records: invalidRecords, count: invalidCount }),
       autonomy_action: "notify_po_sm", fingerprint: sha256(["state_corrupt", directory, [...corruption].sort()]) });
+    if (corrupt) rawAlerts.push(corruptionAlert());
 
     const alerts = [];
     const suppressed = [];
@@ -1024,8 +1030,8 @@ export function runWatchdog({
       const scheduled = new Set();
       if (observed) {
         const { sources, orca } = observed;
-        const complete = sources.items?.status === "ok" && sources.items.consulted !== false &&
-          sources.bots?.status === "ok" && (!sources.automations || sources.automations.status === "ok" || sources.automations.consulted === false);
+        const itemsComplete = sources.items?.status === "ok" && sources.items.consulted !== false && sources.bots?.status === "ok";
+        const complete = itemsComplete && (!sources.automations || sources.automations.status === "ok" || sources.automations.consulted === false);
         const active = new Set();
         for (const item of orca.waiting_items ?? []) {
           const key = itemKey(item.bot, item.id);
@@ -1044,13 +1050,35 @@ export function runWatchdog({
         }
         data.idle_worktree_history = idleHistory;
         data.observed = observed;
+        if (!itemsComplete && Array.isArray(state.observed?.orca?.waiting_items)) {
+          // Guarde o prazo sem repetir a atividade antiga como se fosse uma leitura atual.
+          const rows = orca.waiting_items ?? [];
+          const seen = new Set(rows.map((item) => waitingKey(item.id, item.bot)));
+          const missing = state.observed.orca.waiting_items.filter((row) => {
+            if (!identifier(row?.id) || !identifier(row.bot) || !Number.isSafeInteger(row.wakes_at)) return false;
+            const key = waitingKey(row.id, row.bot);
+            return !seen.has(key) && row.wakes_at > Date.parse(nextHistory[key]?.emitted_at);
+          }).map(({ id, bot, wakes_at, automation_refs }) => ({ id, bot, wakes_at,
+            ...(Array.isArray(automation_refs) && { automation_refs: automation_refs.filter(fingerprintOf) }) }));
+          if (missing.length) data.observed = { ...observed, orca: { ...orca, waiting_items: [...rows, ...missing] } };
+        }
         const sample = compact(observed);
         const keys = Object.keys(sample);
         data.observed_history = [...(state.observed_history ?? []).slice(-95).map((row) => fields(row, keys)), sample];
       }
       const last_alerts = recentAlerts(state, alerts, nowMs, checked_at, productionRoute, scheduled);
-      writeJsonAtomic(absState, { ...data, last_alerts, alert_history: nextHistory, capacity_alert_history: capRes.nextHistory,
-        last_checked_at: checked_at });
+      try {
+        writeJsonAtomic(absState, { ...data, last_alerts, alert_history: nextHistory, capacity_alert_history: capRes.nextHistory,
+          last_checked_at: checked_at });
+      } catch (err) {
+        if (!(err instanceof RangeError)) throw err;
+        persist = false;
+        dryRun = true;
+        invalid("state", "depth");
+        const existing = alerts.find((a) => a.rule_id === "state_corrupt");
+        if (existing) Object.assign(existing, corruptionAlert());
+        else alerts.push(corruptionAlert());
+      }
     }
     const degraded = observed && Object.entries(observed.sources).some(([name, s]) =>
       s.consulted !== false && sourceDegraded(name, s));
