@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { brief, inspectNestedRepositories } from "./nested-repositories.mjs";
-import { LEVEL_RANK } from "./diff-check.mjs";
+import { hasAssumeUnchanged, LEVEL_RANK } from "./diff-check.mjs";
 import { localOwner, pidAlive, readJson, withFileLock, writeJsonAtomic } from "./state-file.mjs";
 
 const SHA40_RE = /^[0-9a-f]{40}$/i;
@@ -39,10 +39,15 @@ function git(repo, args, opts = {}) {
 
 function actorId(value) {
   if (typeof value !== "string") return "";
+  // A junção entre letras persas ou após o virama hindi não distingue autores.
+  const name = value.replace(/(?<=[\p{L}&&\p{Script=Arabic}]\p{M}*)\u200c(?=[\p{L}&&\p{Script=Arabic}])/gv, "")
+    .replace(/(?<=[\p{L}&&\p{Script=Devanagari}]\u094d)[\u200c\u200d](?=[\p{L}&&\p{Script=Devanagari}])/gv, "");
   // Sequências de emoji válidas podem conter seletores e caracteres de junção.
-  if (/(?! )[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/u.test(value.replace(/\p{RGI_Emoji}/gv, ""))) return "";
-  return value.trim().replace(/ +/g, " ").toLowerCase().normalize("NFC");
+  if (/(?! )[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u{1d159}]/u.test(name.replace(/\p{RGI_Emoji}/gv, ""))) return "";
+  return name.replace(/\ufe0f/g, "").trim().replace(/ +/g, " ").toLowerCase().normalize("NFC");
 }
+
+const verdictText = (value) => typeof value === "string" ? brief(value) : null;
 
 export function verifyGate({
   repo = null,
@@ -67,8 +72,8 @@ export function verifyGate({
       violations.push({ code: "head_mismatch", head, expected: expectedSha, message: "Confira o candidato em HEAD e atualize expectedSha." });
     }
     const dirty = git(path.resolve(repo), ["--no-replace-objects", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]).stdout.trim();
-    if (dirty.length > 0) {
-      violations.push({ code: "dirty_worktree", message: "Resolva as alterações locais e confira o SHA com a árvore limpa." });
+    if (dirty.length > 0 || hasAssumeUnchanged(path.resolve(repo))) {
+      violations.push({ code: "dirty_worktree", message: "Resolva as alterações locais, remova assume-unchanged e confira o SHA com a árvore limpa." });
     }
   }
 
@@ -104,7 +109,7 @@ export function verifyGate({
   for (const v of Array.isArray(verdicts) ? verdicts : []) {
     const role = v?.role;
     if (!roles.includes(role) || !["pass", "pass_with_notes", "fail"].includes(v.verdict)) {
-      violations.push({ code: "invalid_verdict", role, message: "Informe o papel (reviewer, qa ou cybersec) e o veredito pass, pass_with_notes ou fail." });
+      violations.push({ code: "invalid_verdict", role: verdictText(role), message: "Informe o papel (reviewer, qa ou cybersec) e o veredito pass, pass_with_notes ou fail." });
       continue;
     }
     if (byRole.has(role)) {
@@ -112,12 +117,12 @@ export function verifyGate({
       continue;
     }
     if (!matchesSha(v.sha)) {
-      violations.push({ code: "verdict_sha_mismatch", role, sha: v.sha, message: `Obtenha parecer de ${role} no SHA completo do candidato.` });
+      violations.push({ code: "verdict_sha_mismatch", role, sha: verdictText(v.sha), message: `Obtenha parecer de ${role} no SHA completo do candidato.` });
       continue;
     }
     const actor = actorId(v.actor);
     if (!actor || seenActors.has(actor)) {
-      violations.push({ code: "review_not_independent", role, actor: typeof v.actor === "string" ? brief(v.actor) : null,
+      violations.push({ code: "review_not_independent", role, actor: verdictText(v.actor),
         message: `Identifique um autor de ${role} distinto do Dev e dos demais revisores, sem caracteres invisíveis ou de controle.` });
       continue;
     }
@@ -177,6 +182,7 @@ export function verifyGate({
     expected_sha: expectedSha,
     base_sha: baseSha ?? null,
     waiver_applied: waiverApplied,
+    warnings: diffReport && !Array.isArray(diffReport.config_sensitive_paths) ? ["missing_config"] : [],
     violations,
     notes,
     model_calls: 0,
