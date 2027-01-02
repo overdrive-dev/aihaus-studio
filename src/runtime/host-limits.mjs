@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { preferenceMs, refreshPreference, refreshReservations, sharedReserveMs, testQueue, withQueueState } from "./gates.mjs";
+import { clockSkewMs, preferenceMs, refreshPreference, refreshReservations, sharedReserveMs, testQueue, withQueueState } from "./gates.mjs";
 import { checkResources, ramThresholds, recheckHolds, refreshHolds, trackRam } from "./holds.mjs";
 import { readJson } from "./state-file.mjs";
 import { checkWorktreeCapacity } from "./watchdog.mjs";
@@ -93,14 +93,15 @@ export async function measureHost(options) {
     const wait = withQueueState(options, (state, now) => {
       refreshHolds(state, now);
       state.samples = (state.samples ?? []).filter((s) => s.at <= now);
+      if (!freshReading(current, now)) return 0;
+      for (const h of state.holds ?? []) {
+        if (h.status === "active" && h.resource?.metric === "ram") trackRam(h, limits, current, state.samples);
+      }
       const lastCpu = state.samples.findLast((s) => s.cpu);
       if (lastCpu && current.cpu && current.at - lastCpu.at >= 1000 &&
           (current.at - lastCpu.at > 180_000 || cpuDelta(lastCpu, current) === null)) state.samples = [];
       const held = state.holds?.some((h) => h.status === "active" && h.reason === "capacity_high");
       const usage = hostUsage(state.samples, current, limits, held);
-      for (const h of state.holds ?? []) {
-        if (h.status === "active" && h.resource?.metric === "ram") trackRam(h, limits, current, state.samples);
-      }
       recordSample(state.samples, current);
       state.samples = state.samples.slice(-20);
       const type = options.seq === undefined ? "worker" :
@@ -146,6 +147,10 @@ function testHasPreference(state, now, limits, running) {
   return true;
 }
 
+function freshReading(current, now) {
+  return Number.isFinite(current.at) && current.at <= now && now - current.at <= clockSkewMs;
+}
+
 function testRam(job, current, limits, reviewer) {
   if (!job.small) {
     if (reviewer || job.reserve) return 0;
@@ -160,23 +165,29 @@ function testRam(job, current, limits, reviewer) {
   return 100 * mb * 1024 ** 2 / total;
 }
 
-export function admitHost(state, now, { limits, current, resources, kind = "heavy", reserve: request, small = false, working, recheck, repo, createCapacity }) {
+export function admitHost(state, now, { limits, current, resources, kind = "heavy", reserve: request, small = false, memoryMb, working, recheck, repo, createCapacity }) {
   refreshReservations(state, now);
   const running = state.jobs.filter((j) => j.lane === "heavy" && j.status === "running");
   const workers = state.workers ?? [];
   const counts = { heavy: running.length, worker: workers.length };
   const held = state.holds?.some((h) => h.status === "active" && h.reason === "capacity_high");
   const usage = hostUsage(state.samples ?? [], current, limits, held);
-  const holds = recheckHolds(state, now, { limits, usage, counts, resources, working, createCapacity });
   const { cpu, ram } = usage;
   const capacity = cpu === null || ram === null ? "unmeasured" : "open";
   const info = { high_baseline: !workers.length && !running.length && ram > limits.ram_budget.worktrees,
     cpu_percent: cpu, ram_percent: ram, cpu_window_seconds: usage.elapsed / 1000, capacity };
-  if (recheck) return { ...info, capacity: holds.some((h) => h.status === "active") ? "held" : capacity, holds };
   const deny = (reason, extra) => ({
     ...info, ok: false, status: "hold", reason, capacity: capacity === "open" ? "held" : capacity,
     action: "Aguarde e repita a guarda antes de iniciar.", ...extra,
   });
+  const duringTest = kind === "worker" && running.length > 0;
+  if (!freshReading(current, now)) {
+    if (recheck) return { ...info, capacity: "unmeasured", holds: state.holds ?? [] };
+    if (duringTest && current.at < state.last_reviewer_end) return deny("reviewer_reserved");
+    return deny("ram_unavailable", { metric: "ram" });
+  }
+  const holds = recheckHolds(state, now, { limits, usage, counts, resources, working, createCapacity });
+  if (recheck) return { ...info, capacity: holds.some((h) => h.status === "active") ? "held" : capacity, holds };
   const type = small ? "small" : kind;
   const active = holds.filter((h) => h.status === "active" && ["all", kind].includes(h.scope) &&
     (!h.ram_since || Object.hasOwn(h.ram_since, type)) &&
@@ -186,14 +197,23 @@ export function admitHost(state, now, { limits, current, resources, kind = "heav
     { id: blocking.id, hold_reason: blocking.reason, metric: blocking.resource.metric });
   if (!Number.isFinite(ram)) return deny("ram_unavailable", { metric: "ram" });
   const reviewer = kind === "worker" && request === "reviewer";
-  const duringTest = kind === "worker" && running.length > 0;
   if (kind === "worker") {
     if (duringTest && !request) return deny("test_running");
     if (testHasPreference(state, now, limits, running.length)) return deny("test_waiting");
+    if (duringTest && workers.length === 1 && workers[0].kind !== request) {
+      running[0].next_turn = { kind: request, end: Date.parse(workers[0].expires_at) };
+    }
   }
   const max = kind === "heavy" ? limits.max_heavy_tests : limits.max_workers;
   if (max !== null && counts[kind] >= max) return deny("count_limit");
   if (duringTest && (workers.length || current.at < state.last_reviewer_end)) return deny("reviewer_reserved");
+  if (duringTest) {
+    const turn = running[0].next_turn;
+    const grace = turn?.kind === "reviewer" ? 120_000 : 60_000;
+    if (turn && turn.end === state.last_reviewer_end && now < turn.end + grace &&
+        turn.kind !== request && ["worker", "reviewer"].includes(turn.kind)) return deny("reviewer_reserved");
+    delete running[0].next_turn;
+  }
   if (capacity === "unmeasured" && running.length + workers.length) return deny("unmeasured_serial");
   const recent = [...running, ...workers].map((j) => j.reserve).filter(Boolean);
   const reserved = (key) => recent.reduce((sum, r) => sum + r[key], 0);
@@ -210,9 +230,16 @@ export function admitHost(state, now, { limits, current, resources, kind = "heav
         holds.some((h) => h.status === "active" && h.ram_since?.heavy != null)) return deny("capacity_high", { metric: "ram" });
   }
   if (projected >= ramThresholds(limits)[type]) return deny("capacity_high", { metric: "ram" });
+  if (small) {
+    const declared = testRam({ small, memory_mb: memoryMb }, current, limits);
+    if (!Number.isFinite(declared)) return deny("ram_unavailable", { metric: "ram" });
+    const projected_ram_percent = projected + declared;
+    if (projected_ram_percent > limits.abort_ram_percent) return deny("ram_reservation", { metric: "ram", projected_ram_percent });
+  }
   const duration = reviewer || duringTest ? sharedReserveMs : (limits.cpu_window_seconds + 30) * 1000;
   const expires_at = new Date(now + duration).toISOString();
   const reserve = { ...cost, expires_at };
+  if (kind === "heavy") info.fitsSmall = (job) => projected + testRam(job, current, limits) <= limits.abort_ram_percent;
   if (small) info.heavy_blocked = projected >= limits.max_ram_percent ||
     holds.some((h) => h.status === "active" && h.ram_since && Object.hasOwn(h.ram_since, "heavy"));
   return { ...info, ok: true, status: "clean", reserve };
@@ -239,7 +266,7 @@ export async function checkHostCapacity(options) {
   if (!recheck && !disk.ok) return disk;
   const kind = seq === undefined ? "worker" : "heavy";
   const admit = (state, ms, job) => ms > deadline ? timeout(state) :
-    admitHost(state, ms, { ...options, current, resources, kind, small: job?.small });
+    admitHost(state, ms, { ...options, current, resources, kind, small: job?.small, memoryMb: job?.memory_mb });
   if (seq !== undefined) {
     return testQueue({ ...options, operation: "claim", input: { lane: "heavy", seq }, admit });
   }
