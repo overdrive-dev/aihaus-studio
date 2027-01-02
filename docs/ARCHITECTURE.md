@@ -10,7 +10,7 @@ Os níveis L0 a L4 organizam a leitura. As camadas C1 a C4 indicam a quem a regr
 - **L1** é o `CONTEXT.md`. Siga a rota do papel ou da tarefa.
 - **L2** é o contrato de até 500 tokens. Descreva entradas, ações e saídas.
 - **L3** traz o detalhe sob demanda. Para um guia com várias etapas, use arquivos numerados e abra um por vez, em ordem.
-- **L4** guarda estado e recibos em disco, na área privada do projeto, fora do repositório público. Ao terminar uma etapa, grave o resultado parcial, a evidência e o próximo passo. Assim outra pessoa pode conferir o trabalho e retomá-lo.
+- **L4** guarda estado e recibos em disco, na área privada do projeto. Não os grave em nenhum repositório. Ao terminar uma etapa, grave o resultado parcial, a evidência e o próximo passo. Assim outra pessoa pode conferir o trabalho e retomá-lo.
 
 Em instruções novas, aponte só para o próximo nível. O índice também oferece acesso direto a políticas L3. Há referências entre contratos ou entre políticas. O compilador gera instruções, e quem executa a tarefa grava L4.
 
@@ -27,7 +27,7 @@ core/
   governance/etapas-revisao-02.md
 ```
 
-Em L4, guarde `revisao/01.md` e `revisao/02.md` na mesma área privada da execução.
+Em L4, guarde `revisao/<id>/01.md` e `revisao/<id>/02.md` na pasta privada de cada revisão.
 
 ## As 4 camadas
 

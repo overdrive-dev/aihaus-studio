@@ -99,9 +99,8 @@ Na diária, confira falhas, ociosidade, holds vencidos e possíveis decisões em
 
 O PO aciona `core/workflows/test-suite-hygiene.md` sob demanda, sobretudo no perfil Complexo. O Otimizador só sugere a revisão ao PO se a leitura que já faz mostrar um destes sinais.
 
-- O `optimizer-report` mostra `calibration.queue_wait_p95_min` acima de 30 minutos com pelo menos 48 amostras. A ficha do projeto pode ajustar o teto em texto.
-- Nos logs, o mesmo teste falha e volta a passar sem mudança de código pelo menos 3 vezes em 7 dias.
-- Há evidência de testes obsoletos.
+- `calibration.queue_wait_p95_min` do `optimizer-report` acima do teto com pelo menos 48 amostras (`calibration.samples`). Padrão de 30 minutos, ajustável em texto na ficha do projeto. O p95 é do host inteiro. Antes de sugerir, confirme que a espera é do projeto.
+- Os workers registraram em L4 ou no `worker_done` testes obsoletos ou o mesmo teste falhando e passando sem mudança de código pelo menos 3 vezes em 7 dias. O `optimizer-report` não mede esses dois sinais.
 
 O PO abre uma revisão por projeto de cada vez. Só então o Tech Lead lê as etapas indicadas no guia e trabalha em modo somente leitura, com logs e medições existentes. Se indispensável, mede a suíte uma vez pela fila `heavy-run`. O PO prioriza os achados e abre um card por correção com Dev e revisão. Preserve a cobertura, compare as mesmas métricas antes e depois e reverta se não houver ganho comprovado.
 
