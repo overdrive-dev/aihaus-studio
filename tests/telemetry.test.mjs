@@ -260,6 +260,19 @@ test("Vigia preserva sinais independentes dos contadores de fluxo e capacidade",
   }
 });
 
+test("Vigia avisa após 3 min de vaga livre e amplia o intervalo após o terceiro aviso", (t) => {
+  const { stateFile } = files(t);
+  writeJsonAtomic(stateFile, { capacity_watch: { pools: [{ pool_id: "x", queue_size: 1, free_since: iso(0) }] } });
+  const run = (min) => runWatchdog({ stateFile, now: iso(-min) });
+  for (const [min, count, interval] of [[3, 1, 10], [13, 2, 10], [23, 3, 10], [53, 4, 30]]) {
+    assert.deepEqual(rules(run(min - 1 / 60)), []);
+    const result = run(min);
+    assert.deepEqual(rules(result), ["free_slot_replenishment"]);
+    assert.equal(result.alerts[0].consecutive_count, count);
+    assert.equal(result.alerts[0].cooldown_minutes, interval);
+  }
+});
+
 test("Vigia isola contador salvo inválido e não copia texto em consecutive_count", (t) => {
   const { stateFile } = files(t);
   const pools = [{ pool_id: "x", queue_size: 1, free_since: iso(5) }];
@@ -728,15 +741,18 @@ test("Vigia separa ambientes, etapas e execuções simultâneas e confirma por i
 });
 
 test("Vigia descarta só o recibo malformado e preserva o prazo original entre execuções", (t) => {
-  const { run, stateFile } = pipelineRounds(t);
+  const { run, stateFile } = pipelineRounds(t, ms);
   const first = run(0, deployment);
   const state = readJson(stateFile);
   const [entry] = Object.values(state.capacity_alert_history);
-  entry.acknowledgement = { by: "pm_global", at: first.checked_at, fingerprint: entry.fingerprint,
-    emitted_at: first.checked_at.slice(0, -1) };
-  writeJsonAtomic(stateFile, state);
-  run(5);
-  assert.ok(run(15, { ...deployment, execution_id: "two" }).alerts[0].direct_notice);
+  const receipt = { by: "pm_global", at: first.checked_at, fingerprint: entry.fingerprint, emitted_at: first.checked_at };
+  for (const invalid of [{ by: "sre" }, { fingerprint: "a".repeat(64) }, { emitted_at: first.checked_at.slice(0, -1) },
+    { at: first.checked_at.replace("T", " ") }, { at: iso(1 + 1 / 60) }, { at: iso(-6 - 1 / 60) }]) {
+    entry.acknowledgement = { ...receipt, ...invalid };
+    writeJsonAtomic(stateFile, state);
+    run(5);
+    assert.ok(run(15, { ...deployment, execution_id: "two" }).alerts[0].direct_notice, JSON.stringify(invalid));
+  }
 });
 
 test("Vigia confirma o histórico antigo por pipeline e migra o recibo sem renovar o prazo", (t) => {

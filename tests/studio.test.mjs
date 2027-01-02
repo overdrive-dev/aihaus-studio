@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { request } from "node:http";
 import { connect } from "node:net";
-import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -16,6 +16,13 @@ import { startServer } from "../src/server.mjs";
 const STUDIO_ROOT = path.resolve(import.meta.dirname, "..");
 const FACTORY_DIR = process.env.AIHAUS_FACTORY_DIR || path.resolve(STUDIO_ROOT, "../aihaus-factory");
 const HAS_FACTORY = existsSync(path.join(FACTORY_DIR, "src/doctor.mjs"));
+
+test("o comando de teste inclui cada arquivo da suíte uma única vez", () => {
+  const { scripts } = JSON.parse(readFileSync(path.join(STUDIO_ROOT, "package.json"), "utf8"));
+  const files = readdirSync(import.meta.dirname).filter((name) => name.endsWith(".test.mjs"));
+  const listed = scripts.test.split(/\s+/).filter((arg) => arg.endsWith(".test.mjs"));
+  assert.deepEqual(listed.sort(), files.map((name) => "tests/" + name).sort());
+});
 
 function outputFixture(t) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "icm-"));
