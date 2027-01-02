@@ -128,6 +128,8 @@ export function ramThresholds(limits) {
   return { heavy: limits.max_ram_percent, small: limits.small_ram_percent, worker: limits.worker_ram_percent };
 }
 
+const maxRamGapMs = 6 * 60_000;
+
 // Uma chave presente indica bloqueio. null aguarda a primeira leitura baixa.
 export function trackRam(hold, limits, current, history = []) {
   const thresholds = ramThresholds(limits);
@@ -135,12 +137,15 @@ export function trackRam(hold, limits, current, history = []) {
   const since = hold.ram_since ??= { heavy: null, small: null, worker: null };
   const window = limits.ram_recovery_seconds * 1000;
   const last = hold.ram_checked_at ?? Date.parse(hold.created_at) - 1;
-  const readings = history.filter((s) => s.at > last && s.at < current.at && current.at - s.at <= 180_000);
-  for (const { at, ram } of [...readings, current]) {
+  const readings = history.filter((s) => s.at > last && s.at < current.at);
+  readings.push(current);
+  // A lacuna máxima vale entre leituras consecutivas, mesmo com consultas raras.
+  const gap = readings.findLastIndex((s, i) => i > 0 && s.at - readings[i - 1].at > maxRamGapMs);
+  for (const { at, ram } of readings.slice(Math.max(0, gap))) {
     for (const [kind, threshold] of Object.entries(thresholds)) {
       if (!Number.isFinite(ram) || ram >= threshold) since[kind] = null;
       else if (Object.hasOwn(since, kind)) {
-        if (since[kind] === null || since[kind] > at || at - hold.ram_checked_at > 180_000) since[kind] = at;
+        if (since[kind] === null || since[kind] > at || at - hold.ram_checked_at > maxRamGapMs) since[kind] = at;
         if (at - since[kind] >= window) delete since[kind];
       }
     }
