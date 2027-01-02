@@ -537,7 +537,7 @@ function checkedState(data, invalid, now, observed) {
     const bot = resolveBot(name);
     if (bot === name) continue;
     delete copy.alert_history[key];
-    copy.alert_history["waiting_item/" + id + "/" + bot] ??= { ...entry, fingerprint: sha256(["waiting_item", id, bot]) };
+    copy.alert_history[waitingKey(id, bot)] ??= { ...entry, fingerprint: sha256(["waiting_item", id, bot]) };
   }
   copy.recurring_waits = {};
   for (const [key, at] of Object.entries(data.recurring_waits ?? {})) {
@@ -771,11 +771,12 @@ function causeKey(key, fingerprint) {
   return /^(?:invalid_profile\/[^/]+|state_corrupt\/watchdog|collector_degraded\/docker)$/.test(key) && fingerprint
     ? key + "/" + fingerprint : key;
 }
+const waitingKey = (id, bot) => "waiting_item/" + id + "/" + bot;
 function historyKey(a) {
   if (containerRule(a.rule_id)) return "container_risk/" + a.target_id;
   const key = a.rule_id + "/" + a.target_id;
   if (key === "collector_degraded/docker" && a.code === "container_limit") return key + "/container_limit";
-  if (a.rule_id === "waiting_item") return key + "/" + a.bot;
+  if (a.rule_id === "waiting_item") return waitingKey(a.target_id, a.bot);
   return causeKey(key, a.fingerprint);
 }
 const dailyDocker = (key) => key.startsWith("collector_degraded/docker/") || key === "containers_stopped/docker" ||
@@ -952,12 +953,16 @@ export function runWatchdog({
       const rule = key.split("/", 1)[0];
       if (rule === "invalid_profile") {
         if ((profile === undefined || issues.size) && nowMs - Date.parse(prev.emitted_at) < cooldownMinutes * 60000) nextHistory[key] = prev;
-      } else if (dailyDocker(key)) {
+      } else if (rule === "waiting_item" || dailyDocker(key)) {
+        if (nowMs - Date.parse(prev.emitted_at) >= dayMs) continue;
+        if (rule === "waiting_item") {
+          nextHistory[key] = prev;
+          continue;
+        }
         // Só uma leitura completa pode confirmar que a condição do Docker desapareceu.
         const id = key.slice(rule.length + 1);
         const target = containerRule(rule) ? "container_risk/" + id : key;
-        if (nowMs - Date.parse(prev?.emitted_at) < dayMs && (observed?.sources.docker?.status !== "ok" ||
-            rawAlerts.some((a) => historyKey(a) === target))) {
+        if (observed?.sources.docker?.status !== "ok" || rawAlerts.some((a) => historyKey(a) === target)) {
           if (containerRule(rule)) {
             // O histórico antigo só contava motivos. Recupere os avisos ainda disponíveis.
             const notified = Array.isArray(prev.notified) ? prev.notified :
@@ -966,10 +971,17 @@ export function runWatchdog({
             nextHistory[target] = { emitted_at: prev.emitted_at, fingerprint: sha256(["container_risk", id]), notified };
           } else nextHistory[target] = prev;
         }
-      } else if (once(rule) || ((observed || rule === "state_corrupt" || rule === "waiting_item") &&
+      } else if (once(rule) || ((observed || rule === "state_corrupt") &&
           nowMs - Date.parse(prev?.emitted_at) < cooldownMinutes * 60000)) {
         nextHistory[key] = prev;
       }
+    }
+    // Só o aviso emitido após o início da espera e o vencimento do lembrete conta para o intervalo.
+    for (const item of observed?.orca.waiting_items ?? []) {
+      const key = waitingKey(item.id, item.bot);
+      if (!nextHistory[key]) continue;
+      const emitted = Date.parse(nextHistory[key].emitted_at);
+      if (item.since >= emitted || (item.wakes_at > emitted && item.wakes_at <= nowMs)) delete nextHistory[key];
     }
     for (const a of rawAlerts) {
       const key = historyKey(a);
