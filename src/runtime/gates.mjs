@@ -530,7 +530,7 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
       const job = { seq: ++state.seq, lane, run_id: input.run_id ?? null, cwd, sha, priority: input.priority === "card-return" ? "card-dev" : input.priority, status: "queued", created_at: nowIso };
       if (lane === "heavy") {
         job.small = input.small === true;
-        if (Number.isSafeInteger(input.memory_mb) && input.memory_mb > 0) job.memory_mb = input.memory_mb;
+        if (job.small && Number.isSafeInteger(input.memory_mb) && input.memory_mb > 0) job.memory_mb = input.memory_mb;
         if (Number.isFinite(input.deadline)) job.deadline = input.deadline;
         job.project = input.project || cwd;
         if (input.priority === "card-return") {
@@ -594,7 +594,7 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
         }
       }
       const queued = state.jobs.filter((j) => j.lane === lane && j.status === "queued" &&
-          (!result?.heavy_blocked || j.small))
+          (j.small ? result?.fitsSmall?.(j) !== false : !result?.heavy_blocked))
         .sort(queueOrder);
       const urgent = queued.find((j) => j.priority === "prod") ?? queued.find((j) => j.priority === "staging");
       let picked = urgent ?? null;

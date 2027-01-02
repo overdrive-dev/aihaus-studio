@@ -260,49 +260,91 @@ test("rodízio dá a próxima vaga a quem esperou e libera a vez abandonada", as
     assert.equal((await check(other)).reason, "count_limit");
     advance(120_000);
     assert.equal((await check(first)).reason, "reviewer_reserved");
-    advance(60_000);
+    advance(other === "reviewer" ? 120_000 : 60_000);
     assert.ok((await check(first)).ok);
   }
 });
 
-test("consultas raras aproveitam a sequência de RAM gravada, sem atravessar falha ou lacuna", () => {
-  const config = { ...limits, max_ram_percent: 88 };
-  const state = { jobs: [{ lane: "heavy", status: "running", admitted_at: iso(-300_000) }] };
-  const check = (at, ram) => admitHost(state, at, { limits: config, kind: "worker", reserve: "worker", current: counter(at, 40, ram) });
-  let entries = 0;
-  for (let i = 0; i < 19; i++) {
-    const at = i * 300_000;
-    state.samples = [counter(at - 210_000, 40, 85), counter(at - 30_000, 40, 85)];
-    if (check(at, i === 2 || i === 3 ? 91 : 85).ok) entries++;
-  }
-  assert.equal(entries, 17);
-  let at = 5_400_000;
-  for (const [gap, ram] of [[180_001, 85], [180_000, null], [180_000, 91]]) {
-    at += 600_000;
-    check(at - 300_000, 91);
-    state.samples = [counter(at - 30_000 - gap, 40, 85), counter(at - 30_000, 40, ram)];
-    assert.equal(check(at, 85).ok, false);
+test("consultas raras recuperam RAM pelas leituras que a guarda gravou, sem renovar a janela da CPU", async (t) => {
+  for (const seconds of [200, 240, 300]) {
+    const { opts, queue, advance, read } = fixture(t, { limits: { ...limits, max_ram_percent: 88, small_ram_percent: 89 } });
+    const seq = queue("enqueue", { owner: localOwner }).job.seq;
+    assert.ok((await checkHostCapacity({ ...opts, seq })).job);
+    const start = opts.now();
+    let entries = 0;
+    for (let i = 1; i <= 19; i++) {
+      advance(start + i * seconds * 1000 - opts.now());
+      assert.equal(queue("heartbeat", { seq }).job.status, "running");
+      const result = await checkHostCapacity({ ...opts, reserve: "worker",
+        sample: () => counter(opts.now(), 40, i === 1 ? 91 : 85) });
+      if (result.ok) entries++;
+      if (i === 2) assert.equal(read().holds[0].status, "active");
+      if (i === 3) {
+        assert.equal(result.cpu_window_seconds, 15);
+        assert.equal(read().holds[0].status, "released");
+      }
+    }
+    assert.equal(entries, seconds === 200 ? 9 : 17);
   }
 });
 
-test("pesado conserva a declaração e só desconta a medição simultânea do próprio teste", async (t) => {
-  const { opts, queue, advance, read } = fixture(t);
-  const seq = queue("enqueue", { memory_mb: 2048 }).job.seq;
-  assert.ok((await checkHostCapacity({ ...opts, seq })).job);
-  assert.equal(read().jobs[0].memory_mb, 2048);
-  const check = (reserve, test_memory, ram = 80) => admitHost({ ...read(), samples: [counter(opts.now() - 60_000)] }, opts.now(), {
-    limits, kind: "worker", reserve, current: { ...counter(opts.now(), 40, ram), total_bytes: 16 * 1024 ** 3, test_memory },
-  });
-  assert.ok(check("worker", undefined, 73.5).ok);
-  assert.equal(check("worker").projected_ram_percent, 96.5);
-  advance(240_000);
-  const measured = { seq, at: opts.now(), bytes: 1024 ** 3 };
+test("pesado declarado não volta a somar a memória que a guarda já observa", async (t) => {
   for (const reserve of ["worker", "reviewer"]) {
-    for (const m of [undefined, { ...measured, seq: seq + 1 }, { ...measured, at: opts.now() - 1 }, { ...measured, bytes: -1 }]) {
-      assert.equal(check(reserve, m).projected_ram_percent, reserve === "worker" ? 96.5 : 93.5);
-    }
-    assert.ok(check(reserve, measured, 79.75).ok);
+    const { opts, queue, advance, read } = fixture(t);
+    const seq = queue("enqueue", { memory_mb: 4096 }).job.seq;
+    assert.ok((await checkHostCapacity({ ...opts, seq })).job);
+    assert.equal(read().jobs[0].memory_mb, undefined);
+    withQueueState(opts, (state) => { state.jobs[0].memory_mb = 4096; }); // Estado anterior.
+    advance(240_000);
+    const sample = () => ({ ...counter(opts.now(), 40, 85), total_bytes: 28 * 1024 ** 3 });
+    assert.ok((await checkHostCapacity({ ...opts, reserve, sample })).ok);
   }
+});
+
+test("um revisor a cada cinco minutos consegue a vaga contra workers a cada minuto", async (t) => {
+  const { opts, queue, advance } = fixture(t);
+  const seq = queue("enqueue", { owner: localOwner }).job.seq;
+  assert.ok((await checkHostCapacity({ ...opts, seq })).job);
+  const entries = { worker: 0, reviewer: 0 };
+  for (let i = 0; i < 60; i++) {
+    queue("heartbeat", { seq });
+    for (const reserve of i % 5 ? ["worker"] : ["worker", "reviewer"]) {
+      if ((await checkHostCapacity({ ...opts, reserve })).ok) entries[reserve]++;
+    }
+    advance(60_000);
+  }
+  assert.deepEqual(entries, { worker: 8, reviewer: 4 });
+});
+
+test("a vez vale só para a reserva que terminou e sai na tentativa do beneficiado", async (t) => {
+  const { opts, queue, advance, read } = fixture(t);
+  queue("enqueue");
+  queue("claim");
+  const check = (reserve) => checkHostCapacity({ ...opts, reserve });
+  assert.ok((await check("worker")).ok);
+  assert.equal((await check("reviewer")).reason, "reviewer_reserved");
+  advance(240_000);
+  withQueueState(opts, (state) => { state.jobs[0].next_turn.end--; });
+  assert.ok((await check("worker")).ok);
+  assert.equal((await check("reviewer")).reason, "reviewer_reserved");
+  advance(240_000);
+  assert.ok((await check("reviewer")).ok);
+  assert.equal(read().jobs[0].next_turn, undefined);
+});
+
+test("pequeno que não cabe cede a vaga e recupera a ordem assim que couber", async (t) => {
+  const { opts, queue, advance } = fixture(t, { limits: { ...limits, max_ram_percent: 88, small_ram_percent: 89 } });
+  const add = (memory_mb) => queue("enqueue", { small: true, memory_mb }).job.seq;
+  const first = add(1024), second = add(256), third = add(128);
+  const claim = (seq, ram) => checkHostCapacity({ ...opts, seq,
+    sample: () => ({ ...counter(opts.now(), 40, ram), total_bytes: 16 * 1024 ** 3 }) });
+  assert.equal((await claim(first, 88)).reason, "ram_reservation");
+  assert.equal((await claim(third, 88)).reason, "not_next");
+  assert.equal((await claim(second, 88)).job.seq, second);
+  queue("complete", { seq: second });
+  advance(90_000);
+  assert.equal((await claim(third, 85.75)).reason, "not_next");
+  assert.equal((await claim(first, 85.75)).job.seq, first);
 });
 
 test("pequeno só parte se declaração e reservas couberem até o teto de aborto", async (t) => {
@@ -328,18 +370,38 @@ test("claim direto inicia a contagem da partida do pesado", (t) => {
     { limits, kind: "worker", reserve: "worker", current: counter(opts.now(), 40, 86) }).ok);
 });
 
-test("a fila tem uma chance limitada de recuperar RAM quando o despacho cruzaria o teto", () => {
+test("vez curta da fila exige 30 min, prazo válido e RAM suficiente, mesmo com recuo do relógio", () => {
+  const age = 30 * 60_000;
   for (const small of [false, true]) {
-    const job = { lane: "heavy", status: "queued", small, created_at: iso(0), seq: 1, memory_mb: 768 };
-    const state = { jobs: [job] };
+    const job = { lane: "heavy", status: "queued", small, created_at: iso(0), seq: 1, memory_mb: 768, deadline: age + 300_000 };
+    const state = { jobs: [job], last_test_end: age - 1 };
     const ram = (small ? limits.small_ram_percent : limits.max_ram_percent) - limits.worker_cost.ram;
-    const check = (at, value = ram) => admitHost(state, at, { limits, current: counter(at, 40, value), kind: "worker", reserve: "worker" });
-    assert.ok(check(0, ram - 0.01).ok);
-    assert.equal(check(1).reason, "test_waiting");
-    assert.equal(check(120_000).reason, "test_waiting");
-    assert.ok(check(120_001).ok);
+    const check = (at, value = ram, gb = 16) => admitHost(state, at, { limits, kind: "worker", reserve: "worker",
+      current: { ...counter(at, 40, value), total_bytes: gb * 1024 ** 3 } });
+    assert.ok(check(age - 1).ok);
+    assert.ok(check(age, ram - 0.01).ok);
+    if (small) assert.ok(check(age, ram, 8).ok);
+    assert.equal(job.ram_turn_until, undefined);
+    assert.equal(check(age + 1000).reason, "test_waiting");
+    assert.ok(check(age).ok);
+    assert.equal(check(age + 120_999).reason, "test_waiting");
+    assert.ok(check(age + 121_000).ok);
     assert.equal(job.preference_used, undefined);
+    delete job.ram_turn_until;
+    assert.ok(check(job.deadline + 1).ok);
+    assert.equal(job.ram_turn_until, undefined);
   }
+});
+
+test("measureHost não grava nem recupera RAM com uma leitura vencida", async (t) => {
+  const { opts, hold, advance, read } = fixture(t);
+  hold("set", { reason: "capacity_high", metric: "ram" });
+  await measureHost(opts);
+  advance(130_000);
+  const before = read();
+  await measureHost({ ...opts, sample: () => counter(opts.now() - 60_001) });
+  assert.deepEqual(read().samples, before.samples);
+  assert.deepEqual(read().holds, before.holds);
 });
 
 test("admissão recusa RAM vencida ou futura antes de recuperar um bloqueio", () => {
@@ -516,13 +578,11 @@ test("revisor conta a declaração inteira do pequeno mesmo após vencer a reser
   assert.ok((await checkHostCapacity({ ...opts, seq })).job);
   advance(100_000);
   assert.equal(read().jobs[0].memory_mb, 1024);
-  const review = (ram, test_memory, total_bytes = 16 * 1024 ** 3) => checkHostCapacity({ ...opts, reserve: "reviewer",
-    sample: () => ({ ...counter(opts.now(), 40, ram), total_bytes, test_memory }) });
+  const review = (ram, total_bytes = 16 * 1024 ** 3) => checkHostCapacity({ ...opts, reserve: "reviewer",
+    sample: () => ({ ...counter(opts.now(), 40, ram), total_bytes }) });
   assert.equal((await review(83)).projected_ram_percent, 90.25);
-  assert.equal((await review(83, undefined, 0)).reason, "ram_unavailable");
-  const measured = { seq, at: opts.now(), bytes: 512 * 1024 ** 2 };
-  assert.equal((await review(83, measured)).projected_ram_percent, 90.25);
-  assert.ok((await review(82.75, measured)).ok);
+  assert.equal((await review(83, 0)).reason, "ram_unavailable");
+  assert.ok((await review(82.75)).ok);
 });
 
 test("pequeno legado ou com memória inválida reserva o teto configurado", () => {
@@ -1302,7 +1362,7 @@ test("CLI classifica 1023/1024/1025 MiB, container e ausência de declaração",
     [false, "--memory-mb", "1025"], [false, "--memory-mb", "1", "--container"], [false]]) {
     run(75, ...args, ...flags);
     assert.equal(read().jobs.at(-1).small, small);
-    assert.equal(read().jobs.at(-1).memory_mb, flags.length ? Number(flags[1]) : undefined);
+    assert.equal(read().jobs.at(-1).memory_mb, small ? Number(flags[1]) : undefined);
   }
 });
 
@@ -1532,13 +1592,13 @@ test("estado malformado vence só depois de dez minutos e preserva dono ou filho
   assert.deepEqual(read().jobs.filter((j) => j.status !== "cancelled").map((j) => j.owner.pid), [11, 11, 12, 12]);
 });
 
-test("lacuna acima de 180 s reinicia recuperação e teste em curso não conta como base alta", () => {
-  for (const gap of [179_999, 180_000, 180_001]) {
+test("lacuna acima de seis minutos reinicia recuperação e teste em curso não conta como base alta", () => {
+  for (const gap of [359_999, 360_000, 360_001]) {
     const state = { jobs: [] };
     const check = (at, ram) => admitHost(state, at, { limits, current: counter(at, 20, ram) });
     check(0, 80);
     check(1, 79);
-    assert.equal(check(1 + gap, 79).ok, gap <= 180_000);
+    assert.equal(check(1 + gap, 79).ok, gap <= 360_000);
     state.jobs.push({ lane: "heavy", status: "running", small: true });
     assert.equal(check(2 + gap, 79).high_baseline, false);
   }

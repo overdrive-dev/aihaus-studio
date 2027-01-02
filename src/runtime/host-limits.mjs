@@ -151,25 +151,18 @@ function freshReading(current, now) {
   return Number.isFinite(current.at) && current.at <= now && now - current.at <= clockSkewMs;
 }
 
-function declaredRam(job, current, limits) {
-  const mb = Number.isSafeInteger(job.memory_mb) && job.memory_mb > 0 ? job.memory_mb : job.small ? limits.small_max_mb : 0;
-  if (!mb) return 0;
-  const { total_bytes: total, test_memory: measured } = current;
-  if (!Number.isFinite(total) || total <= 0) return Infinity;
-  // A variação do uso global não comprova quanto o próprio pesado já ocupa.
-  const bytes = !job.small && Number.isSafeInteger(job.seq) && measured?.seq === job.seq && measured.at === current.at &&
-    Number.isSafeInteger(measured.bytes) && measured.bytes >= 0 && measured.bytes <= total * current.ram / 100 ? measured.bytes : 0;
-  return 100 * Math.max(0, mb * 1024 ** 2 - bytes) / total;
-}
-
 function testRam(job, current, limits, reviewer) {
-  const declared = declaredRam(job, current, limits);
-  if (job.small) return declared;
-  // Só o horário ISO gravado pela fila comprova o fim da partida do pesado.
-  const start = typeof job.admitted_at === "string" ? Date.parse(job.admitted_at) : NaN;
-  const valid = Number.isFinite(start) && new Date(start).toISOString() === job.admitted_at;
-  const startup = reviewer || (valid && current.at - start >= sharedReserveMs) ? 0 : limits.heavy_cost.ram;
-  return Math.max(0, Math.max(declared, startup) - (job.reserve?.ram ?? 0));
+  if (!job.small) {
+    if (reviewer || job.reserve) return 0;
+    // Só o horário ISO gravado pela fila comprova o fim da partida do pesado.
+    const start = typeof job.admitted_at === "string" ? Date.parse(job.admitted_at) : NaN;
+    const valid = Number.isFinite(start) && new Date(start).toISOString() === job.admitted_at;
+    return valid && current.at - start >= sharedReserveMs ? 0 : limits.heavy_cost.ram;
+  }
+  const total = current.total_bytes;
+  if (!Number.isFinite(total) || total <= 0) return Infinity;
+  const mb = Number.isSafeInteger(job.memory_mb) && job.memory_mb > 0 ? job.memory_mb : limits.small_max_mb;
+  return 100 * mb * 1024 ** 2 / total;
 }
 
 export function admitHost(state, now, { limits, current, resources, kind = "heavy", reserve: request, small = false, memoryMb, working, recheck, repo, createCapacity }) {
@@ -216,8 +209,9 @@ export function admitHost(state, now, { limits, current, resources, kind = "heav
   if (duringTest && (workers.length || current.at < state.last_reviewer_end)) return deny("reviewer_reserved");
   if (duringTest) {
     const turn = running[0].next_turn;
-    if (turn && turn.end === state.last_reviewer_end && now < turn.end + 60_000 && turn.kind !== request &&
-        ["worker", "reviewer"].includes(turn.kind)) return deny("reviewer_reserved");
+    const grace = turn?.kind === "reviewer" ? 120_000 : 60_000;
+    if (turn && turn.end === state.last_reviewer_end && now < turn.end + grace &&
+        turn.kind !== request && ["worker", "reviewer"].includes(turn.kind)) return deny("reviewer_reserved");
     delete running[0].next_turn;
   }
   if (capacity === "unmeasured" && running.length + workers.length) return deny("unmeasured_serial");
@@ -225,14 +219,15 @@ export function admitHost(state, now, { limits, current, resources, kind = "heav
   const reserved = (key) => recent.reduce((sum, r) => sum + r[key], 0);
   if (cpu !== null && cpu + reserved("cpu") > limits.max_cpu_percent) return deny("capacity_high", { metric: "cpu" });
   const projected = ram + reserved("ram");
+  const fitsSmall = (job) => projected + testRam(job, current, limits) <= limits.abort_ram_percent;
   const cost = reviewer ? limits.reviewer_cost : limits[kind + "_cost"];
   if (kind === "worker" && request && !duringTest) {
     // Dê à fila uma chance de concluir a recuperação e obter a vaga antes de cruzar o teto de novo.
     const pending = state.jobs.find((j) => {
       const ceiling = j.small ? limits.small_ram_percent : limits.max_ram_percent;
       return j.lane === "heavy" && j.status === "queued" && (j.deadline === undefined || j.deadline >= now) &&
-        projected < ceiling && projected + cost.ram >= ceiling &&
-        (!j.small || projected + declaredRam(j, current, limits) <= limits.abort_ram_percent);
+        Date.parse(j.created_at) + preferenceMs <= now && projected < ceiling && projected + cost.ram >= ceiling &&
+        (!j.small || fitsSmall(j));
     });
     if (pending) {
       const grace = limits.ram_recovery_seconds * 1000 + 60_000;
@@ -251,7 +246,7 @@ export function admitHost(state, now, { limits, current, resources, kind = "heav
   }
   if (projected >= ramThresholds(limits)[type]) return deny("capacity_high", { metric: "ram" });
   if (small) {
-    const declared = declaredRam({ small, memory_mb: memoryMb }, current, limits);
+    const declared = testRam({ small, memory_mb: memoryMb }, current, limits);
     if (!Number.isFinite(declared)) return deny("ram_unavailable", { metric: "ram" });
     const projected_ram_percent = projected + declared;
     if (projected_ram_percent > limits.abort_ram_percent) return deny("ram_reservation", { metric: "ram", projected_ram_percent });
@@ -259,6 +254,7 @@ export function admitHost(state, now, { limits, current, resources, kind = "heav
   const duration = reviewer || duringTest ? sharedReserveMs : (limits.cpu_window_seconds + 30) * 1000;
   const expires_at = new Date(now + duration).toISOString();
   const reserve = { ...cost, expires_at };
+  if (kind === "heavy") info.fitsSmall = fitsSmall;
   if (small) info.heavy_blocked = projected >= limits.max_ram_percent ||
     holds.some((h) => h.status === "active" && h.ram_since && Object.hasOwn(h.ram_since, "heavy"));
   return { ...info, ok: true, status: "clean", reserve };
