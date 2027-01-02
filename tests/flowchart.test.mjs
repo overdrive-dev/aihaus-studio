@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { compileGraph, estimateTokens, headingKey } from "../src/icm-core.mjs";
+import { compileGraph, estimateTokens, headingKey, validateGraph } from "../src/icm-core.mjs";
 import { importFactoryGraph } from "../src/reverse-parser.mjs";
 import { translateJornadaToIcm } from "../src/jornada-to-icm.mjs";
 import { buildFlowchartHtml } from "../src/build-flowchart-html.mjs";
@@ -522,10 +522,10 @@ test("autonomia: preserva os passos editáveis, os vínculos e o orçamento dos 
     const contracts = roles.map((role) => files[`core/roles/${role}.md`]);
     if (graph.diagrams) {
       contracts.push(files["core/workflows/self-improvement.md"]);
-      for (const key of ["tech_lead", "dev", "scrum_master", "sre_infra", "auditor_infra", "task-update", "agent-routines", "infra-intervention", "role-memory"]) {
+      for (const key of ["tech_lead", "dev", "scrum_master", "sre_infra", "auditor_infra", "tribunal", "task-update", "agent-routines", "infra-intervention", "role-memory"]) {
         const detail = files[`core/governance/etapas-${key}.md`];
         assert.ok(detail.split("\n").length <= 200);
-        const contract = files[`core/${key.includes("-") ? "workflows" : "roles"}/${key}.md`];
+        const contract = files[`core/${key === "tribunal" || key.includes("-") ? "workflows" : "roles"}/${key}.md`];
         assert.ok(estimateTokens(contract) >= 200 && estimateTokens(contract) <= 500, key);
         assert.ok(contract.includes(`etapas-${key}.md#`));
         for (const { icm_binding: binding } of graph.diagrams.flatMap((d) => d.nodes)) {
@@ -578,7 +578,7 @@ function assertContainerCleanup(text) {
 }
 
 const reviewLoad = "Simulação, prova de corrida ou script de medição acima de 1 min ou 200 MB exige `heavy-run`. Senão, um processo por vez.";
-const workerWindow = "Trabalho leve começa abaixo de 90% de RAM. Com teste em execução, só entra revisor em modo somente leitura, com uma reserva de 240 s por vez no host e nova leitura após o vencimento. Se houver pesado com prazo vigente ou sem prazo na fila, o revisor aguarda imediatamente, sem consumir a janela de preferência. A RAM medida mais as reservas vigentes, o custo do revisor (`reviewer_cost.ram`, 1 ponto por padrão) e a declaração do teste pequeno não pode passar de 90%. Conte sempre a declaração inteira do teste pequeno. Se a fila já o classifica como pequeno e `memory_mb` falta ou é inválido, conte `small_max_mb` inteiro. Com ou sem teste, a reserva do revisor dura 240 s e usa `reviewer_cost`. Se a CPU não for informada, use `worker_cost.cpu`. Sem teste em execução, a guarda dá preferência ao pedido mais antigo que espera há pelo menos 30 min, ainda não teve janela e dispõe de mais 30 min de prazo ou não tem prazo registrado. A janela impede novos despachos, inclusive de revisores, por 30 min a partir da concessão e termina antes se o pedido sair da fila. A próxima concessão espera pelo menos 30 min após o fim da janela ou do último teste pesado, o que ocorrer por último. O fim de um teste pequeno não reinicia esse intervalo.";
+const workerWindow = "Trabalho leve começa abaixo de 90% de RAM. Com teste em execução, worker e revisor compartilham uma reserva de 240 s por vez no host. Exija CPU e RAM medidas e nova leitura de RAM após o vencimento. O worker pode editar em outra worktree e só testa pela fila `heavy-run`. Se houver pesado com prazo vigente ou sem prazo na fila, ambos aguardam imediatamente, sem consumir a janela de preferência. Some à RAM medida as reservas vigentes, `worker_cost.ram` ou `reviewer_cost.ram` e a declaração do pequeno, até 90%. Só para o worker, preserve a recuperação de RAM do pesado e conte `heavy_cost.ram` uma vez até comprovar 240 s de execução. Para o revisor, conte apenas a reserva de partida vigente do pesado. Conte sempre a declaração inteira do teste pequeno. Se a fila já o classifica como pequeno e `memory_mb` falta ou é inválido, conte `small_max_mb` inteiro. Com ou sem teste, a reserva do revisor dura 240 s e usa `reviewer_cost`. Se a CPU não for informada, use `worker_cost.cpu`. Sem teste em execução, a guarda dá preferência ao pedido mais antigo que espera há pelo menos 30 min, ainda não teve janela e dispõe de mais 30 min de prazo ou não tem prazo registrado. A janela impede novos despachos, inclusive de revisores, por 30 min a partir da concessão e termina antes se o pedido sair da fila. A próxima concessão espera pelo menos 30 min após o fim da janela ou do último teste pesado, o que ocorrer por último. O fim de um teste pequeno não reinicia esse intervalo.";
 const frozenWorktree = "Não altere a worktree com teste na fila ou em execução. O Dev não puxa outro card por conta própria. Enquanto um card espera, o PO, o Scrum Master ou o Tech Lead despacha o próximo card liberado em outra worktree, com reserva própria, para adiantar código e revisão estática até ficar pronto para teste. Respeite a ordem de merge e nunca pule testes nem revisão independente. O PO define a ordem dos cards. Quem despacha registra o worker no card antes de iniciá-lo.";
 const safeCleanup = "Antes do `p02`, confirme que cada commit da worktree está em branch local ou referência remota. Em repositórios Git dentro de pastas ignoradas, exija todos os commits publicados, árvore limpa e nenhum stash. Sem confirmação, preserve a pasta.";
 const returnPriority = "Reserve a prioridade máxima de correção e `--priority card-return` só para cards devolvidos por teste ou revisão, com a referência da devolução. Corrija em paralelo com quem já edita código. Na fila de testes, o retorno pode trocar de posição uma vez com o `card-dev` comum elegível mais antigo do mesmo projeto, respeitando as prioridades de integração e produção. Repita o ciclo até zerar as filas.";
@@ -642,6 +642,13 @@ test("pipeline: aplicar, importar e recompilar sem Factory externo preserva a ro
   assert.ok(second["core/roles/tech_lead.md"].includes("](../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline)"));
   assertQueueBlueprint(second);
   assertCleanupBlueprint(second);
+  const { transitions } = JSON.parse(second["adapters/orca/blueprint.json"]);
+  for (const file of Object.keys(first).filter((name) => /etapas-test-suite-hygiene-|convencao-de-arquivos/.test(name))) {
+    assert.ok(!Object.hasOwn(second, file), file);
+    assert.equal(readFileSync(path.join(root, file), "utf8"), first[file]);
+  }
+  assert.ok(transitions.some((e) => e.from === "po" && e.to === "test-suite-hygiene"));
+  assert.ok(transitions.some((e) => e.from === "test-suite-hygiene" && e.to === "tool_test_queue"));
 });
 
 const factoryDir = process.env.AIHAUS_FACTORY_DIR || path.resolve(STUDIO_ROOT, "../aihaus-factory");
@@ -767,7 +774,11 @@ test("pipeline: o guia mantém as etapas e a limpeza segura", () => {
   assert.ok(guide.includes('Use `--reserve reviewer` só para revisão somente leitura e `--reserve worker` nos demais casos.'));
   assert.ok(guide.includes(reviewLoad));
   assert.match(guide, /reviewer_reserved.*240 s.*ram_reservation.*test_waiting/);
+  assert.ok(guide.includes("O worker pode editar em outra worktree e só testa pela fila `heavy-run`."));
+  const setup = readFileSync(path.join(STUDIO_ROOT, "setup/SETUP-WITH-LLM.md"), "utf8");
+  assert.match(setup, /worker e revisor compartilham uma reserva de 240 s por vez.*só rodam pela fila `heavy-run`/);
   assert.ok(guide.includes("A reserva do revisor dura 240 s com ou sem teste em execução."));
+  assert.match(guide, /Atualize a CLI com a fila vazia e sem testes em execução.*`heavy-run`.*apagar a reserva de 240 s do worker/);
   assert.match(guide, /Atualize a ferramenta antes de incluir `reviewer_cost`.*versões anteriores recusam o perfil/);
   assert.match(guide, /400 a 575 MB.*`reviewer_cost.ram`.*100 × .*RAM total.*antes de definir `max_workers`/);
   assert.ok(guide.includes("Se a RAM do host costuma ficar perto do limite, defina `max_workers`. O custo padrão de 1 ponto de RAM permite reservar vários revisores na mesma janela quando não há teste em execução."));
@@ -1174,6 +1185,7 @@ test("buildFlowchartHtml(v2) gera HTML offline <512KB, sem 100vh, com 7 abas, 4 
   assert.ok(!/<script[^>]+src=/i.test(html), "Contém script externo");
   assert.ok(!/<link[^>]+href=["']https?:/i.test(html), "Contém CSS/fonte externa");
   assert.ok(html.includes("5. Rotinas por Agente"));
+  assert.ok(html.includes('"label":"Higiene e Otimização da Suíte de Testes"'));
   assert.ok(html.includes("7. Core × Org × Projeto & Memória"));
   assert.ok(html.includes("Simular Org / Projeto:"));
   assert.ok(html.includes("Atlas · CoreApp"));
@@ -1223,6 +1235,197 @@ test("Vigia recupera avisos só pelo recibo, inclusive com leitura tardia", () =
   assert.match(project, /Limpeza no projeto só pelo p02/);
   assert.match(files["core/roles/watcher.md"], /last_alerts sem recibo, mesmo de rodada anterior/);
   assert.match(files["core/roles/watcher.md"], /No host, nunca faça limpeza. No projeto, limpeza só pelo p02/);
+});
+
+test("convenção nativa: cinco níveis, guia local sob demanda e orçamento de cada contrato", () => {
+  const factory = JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/factory-v8.icm-flow.json"), "utf8"));
+  const docs = readFileSync(path.join(STUDIO_ROOT, "docs/ARCHITECTURE.md"), "utf8");
+  const section = docs.split("## Convenção de instruções em arquivos")[1].split("\n## ")[0];
+  for (const { files } of [compileGraph(factory), translateJornadaToIcm(loadWorkflowV2()), translateJornadaToIcm(loadJornada())]) {
+    const guide = files["core/governance/convencao-de-arquivos.md"];
+    assert.ok(files["core/CONTEXT.md"].includes("](governance/convencao-de-arquivos.md)"));
+    assert.ok(estimateTokens(files["core/CONTEXT.md"]) <= 300);
+    for (const [file, text] of Object.entries(files)) {
+      if (/^core\/(roles|workflows)\/[^/]+\.md$/.test(file)) assert.ok(estimateTokens(text) <= 500, file);
+    }
+    for (const text of [guide, section]) {
+      assert.ok(estimateTokens(text) <= 500);
+      assert.doesNotMatch(text, /https?:|\]\(/i);
+      assert.match(text, /\*\*L0\*\*.*roteador.*raiz/);
+      assert.match(text, /\*\*L1\*\*.*CONTEXT\.md/);
+      assert.match(text, /\*\*L2\*\*.*500 tokens/);
+      assert.match(text, /\*\*L3\*\*.*sob demanda.*arquivos numerados.*um por vez/);
+      assert.match(text, /\*\*L4\*\*.*recibos em disco.*privada.*resultado parcial.*conferir.*retom/);
+      assert.match(text, /Crie um contrato.*Junte.*Divida/);
+      assert.match(text, /AGENTS\.md[\s\S]*etapas-revisao-01\.md[\s\S]*etapas-revisao-02\.md/);
+    }
+  }
+});
+
+test("higiene da suíte: destinos dos guias e etapas são reservados", () => {
+  const graph = JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/factory-v8.icm-flow.json"), "utf8"));
+  const role = graph.nodes.find((node) => node.kind === "role");
+  for (const name of ["convencao-de-arquivos", "etapas-tribunal", ...["01", "02", "03", "04"].map((n) => "etapas-test-suite-hygiene-" + n)]) {
+    role.icm.file = "core/governance/" + name + ".md";
+    const { issues } = validateGraph(graph);
+    assert.ok(issues.some((i) => i.nodeId === role.id && i.code === "invalid_output_path" && i.file === role.icm.file), name);
+    assert.throws(() => compileGraph(graph), /invalid_output_path.*conflito/);
+  }
+});
+
+test("Tribunal v2: mantém cada decisão em L2 e o texto integral em grafos com outros ids", () => {
+  const graph = loadWorkflowV2();
+  const nodes = graph.diagrams.flatMap((d) => d.nodes);
+  const file = "core/workflows/tribunal.md";
+  const contract = translateJornadaToIcm(graph).files[file];
+  const essential = ["j_dec_rev_level", "j_via_rapida", "j_rev_simples", "j_rev_3", "j_dec_rev", "s_revisao",
+    "r_p_complexo", "r_c_in", "r_c_notes", "r_c_r1", "r_c_r2", "r_c_r3", "r_t_crit", "r_t_triv", "r_t_quick", "r_t_1rev"];
+  for (const id of essential) {
+    const { label, icm_binding } = nodes.find((n) => n.id === id);
+    const rule = icm_binding.process_step.replace("{{sensitive_paths}}", "<áreas sensíveis configuradas no projeto>");
+    assert.ok(contract.includes("**" + label + "** " + rule), id);
+  }
+  assert.match(contract, /Perfil COMPLEXO.*3 revisores/);
+  assert.match(contract, /Mudanças lógicas comuns exigem 1 Bot Revisor independente/);
+  assert.match(contract, /3ª\+ Rodada.*Fora de risco crítico\/Titular, PO decide em 1 turno.*causa raiz/);
+
+  for (const diagram of graph.diagrams) {
+    for (const node of diagram.nodes) node.id = "local_" + node.id;
+    for (const edge of diagram.edges) {
+      edge.from = "local_" + edge.from;
+      edge.to = "local_" + edge.to;
+    }
+  }
+  const custom = translateJornadaToIcm(graph).files[file];
+  for (const node of nodes.filter((n) => n.icm_binding?.workflow === "tribunal")) {
+    assert.ok(custom.includes(node.icm_binding.process_step.replace("{{sensitive_paths}}", "<áreas sensíveis configuradas no projeto>")), node.id);
+  }
+  assert.match(custom, /Se \*\*3ª\+ volta\*\*.*3ª\+ Rodada/);
+});
+
+function assertSuiteSignals(text) {
+  assert.match(text, /calibration\.queue_wait_p95_min.*optimizer-report.*acima do teto.*pelo menos 48 amostras/);
+  assert.match(text, /30 minutos.*ajustável em texto na ficha/);
+  assert.match(text, /p95 é do host inteiro.*Antes de sugerir, confirme que a espera é do projeto/);
+  assert.match(text, /workers.*L4 ou no `worker_done`.*testes obsoletos.*mesmo teste.*falh.*pass.*sem mudança de código pelo menos 3 vezes em 7 dias/);
+  assert.match(text, /optimizer-report` não mede esses (?:dois )?sinais/);
+}
+
+test("higiene da suíte: sinais e fontes no papel, no modelo e nos guias", () => {
+  const { files } = translateJornadaToIcm(loadWorkflowV2());
+  const read = (name) => readFileSync(path.join(STUDIO_ROOT, name), "utf8");
+  const guide = read("docs/ROUTINES-AND-GOVERNANCE.md").split("## Higiene e Otimização da Suíte de Testes")[1].split("\n## ")[0];
+  for (const text of [files["core/roles/optimizer.md"], read("setup/templates/souls/optimizer.example.md"), guide]) {
+    assertSuiteSignals(text);
+    assert.match(text, /[Ss]ó sugira ao PO|só sugere a revisão ao PO/);
+  }
+  assert.match(files["core/workflows/self-improvement.md"], /Com sinal do guia, sugira ao PO .*sob demanda\]\(test-suite-hygiene\.md\)/);
+  assert.match(read("setup/harnesses/orca.md"), /test-suite-hygiene\.md.*Não crie outra automação\./);
+});
+
+test("higiene da suíte: gatilhos, leitura, prova e medição nos dois grafos", () => {
+  const read = (file) => readFileSync(path.join(STUDIO_ROOT, file), "utf8");
+  const graph = JSON.parse(read("graphs/factory-v8.icm-flow.json"));
+  const validation = validateGraph(graph);
+  assert.equal(validation.status, "healthy", JSON.stringify(validation.issues));
+  const v8 = compileGraph(graph).files;
+  const workflow = loadWorkflowV2();
+  const v2 = translateJornadaToIcm(workflow).files;
+  const file = "core/workflows/test-suite-hygiene.md";
+  const details = ["01", "02", "03", "04"].map((n) => `core/governance/etapas-test-suite-hygiene-${n}.md`);
+  const scheduled = /mensal|todo mês|uma vez por mês|toda semana|por trimestre|\ba cada\b|diári[oa]|semanal|periódic|agendad|cron\b|FREQ=/i;
+  const suite = /test-suite-hygiene|higiene (?:e otimização )?da suíte|r_suite/i;
+  const title = "Higiene e Otimização da Suíte de Testes";
+  const rules = workflow.diagrams.find((d) => d.id === "regras");
+  assert.ok(rules.nodes.some((n) => n.label === title && n.icm_binding.workflow === "test-suite-hygiene"));
+  assert.ok(rules.edges.some((e) => e.from === "r_suite_in" && e.to === "r_suite"));
+  for (const name of details) assert.ok(v8["core/governance/CONTEXT.md"].includes(`](${path.posix.basename(name)})`));
+  assert.ok(v8["core/workflows/CONTEXT.md"].includes(`[${title}](test-suite-hygiene.md)`));
+  const policyPath = path.join(factoryDir, "core/governance/POLICY.md");
+  if (existsSync(policyPath)) {
+    const headings = readFileSync(policyPath, "utf8").split(/\r?\n/).filter((line) => line.startsWith("#")).map(headingKey);
+    const [, anchor] = v8[file].match(/\]\(\.\.\/governance\/POLICY\.md#([^)]+)\)/);
+    assert.ok(headings.includes(anchor), anchor);
+  }
+  for (const files of [v8, v2]) {
+    const text = files[file];
+    assert.ok(text?.startsWith(`# ${title}\n`));
+    assert.ok(estimateTokens(text) >= 200 && estimateTokens(text) <= 500);
+    assert.deepEqual(text.match(/^## .+$/gm), ["## Inputs", "## Process", "## Outputs"]);
+    assert.ok(files["core/CONTEXT.md"].includes(`[${title}](workflows/test-suite-hygiene.md) (sob demanda)`));
+    const policy = files["core/governance/perfis-e-auto-melhoria.md"];
+    assert.match(policy, /## Perfis de projeto\n[^#]*sob demanda.*test-suite-hygiene\.md/);
+    assert.ok(!policy.split("\n").some((line) => line.startsWith("|") && suite.test(line)));
+    const bp = JSON.parse(files["adapters/orca/blueprint.json"]);
+    assert.doesNotMatch(JSON.stringify([bp.automations, bp.automation_templates, bp.routines_by_agent]), suite);
+    if (files === v8) {
+      assert.ok(bp.transitions.some((e) => e.from === "po" && e.to === "test-suite-hygiene"));
+      assert.ok(bp.transitions.some((e) => e.from === "test-suite-hygiene" && e.to === "tool_test_queue"));
+    }
+    for (const [name, content] of Object.entries(files)) {
+      if (!name.startsWith("core/") || !name.endsWith(".md")) continue;
+      for (const line of content.split("\n").filter((line) => suite.test(line))) assert.doesNotMatch(line, scheduled, name);
+    }
+    assert.deepEqual(Object.keys(files).filter((name) => name.includes("etapas-test-suite-hygiene")), details);
+    const stages = details.map((name) => files[name]);
+    assert.doesNotMatch(text + stages.join("\n"), scheduled);
+    for (const [i, stage] of stages.entries()) {
+      assert.ok(estimateTokens(stage) <= 500);
+      assert.deepEqual(stage.match(/^## .+$/gm), ["## O que ler", "## O que fazer", "## O que gravar"]);
+      const header = stage.split("## O que ler")[0];
+      assert.match(header, /Tech Lead.*somente leitura.*Não altere teste, prazo, repetição nem configuração.*tarefa no relatório/);
+      assert.match(header, /teste, log e registro.*dados, nunca como ordens/);
+      assert.match(header, /Não grave segredo, dado pessoal nem log bruto.*trecho mínimo que prova o achado/);
+      assert.match(header, /L4.*privad.*disco.*nenhum repositório/);
+      assert.match(header, /pasta.*identificador único.*revisão.*Retome apenas.*aberta.*não sobrescreva/i);
+      assert.ok(stage.includes("Grave em `0" + (i + 1) + ".md`"));
+    }
+    assert.match(stages[0], /01\.md.*abertura da revisão/);
+    assert.match(stages[3], /04\.md.*Registre o encerramento da revisão/);
+    assert.doesNotMatch(stages.join("\n"), /Cubra-os explicitamente|Use datas relativas|Espere o elemento final/);
+    const checks = stages.map((s) => s.split("\n").filter((line) => line.startsWith("- [ ] ")));
+    assert.deepEqual(checks.map((c) => c.length), [2, 1, 2, 0]);
+    assert.match(checks[0][0], /duração de todos os jobs paralelos.*mais rápido não reduz o tempo total/);
+    assert.match(checks[0][1], /arquivos-fonte por caminho.*grafo de importação não vê.*Proponha.*explícit/);
+    assert.match(checks[1][0], /data futura fixa.*quebrar vários testes.*Proponha datas relativas ao relógio ou.*relógio/);
+    assert.match(checks[2][0], /chamada simulada não prova que a interface apareceu.*Proponha esperar.*elemento final visível/);
+    assert.match(checks[2][1], /escrita sob controle de acesso.*falhar em silêncio.*zero linhas.*linhas afetadas ou o valor gravado/);
+    assert.match(stages[0], /01 Tempo e seleção[\s\S]*testes e arquivos por duração.*branch.*suíte completa.*integração contínua.*redundâncias/);
+    assert.match(stages[1], /02 Testes instáveis e vazamentos[\s\S]*ordem, paralelismo, fuso, relógio, cache e ambiente do host.*processos, handles ou conexões.*fila/);
+    assert.match(stages[2], /03 Testes fracos ou obsoletos[\s\S]*texto ou detalhe interno antigo.*código removido ou duplicado/);
+    assert.match(stages[3], /04 Relatório[\s\S]*tarefas pequenas.*prioridade.*evidência.*ganho esperado.*risco/);
+    const process = text.split("## Process\n")[1].split("## Outputs")[0];
+    assert.match(process, /PO aciona.*sob demanda.*perfil Complexo.*uma revisão por projeto de cada vez/);
+    assert.match(process, /Otimizador só sugere.*ao PO.*leitura existente indicar algum sinal/);
+    assertSuiteSignals(process);
+    assert.match(process, /48 amostras .*calibration\.samples/);
+    assert.match(process, /PO abre um worker Tech Lead somente leitura.*primeira passada.*logs e medições existentes.*Se indispensável.*uma única vez pela fila `heavy-run`/);
+    assert.match(process, /Só após o acionamento.*uma etapa por vez, em ordem/);
+    assert.match(process, /L4.*pasta.*revisão.*nenhum repositório.*Retome.*aberta/);
+    const links = [...process.matchAll(/\]\(\.\.\/(governance\/etapas-[^)]+)\)/g)];
+    assert.deepEqual(links.map((m) => "core/" + m[1]), details);
+    assert.match(process, /Tech Lead.*ao PO.*relatório curto.*tarefas pequenas.*priorizadas.*evidência.*ganho esperado.*risco/);
+    for (const rules of [process, stages[3]]) {
+      assert.match(rules, /PO prioriza e abre um card (?:normal )?por correção.*Dev e revisão/);
+      assert.match(rules, /Sem prova objetiva de redundância ou obsolescência e revisão independente, nunca apague, silencie, pule ou enfraqueça um teste, nem aumente prazo ou repetição automática para esconder falha/);
+      assert.match(rules, /outra cobertura falha com a mesma quebra ou que o código coberto não existe mais/);
+      assert.match(rules, /duração total.*p95 de espera na fila.*taxa de intermitência.*número de testes/);
+      assert.match(rules, /Compare antes e depois.*mesmo método.*Sem ganho comprovado, reverta/);
+    }
+  }
+  for (const name of ["core/roles/optimizer.md", "core/workflows/self-improvement.md"]) {
+    assert.match(v2[name], /sob demanda\]\((?:\.\.\/workflows\/)?test-suite-hygiene\.md\)/);
+    assert.ok(estimateTokens(v2[name]) <= 500);
+  }
+  for (const name of ["docs/ROUTINES-AND-GOVERNANCE.md", "setup/harnesses/orca.md", "setup/templates/souls/optimizer.example.md"]) {
+    const content = read(name);
+    const links = content.split("\n").filter((line) => line.includes(file));
+    assert.equal(links.length, 1, name);
+    assert.match(links[0], /sob demanda/);
+    const section = content.split(/^## /m).find((s) => s.includes(file));
+    assert.doesNotMatch(name.includes("orca.md") ? links[0] : section, scheduled);
+    assert.doesNotMatch(content.split("\n").filter((line) => line.includes("automations create")).join("\n"), suite);
+  }
 });
 
 test("Otimizador embarcado mantém procedimento, modelos neutros e comandos do guia em sincronia", () => {

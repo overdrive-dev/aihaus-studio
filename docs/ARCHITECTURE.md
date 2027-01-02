@@ -2,6 +2,33 @@
 
 O **AIHAUS Studio** usa a **Organização** como unidade principal de agrupamento, mantendo o núcleo de regras (`core/`) 100% agnóstico.
 
+## Convenção de instruções em arquivos
+
+Os níveis L0 a L4 organizam a leitura. As camadas C1 a C4 indicam a quem a regra se aplica. Leia apenas o que a tarefa pede.
+
+- **L0** é o roteador na raiz. Abra o índice do núcleo.
+- **L1** é o `CONTEXT.md`. Siga a rota do papel ou da tarefa.
+- **L2** é o contrato de até 500 tokens. Descreva entradas, ações e saídas.
+- **L3** traz o detalhe sob demanda. Para um guia com várias etapas, use arquivos numerados e abra um por vez, em ordem.
+- **L4** guarda estado e recibos em disco, na área privada do projeto. Não os grave em nenhum repositório. Ao terminar uma etapa, grave o resultado parcial, a evidência e o próximo passo. Assim outra pessoa pode conferir o trabalho e retomá-lo.
+
+Em instruções novas, aponte só para o próximo nível. O índice também oferece acesso direto a políticas L3. Há referências entre contratos ou entre políticas. O compilador gera instruções, e quem executa a tarefa grava L4.
+
+Crie um contrato se a tarefa tiver entrada e saída próprias. Junte uma regra curta ao arquivo que já orienta a mesma decisão. Divida o conteúdo quando houver etapas independentes ou o contrato ultrapassar o limite. Aponte para a regra existente em vez de copiá-la.
+
+Exemplo de organização após a instalação
+
+```
+AGENTS.md
+core/
+  CONTEXT.md
+  workflows/revisao.md
+  governance/etapas-revisao-01.md
+  governance/etapas-revisao-02.md
+```
+
+Em L4, guarde `revisao/<id>/01.md` e `revisao/<id>/02.md` na pasta privada de cada revisão.
+
 ## As 4 camadas
 
 1. **Camada 1 — Core Agnóstico (`core/`)**

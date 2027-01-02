@@ -632,6 +632,8 @@ export function importFactoryGraph(factoryDir) {
     ["tool_watchdog", "watcher", "flow", "alerta real", "non_empty"],
     ["watcher", "tech_lead", "flow", "tópico órfão / escalação", null],
     ["watcher", "scrum_master", "flow", "vaga livre / pipeline", null],
+    ["po", "test-suite-hygiene", "flow", "revisão sob demanda pelo Tech Lead", null],
+    ["test-suite-hygiene", "tool_test_queue", "uses_tool", "medição se necessária", null],
     ["flow-sync", "onboarding-brownfield", "flow", "migração segura", null],
     ["onboarding-greenfield", "preflight", "flow", "novo projeto", null],
     ["sre_infra", "pm_global", "flow", "dúvida ou pacote §4", "escalate"],
