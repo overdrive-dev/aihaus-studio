@@ -115,8 +115,9 @@ function checkCode(code, line, table, vault, add, creating = false) {
   }
 }
 
-const negative = /\b(?:nunca|n[aã]o|jamais|evite|proibid[oa]s?|proibiç(?:ão|ões)|never|vedad[oa]s?|vetad[oa]s?|ningu[eé]m usa)\b/i;
-const historical = /\b(?:antig[oa]s?|revogad[oa]s?|substitu[ií]d[oa]s?|obsolet[oa]s?|histórico|descontinuad[oa]s?|foi removid[oa]|deixou de existir|em vez de|depreciad[oa]s?)\b/i;
+const negative = /\b(?:nunca|n[aã]o(?![-\s]+bloqueante\b)|jamais|evite|proibid[oa]s?|proibiç(?:ão|ões)|never|vedad[oa]s?|vetad[oa]s?|ningu[eé]m usa)\b/i;
+const historical = /\b(?:revogad[oa]s?|substitu[ií]d[oa]s?|obsolet[oa]s?|descontinuad[oa]s?|depreciad[oa]s?|foi aposentad[oa]|deixou de existir|em vez de|agora se chama)\b/i;
+const historyLabel = /\b(?:antig[oa]s?|histórico)\b(?!\s+(?:com|e)\b)|\bfoi removid[oa]\b|^removidos:/i;
 const conditional = /\b(?:se|sem|caso|exemplo)\b/i;
 const prefix = /^\s*(?:[-+*]\s+|\d+[.)]\s+)?/;
 const incomplete = [
@@ -129,7 +130,7 @@ const incomplete = [
     trigger: /^(?!.*\b(?:no|pelo) CI\b)(?:rode|execute|dispare|enfileire)\s+(?:(?:builds?,?\s+(?:e\s+)?)?(?:todos? (?:os )?|os )?testes?|npm (?:run )?test|node --(?:run test|test))\b/i },
 ];
 
-function checkProfile(lines, profile, add, bot) {
+function checkProfile(lines, profile, add, bot, spocContext) {
   const { projects, spoc } = profile;
   const isSpoc = bot.replace(/[ -]/g, "_").toLowerCase() === spoc || lines.some(line => /^#\s+PM Global\b/i.test(line));
   let scope;
@@ -144,7 +145,7 @@ function checkProfile(lines, profile, add, bot) {
     scope = project;
   }
   for (const [i, plain] of lines.entries()) {
-    if (spoc && !isSpoc && /^abra\s+(?:(?:um\s+)?cards?\s+)?needs you\s+(?:diret(?:o|amente)\s+)?(?:ao|para o)\s+titular[.!]?$/i.test(plain)) {
+    if (spoc && !isSpoc && !spocContext.has(i) && /^abra\s+(?:(?:um\s+)?cards?\s+)?needs you\s+(?:diret(?:o|amente)\s+)?(?:ao|para o)\s+titular[.!]?$/i.test(plain)) {
       add(i + 1, "spoc_bypass", "needs_you_spoc", "decision");
     }
     const count = plain.match(/^total de projetos:\s*(\d+)\.?$/i);
@@ -156,15 +157,22 @@ function checkProfile(lines, profile, add, bot) {
   }
 }
 
-function excluded(prose) {
-  const swap = prose.search(/\btroque\b/i);
-  return negative.test(prose) || historical.test(prose) || (swap >= 0 && /\bpor\b/i.test(prose.slice(swap)));
+function excluded(prose, heading = false) {
+  const swap = prose.search(/\btroque\b(?! de )/i);
+  return negative.test(prose) || historical.test(prose) || historyLabel.test(prose) ||
+    (!heading && /^evitar\b/i.test(prose.replace(prefix, ""))) || /·\s+virou\b|\bno lugar de\s+·|\bsubstitua\s+·+\s+por\b/i.test(prose) ||
+    (swap >= 0 && /\bpor\b/i.test(prose.slice(swap)));
 }
 
+const item = /^\s*(?:[-+*]|\d+[.)])\s/;
+const proviso = /^(?:só vale\b|exceção\s*:|sem (?:o )?PM Global(?: configurado)?[.!]?$|regra antiga|foi substituíd|é (?:vetado|exclusivo)|por meio do PM Global|na ausência do PM Global)/i;
+
 // A máscara mantém as posições e deixa a pontuação do código fora da divisão em frases.
-function instructions(lines, check) {
-  let blockedHeading = 0, list = false, continuation = false, fence, skipFence;
-  return lines.map((line, i) => {
+function instructions(source, check) {
+  const headings = [], qualified = new Set(), spocContext = new Set(), queued = new Set();
+  const lists = [];
+  let pending, continuation = false, fence, skipFence;
+  const lines = source.map((line, i) => {
     if (line.length > 8192) return "";
     const marker = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
     if (fence) {
@@ -172,55 +180,85 @@ function instructions(lines, check) {
       else if (!skipFence && !line.trimStart().startsWith("#")) check(line, i + 1, true);
       return "";
     }
-    const heading = line.match(/^\s*(#{1,6})\s/)?.[1].length;
-    const item = /^\s*(?:[-+*]|\d+[.)])\s/.test(line);
-    if (heading) {
-      if (blockedHeading === 1 || heading <= blockedHeading) blockedHeading = 0;
-      list = continuation = false;
-    }
     if (!line.trim()) {
-      if (list) list = "pending";
+      if (pending?.adjacent) pending = undefined;
       continuation = false;
       return "";
     }
-    if (list === "pending") list = item || Boolean(marker);
+    const masked = line.replace(/`[^`]*`/g, code => "·".repeat(code.length));
+    const heading = line.match(/^\s*(#{1,6})\s+(.+)/);
+    if (heading) {
+      const level = heading[1].length;
+      const title = heading[2].replace(/[`*]/g, "").trim();
+      // O título principal só rege a introdução. Os demais incluem subtítulos.
+      headings[1] = undefined;
+      headings.length = level;
+      if (excluded(title, true)) headings[level] = "blocked";
+      else if (/^(?:limites|evitar|vetos|fora do escopo)\b/i.test(title) ||
+          (level >= 2 && /\bPM Global\b/i.test(title))) headings[level] = "spoc";
+      else if (/\bdev(?:eloper)?\b/i.test(title) && /\busa a fila\b/i.test(title)) headings[level] = "queued";
+      if (conditional.test(title) && !/[.!?;]$/.test(title)) qualified.add(i + 1);
+      lists.length = 0;
+      pending = undefined;
+      continuation = false;
+    }
+    // Um rótulo em item só rege uma sublista. O primeiro item fixa o recuo dela.
+    const indent = line.length - line.trimStart().length;
+    const isItem = item.test(line);
+    if (pending && indent <= pending.indent) pending = undefined;
+    if (isItem || marker) {
+      while (lists.length && indent < lists.at(-1).indent) lists.pop();
+      if (pending) lists.push({ indent, kind: pending.kind });
+    } else if (!indent) lists.length = 0;
+    if (lists.length || pending) qualified.add(i);
+    if (headings.includes("spoc")) spocContext.add(i);
+    if (headings.includes("queued")) queued.add(i);
+    pending = undefined;
+    const blocked = lists.at(-1)?.kind === "blocked" || headings.includes("blocked");
     if (marker) {
       fence = marker;
-      skipFence = blockedHeading || list || continuation;
+      skipFence = blocked || continuation;
       continuation = false;
       return "";
     }
-    if (blockedHeading || list) return "";
-    const masked = line.replace(/`[^`]*`/g, code => "·".repeat(code.length));
-    const next = lines[i + 1]?.trim() ?? "";
+    if (blocked) return "";
+    const next = source[i + 1]?.trim() ?? "";
+    if (proviso.test(next)) qualified.add(i);
     let offset = 0, allowed = "";
     for (const prose of masked.split(/(?<=[.!?;])(?=\s)/)) {
       const part = line.slice(offset, offset + prose.length);
       offset += prose.length;
-      const blocked = excluded(prose);
+      const excludedHere = excluded(prose);
+      const skip = continuation || excludedHere;
       // Uma ressalva entre parênteses não proíbe a lista inteira.
       const label = prose.replace(/\([^()]*\)|\*/g, "").trim();
-      if (heading && blocked) blockedHeading = heading;
-      if ((label.endsWith(":") && excluded(label)) ||
-          /^(?:nunca(?: faça)?|never|proibições)$/i.test(label)) list = "pending";
-      const skip = continuation || blocked || (offset === line.length && !/[.!?;]$/.test(label) &&
-        /^(?:foi (?:substituíd|removid)|deixou de existir)/i.test(next));
-      continuation = blocked && !/[.!?;:]$/.test(prose.trim()) && (!item || !/^(?:[-+*]|\d+[.)])\s/.test(next));
-      if (skip) continue;
+      if (!heading && offset === line.length) {
+        const parent = isItem ? indent : -1;
+        if ((label.endsWith(":") && excluded(label)) ||
+            /^(?:nunca(?: faça)?|never|proibições)$/i.test(label)) pending = { kind: "blocked", indent: parent };
+        else if (proviso.test(label) || (conditional.test(label) && label.endsWith(":"))) {
+          pending = { kind: "qualified", indent: parent, adjacent: !label.endsWith(":") };
+        } else if (conditional.test(label) && !/[.!?;]$/.test(label)) qualified.add(i + 1);
+      }
+      continuation = (skip && /;$/.test(label) && /^\s+(?:nem|ou)\b/i.test(masked.slice(offset))) ||
+        (excludedHere && !/[.!?;:]$/.test(label) && (!isItem || !item.test(next)));
+      if (skip || (offset === line.length && !/[.!?;]$/.test(label) &&
+          /^(?:foi (?:substituíd|removid)|deixou de existir)/i.test(next))) continue;
       check(part, i + 1, false, prose);
       if (!conditional.test(prose)) allowed += part;
     }
-    return /^(?:regra antiga|foi substituíd|é (?:vetado|exclusivo)|por meio do PM Global|na ausência do PM Global)/i.test(next) ? "" : allowed;
+    return allowed;
   });
+  return { lines, qualified, spocContext, queued };
 }
 
 function inspect(text, profile, table, add, bot, today, vault) {
   const source = text.replace(/\n$/, "").split("\n");
   if (source.length > MAX_LINES) add(MAX_LINES + 1, "line_budget_exceeded", String(MAX_LINES));
-  const lines = instructions(source, (part, line, fenced, prose) => {
+  const { lines, qualified, spocContext, queued } = instructions(source, (part, line, fenced, prose) => {
     if (fenced) checkCode(part, line, table, vault, add);
     else {
-      const creation = prose.search(/\b(?:salve|grave|crie)\b/i);
+      const creation = prose.search(/\b(?:salve|grave|crie|gere(?=\s+·)|registre em|gravar em|sincronize para)\b/i);
       for (const match of part.matchAll(/`([^`]+)`/g)) {
         checkCode(match[1], line, table, vault, add, creation >= 0 && creation < match.index);
       }
@@ -246,15 +284,13 @@ function inspect(text, profile, table, add, bot, today, vault) {
   const all = text.replace(/[`*]/g, "");
   for (const { code, detail, required, trigger, context } of incomplete) {
     if (required.test(all)) continue;
-    const index = plain.findIndex(line => line.split(/[.;]\s+/).some(part => trigger.test(part) && (!context || context.test(part))));
+    const index = plain.findIndex((line, i) => (code !== "missing_heavy_run" || !queued.has(i)) &&
+      line.split(/[.;]\s+/).some(part => trigger.test(part) && (!context || context.test(part))));
     if (index >= 0) add(index + 1, code, detail);
   }
   // Uma frase isolada não basta para declarar uma contradição com o perfil.
-  if (profile) checkProfile(plain.map((line, i) => {
-    const previous = source[i - 1]?.trim() ?? "";
-    if (conditional.test(previous) && !/[.!?;]$/.test(previous)) return "";
-    return lines[i] === source[i] ? line : "";
-  }), profile, add, bot);
+  if (profile) checkProfile(plain.map((line, i) =>
+    lines[i] === source[i] && !qualified.has(i) ? line : ""), profile, add, bot, spocContext);
 }
 
 export function auditSouls({ souls, profile, mirror, usage }) {
@@ -292,12 +328,14 @@ export function auditSouls({ souls, profile, mirror, usage }) {
   for (const key of [...new Set([...active.keys(), ...copies.keys()])].sort()) {
     const name = active.get(key) ?? copies.get(key);
     const bot = /^[\p{L}\p{N} _.-]{1,100}$/u.test(name) && !sensitive.test(name) ? name : "…";
-    let count = 0;
+    const count = { technical: 0, decision: 0 };
     const add = (line, code, detail, kind = "technical") => {
       total++;
       if (kind === "decision") decision++;
       by_code[code] = (by_code[code] ?? 0) + 1;
-      if (kind === "decision" || ++count <= 50) findings.push({ bot, line, code, class: kind, detail });
+      const finding = { bot, line, code, class: kind, detail };
+      if (++count[kind] <= 50) findings.push(finding);
+      else if (code === "mirror_diff") findings[findings.findLastIndex(f => f.class === kind)] = finding;
     };
     function read(dir, folder, side) {
       if (!folder) { add(1, side + "_missing", "SOUL.md"); return null; }
