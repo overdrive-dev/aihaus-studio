@@ -1481,7 +1481,9 @@ test("melhoria recursiva: escolha por parte, vínculos e encerramento no Orca", 
   assert.match(guide, /soul_missing.*renomeado ou arquivado.*não autoriza restaurar, apagar ou recriar/);
   assert.ok(guide.includes("Confirmada a baixa do bot, o responsável move a cópia para fora da pasta do espelho."));
   assert.ok(guide.includes(soulPolicy));
-  assert.match(guide, /todos os achados `decision` e até 50 achados `technical` por bot.*truncated.*omitted_findings/);
+  assert.match(guide, /até 50 achados `decision` e 50 `technical` por bot.*limites são independentes.*truncated.*omitted_findings/);
+  assert.match(guide, /`missing_heavy_run` e `spoc_bypass`.*começo da frase/);
+  assert.match(guide, /Títulos de proibição ou histórico.*PM Global.*fila pelo Dev/);
   assert.match(guide, /`healthy` não prova a ausência de comandos antigos.*código Markdown.*proibição ou histórico.*`policy_mismatch`/);
   assert.ok(read("setup/SETUP-WITH-LLM.md").includes("Se `autonomy_policy.memory` faltar, use `needs_you` só para editar `SOUL.md`. Essa é uma exceção à regra geral de `autonomous` para campos ausentes."));
   assert.match(guide, /Otimizador — Melhoria Recursiva Diária.*memory-prune.*soul-audit.*mesma diária/);
