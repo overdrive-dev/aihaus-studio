@@ -66,10 +66,11 @@ function isStructuralFile(filePath) {
   return STRUCTURAL_PATTERNS.some((re) => re.test(f));
 }
 
-function runGit(repoDir, args, { input, baseRef } = {}) {
+function runGit(repoDir, args, { input, baseRef, allowNoMatch = false } = {}) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
   env.GIT_NO_REPLACE_OBJECTS = "1";
   const res = spawnSync("git", ["-C", repoDir, ...args], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, env, input });
+  if (allowNoMatch && res.status === 1 && !res.error && !res.stderr && !res.stdout) return "";
   if (res.error || res.status !== 0) {
     const detail = res.error?.message || res.stderr?.trim() || `status ${res.status}`;
     throw new Error(`git ${brief(args.join(" "))} falhou em ${brief(repoDir)}: ${brief(detail)}`);
@@ -80,46 +81,87 @@ function runGit(repoDir, args, { input, baseRef } = {}) {
   return res.stdout;
 }
 
+export function hasAssumeUnchanged(repo) {
+  return /(?:^|\0)[a-z] /.test(runGit(repo, ["ls-files", "-v", "-z", "--full-name", "--", ":/"]));
+}
+
 function hasLocalChanges(repo) {
+  if (hasAssumeUnchanged(repo)) throw new Error("Remova assume-unchanged para conferir as alterações locais.");
   return !!runGit(repo, ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]);
 }
 
-export function inspectGitDiff(repoDir, { baseRef = "HEAD~1", headRef = "HEAD", includeWorkingTree = false, checksGreen = false } = {}) {
-  const repo = path.resolve(repoDir);
-  const filesMap = new Map();
-
-  const resolve = (ref, base = false) => runGit(repo, ["-c", "core.warnAmbiguousRefs=true", "rev-parse", "--verify",
-    "--end-of-options", `${ref}^{commit}`], { baseRef: base ? ref : undefined }).trim();
-  const emptyTree = () => runGit(repo, ["hash-object", "-t", "tree", "--stdin"]).trim();
-  const baseSha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(baseRef) && baseRef.toLowerCase() === emptyTree()
-    ? baseRef.toLowerCase() : resolve(baseRef, true);
-  const dirty = includeWorkingTree && hasLocalChanges(repo);
-  const headSha = dirty ? null : resolve(includeWorkingTree && !checksGreen ? "HEAD" : headRef);
-  if (checksGreen && headRef !== "HEAD" && headSha !== resolve("HEAD")) {
-    throw new Error("Com --checks-green, --head deve identificar o HEAD atual.");
-  }
-  const refs = dirty ? [baseSha] : [baseSha, headSha];
-  const args = ["--numstat", "-z", "-M", "--ignore-submodules=none", ...refs, "--"];
-  let stats = runGit(repo, ["diff", ...args]);
-  let attributes = [];
-  if (/(?:^|\0)-\t-\t/.test(stats)) {
-    // Ao retirar os atributos, preserve a equivalência LF/CRLF da prévia.
-    attributes = ["--attr-source=" + emptyTree()];
-    try { stats = runGit(repo, [...attributes, "diff", ...(dirty ? ["--ignore-cr-at-eol"] : []), ...args]); }
-    catch { attributes = []; } // Git sem --attr-source. Confira os atributos ainda em vigor.
-  }
+function numstat(stats) {
+  const files = new Map();
   const records = stats.split("\0");
   for (let i = 0; i < records.length - 1; i++) {
     const [insRaw, delRaw, ...rest] = records[i].split("\t");
-    // With -z a rename has an empty name followed by two NUL-delimited paths.
+    // Com -z, o renome traz nome vazio seguido dos dois caminhos.
     const name = rest.join("\t");
     const previous = name ? null : normPath(records[++i]);
     const file = normPath(name || records[++i]);
     const binary = insRaw === "-" || delRaw === "-";
     const insertions = binary ? 0 : Number(insRaw) || 0;
     const deletions = binary ? 0 : Number(delRaw) || 0;
-    filesMap.set(file, { path: file, insertions, deletions, lines: insertions + deletions, binary });
-    if (previous) filesMap.get(file).previous_path = previous;
+    files.set(file, { path: file, insertions, deletions, lines: insertions + deletions, binary });
+    if (previous) files.get(file).previous_path = previous;
+  }
+  return files;
+}
+
+function hiddenCounts(repo, attributes, paths) {
+  const root = path.resolve(repo, runGit(repo, ["rev-parse", "--show-cdup"]).trim());
+  // --all omite atributos ausentes e distingue um driver chamado "unspecified".
+  const fields = runGit(root, [...attributes, "check-attr", "-z", "--stdin", "--all"],
+    { input: paths.join("\0") + "\0" }).split("\0");
+  const hidden = new Set();
+  if (fields.length === 1) return hidden;
+  const config = runGit(root, ["config", "-z", "--type=bool", "--get-regexp", "^diff\\..*\\.binary$"], { allowNoMatch: true });
+  const drivers = new Map();
+  for (const entry of config.split("\0")) {
+    const [key, value] = entry.split("\n");
+    if (key) drivers.set(key, value === "true");
+  }
+  for (let i = 0; i < fields.length - 1; i += 3) {
+    const driver = fields[i + 2];
+    if (fields[i + 1] === "diff" && (driver === "unset" || drivers.get("diff." + driver + ".binary"))) hidden.add(fields[i]);
+  }
+  return hidden;
+}
+
+export function inspectGitDiff(repoDir, { baseRef = "HEAD~1", headRef = "HEAD", includeWorkingTree = false, checksGreen = false } = {}) {
+  const repo = path.resolve(repoDir);
+
+  const resolve = (ref, base = false) => runGit(repo, ["-c", "core.warnAmbiguousRefs=true", "rev-parse", "--verify",
+    "--end-of-options", `${ref}^{commit}`], { baseRef: base ? ref : undefined }).trim();
+  const emptyTree = () => runGit(repo, ["hash-object", "-t", "tree", "--stdin"]).trim();
+  const baseSha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(baseRef) && baseRef.toLowerCase() === emptyTree()
+    ? baseRef.toLowerCase() : resolve(baseRef, true);
+  if (baseRef.startsWith("origin/") && baseSha !== resolve("refs/remotes/" + baseRef, true)) {
+    throw new Error("Base diferente da referência remota. Use o nome completo da referência ou o SHA.");
+  }
+  const dirty = includeWorkingTree && hasLocalChanges(repo);
+  const headSha = dirty ? null : resolve(includeWorkingTree && !checksGreen ? "HEAD" : headRef);
+  if (checksGreen && headRef !== "HEAD" && headSha !== resolve("HEAD")) {
+    throw new Error("Com --checks-green, --head deve identificar o HEAD atual.");
+  }
+  const refs = dirty ? [baseSha] : [baseSha, headSha];
+  const args = ["--numstat", "-z", "-M", "--no-relative", "--ignore-submodules=none", ...refs, "--"];
+  const diff = (attributes = []) => numstat(runGit(repo, ["-c", "core.bigFileThreshold=512m", ...attributes,
+    "diff", ...(dirty && attributes.length ? ["--ignore-cr-at-eol"] : []), ...args]));
+  const filesMap = diff();
+  let attributes = [];
+  const missing = [...filesMap.values()].filter((f) => f.binary);
+  if (missing.length) {
+    attributes = ["--attr-source=" + emptyTree()];
+    try {
+      // Mantenha os pares de renome e as contagens já obtidas com os atributos do projeto.
+      const recount = diff(attributes);
+      for (const file of missing) {
+        const next = recount.get(file.path);
+        if (!next || next.previous_path !== file.previous_path) file.count_unavailable = true;
+        else if (!next.binary) filesMap.set(file.path, next);
+      }
+    } catch { attributes = []; } // Git sem --attr-source. Confira os atributos ainda em vigor.
   }
 
   if (dirty) {
@@ -137,12 +179,7 @@ export function inspectGitDiff(repoDir, { baseRef = "HEAD~1", headRef = "HEAD", 
   const binaryPaths = files.filter((f) => f.binary).flatMap((f) => f.previous_path ? [f.previous_path, f.path] : [f.path]);
   if (binaryPaths.length) {
     // Atributos locais ainda podem determinar o resultado mesmo com --attr-source.
-    const root = runGit(repo, ["rev-parse", "--show-toplevel"]).trim();
-    const fields = runGit(root, [...attributes, "check-attr", "-z", "--stdin", "diff"], { input: binaryPaths.join("\0") + "\0" }).split("\0");
-    const hidden = new Set();
-    for (let i = 0; i < fields.length - 1; i += 3) {
-      if (fields[i + 2] !== "unspecified") hidden.add(fields[i]);
-    }
+    const hidden = hiddenCounts(repo, attributes, binaryPaths);
     for (const file of files) {
       if (hidden.has(file.path) || hidden.has(file.previous_path)) file.count_unavailable = true;
     }

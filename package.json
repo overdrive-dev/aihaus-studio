@@ -35,6 +35,6 @@
     "serve": "node bin/aihaus-studio.mjs serve --graph graphs/factory-v8.icm-flow.json --factory ../aihaus-factory",
     "serve:flowchart": "node bin/aihaus-studio.mjs serve-flowchart --graph graphs/orca-jornada-v1.icm-flow.json",
     "serve:workflow": "node bin/aihaus-studio.mjs serve-flowchart --graph graphs/orca-workflow-v2.icm-flow.json",
-    "test": "node --test --test-concurrency=1 --test-timeout=300000 tests/studio.test.mjs tests/flowchart.test.mjs tests/vault.test.mjs tests/runtime.test.mjs tests/soul-audit.test.mjs tests/host.test.mjs tests/telemetry.test.mjs"
+    "test": "node --test --test-concurrency=1 --test-timeout=300000 tests/studio.test.mjs tests/flowchart.test.mjs tests/vault.test.mjs tests/runtime.test.mjs tests/review.test.mjs tests/soul-audit.test.mjs tests/host.test.mjs tests/telemetry.test.mjs"
   }
 }
