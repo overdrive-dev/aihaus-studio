@@ -47,13 +47,12 @@ function parseArgs(argv) {
   for (let i = start; i < argv.length; i += 1) {
     const token = argv[i];
     if (!token.startsWith("--")) {
-      if (["heavy-run", "hold", "watchdog", "optimizer-report"].includes(cmd)) subcmd = token || "<vazio>";
+      if (["heavy-run", "hold", "watchdog", "optimizer-report", "diff-check", "verify-gate"].includes(cmd)) subcmd = token || "<vazio>";
       continue;
     }
-    if ((["diff-check", "p02"].includes(cmd) && token.startsWith("--config=")) ||
-        (cmd === "diff-check" && /^--(?:checks-green|repo|input|base|head|sensitive|initial-level)=/.test(token)) ||
+    if ((cmd === "p02" && token.startsWith("--config=")) ||
         (cmd === "watchdog" && /^--(?:config|worktree|repo|profile|reserve|state-file|collect-input)=/.test(token)) ||
-        (["heavy-run", "hold", "optimizer-report"].includes(cmd) && token.includes("="))) {
+        (["heavy-run", "hold", "optimizer-report", "diff-check", "verify-gate"].includes(cmd) && token.includes("="))) {
       const index = token.indexOf("=");
       flags[token.slice(2, index)] = token.slice(index + 1);
       continue;
@@ -312,6 +311,18 @@ export async function main(argv) {
   const { cmd, subcmd, flags } = parseArgs(argv);
 
   try {
+    if (cmd === "diff-check" || cmd === "verify-gate") {
+      const switches = cmd === "diff-check" ? ["checks-green", "working-tree", "complex-bundle", "owner-request"] : [];
+      const options = cmd === "diff-check"
+        ? ["repo", "input", "config", "base", "head", "sensitive", "initial-level", "max-quick-lines"] : ["repo", "input"];
+      if (subcmd) throw new Error("Argumento inesperado em " + cmd + ": " + subcmd);
+      for (const [key, value] of Object.entries(flags)) {
+        if (switches.includes(key) && [true, "true", "false"].includes(value)) flags[key] = value !== "false";
+        else if (!options.includes(key) || typeof value !== "string" || !value.trim()) {
+          throw new Error("Opção inválida de " + cmd + ": --" + key);
+        }
+      }
+    }
     if (cmd === "import") {
       const factoryDir = flags.factory;
       const outFile = flags.out ?? "graphs/factory-v8.icm-flow.json";
@@ -504,7 +515,7 @@ export async function main(argv) {
       if (flags.repo !== undefined && flags.input !== undefined) throw new Error("Escolha --repo ou --input.");
       const snapshot = flags.input ? readGraph(flags.input) : null;
       const sensitivePaths = flags.sensitive ? String(flags.sensitive).split(",").map((s) => s.trim()).filter(Boolean) : [];
-      if (flags.sensitive !== undefined && (flags.sensitive === true || !sensitivePaths.length)) {
+      if (flags.sensitive !== undefined && !sensitivePaths.length) {
         throw new Error("Informe os caminhos de --sensitive.");
       }
       if (flags["initial-level"] !== undefined && !Object.hasOwn(LEVEL_RANK, flags["initial-level"])) {
@@ -521,7 +532,7 @@ export async function main(argv) {
         initialLevel: flags["initial-level"] || null,
         isComplexBundle: Boolean(flags["complex-bundle"]),
         ownerRequestedTribunal: Boolean(flags["owner-request"]),
-        checksGreen: flags["checks-green"] === undefined ? undefined : [true, "true"].includes(flags["checks-green"]),
+        checksGreen: flags["checks-green"],
         maxQuickLines: flags["max-quick-lines"] ? Number(flags["max-quick-lines"]) : 30,
       });
       print(res);
@@ -871,7 +882,7 @@ export async function main(argv) {
       return 2;
     }
     const message = err?.message ?? String(err);
-    print({ ok: false, error: cmd === "diff-check" ? brief(message) : message });
+    print({ ok: false, error: ["diff-check", "verify-gate"].includes(cmd) ? brief(message) : message });
     return 2;
   }
 }

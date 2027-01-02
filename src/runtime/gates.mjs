@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { brief, inspectNestedRepositories } from "./nested-repositories.mjs";
-import { hasAssumeUnchanged, LEVEL_RANK } from "./diff-check.mjs";
+import { LEVEL_RANK, reviewWorktree } from "./diff-check.mjs";
 import { localOwner, pidAlive, readJson, withFileLock, writeJsonAtomic } from "./state-file.mjs";
 
 const SHA40_RE = /^[0-9a-f]{40}$/i;
@@ -39,11 +39,11 @@ function git(repo, args, opts = {}) {
 
 function actorId(value) {
   if (typeof value !== "string") return "";
-  // A junção entre letras persas ou após o virama hindi não distingue autores.
-  const name = value.replace(/(?<=[\p{L}&&\p{Script=Arabic}]\p{M}*)\u200c(?=[\p{L}&&\p{Script=Arabic}])/gv, "")
-    .replace(/(?<=[\p{L}&&\p{Script=Devanagari}]\u094d)[\u200c\u200d](?=[\p{L}&&\p{Script=Devanagari}])/gv, "");
+  // A junção persa e a junção após o virama hindi não distinguem autores.
+  const name = value.replace(/(?<=[\p{L}&&\p{Script=Arabic}]\p{M}*)\u200c(?=[\p{L}&&\p{Script=Arabic}]| |$)/gv, "")
+    .replace(/(?<=[\p{L}&&\p{Script=Devanagari}]\u093c?\u094d)[\u200c\u200d](?=[\p{L}&&\p{Script=Devanagari}])/gv, "");
   // Sequências de emoji válidas podem conter seletores e caracteres de junção.
-  if (/(?! )[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u{1d159}]/u.test(name.replace(/\p{RGI_Emoji}/gv, ""))) return "";
+  if (/(?! )[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u{1d159}]/u.test(name.replace(/\p{RGI_Emoji}/gv, " "))) return "";
   return name.replace(/\ufe0f/g, "").trim().replace(/ +/g, " ").toLowerCase().normalize("NFC");
 }
 
@@ -69,11 +69,11 @@ export function verifyGate({
   if (repo) {
     const head = git(path.resolve(repo), ["--no-replace-objects", "rev-parse", "HEAD"]).stdout.trim();
     if (!matchesSha(head)) {
-      violations.push({ code: "head_mismatch", head, expected: expectedSha, message: "Confira o candidato em HEAD e atualize expectedSha." });
+      violations.push({ code: "head_mismatch", head, expected: verdictText(expectedSha), message: "Confira o candidato em HEAD e atualize expectedSha." });
     }
-    const dirty = git(path.resolve(repo), ["--no-replace-objects", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]).stdout.trim();
-    if (dirty.length > 0 || hasAssumeUnchanged(path.resolve(repo))) {
-      violations.push({ code: "dirty_worktree", message: "Resolva as alterações locais, remova assume-unchanged e confira o SHA com a árvore limpa." });
+    const { dirty, problem } = reviewWorktree(path.resolve(repo));
+    if (dirty || problem) {
+      violations.push({ code: "dirty_worktree", message: problem ?? "Resolva as alterações locais e confira o SHA com a árvore limpa." });
     }
   }
 
@@ -144,11 +144,12 @@ export function verifyGate({
     const before = blocking.length;
     for (const f of v.findings ?? []) {
       const severity = typeof f?.severity === "string" ? f.severity.trim().toUpperCase() : "";
+      const id = typeof f?.id === "number" ? f.id : verdictText(f?.id);
       if (!["P0", "P1", "P2", "P3"].includes(severity)) {
-        violations.push({ code: "invalid_severity", role: v.role, id: f?.id, message: "Informe a severidade de cada achado como P0, P1, P2 ou P3." });
+        violations.push({ code: "invalid_severity", role: v.role, id, message: "Informe a severidade de cada achado como P0, P1, P2 ou P3." });
         continue;
       }
-      const finding = { role: v.role, severity, id: f.id ?? null, summary: f.summary ?? "" };
+      const finding = { role: v.role, severity, id, summary: verdictText(f.summary) ?? "" };
       if (severity === "P0" || severity === "P1") {
         blocking.push({ ...finding, owner_reserved: Boolean(f.owner_reserved) });
       } else {
@@ -178,9 +179,9 @@ export function verifyGate({
   return {
     ok: violations.length === 0,
     status,
-    review_level: reviewLevel,
-    expected_sha: expectedSha,
-    base_sha: baseSha ?? null,
+    review_level: verdictText(reviewLevel),
+    expected_sha: verdictText(expectedSha),
+    base_sha: verdictText(baseSha),
     waiver_applied: waiverApplied,
     warnings: diffReport && !Array.isArray(diffReport.config_sensitive_paths) ? ["missing_config"] : [],
     violations,
