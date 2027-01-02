@@ -146,9 +146,14 @@ function testHasPreference(state, now, limits, running) {
   return true;
 }
 
-function testRam(job, current, limits) {
-  // A partida do pesado pode aparecer na medição depois de vencer a reserva de CPU.
-  if (!job.small) return !job.reserve && current.at < Date.parse(job.admitted_at) + sharedReserveMs ? limits.heavy_cost.ram : 0;
+function testRam(job, current, limits, reviewer) {
+  if (!job.small) {
+    if (reviewer || job.reserve) return 0;
+    // Só o horário ISO gravado pela fila comprova o fim da partida do pesado.
+    const start = typeof job.admitted_at === "string" ? Date.parse(job.admitted_at) : NaN;
+    const valid = Number.isFinite(start) && new Date(start).toISOString() === job.admitted_at;
+    return valid && current.at - start >= sharedReserveMs ? 0 : limits.heavy_cost.ram;
+  }
   const total = current.total_bytes;
   if (!Number.isFinite(total) || total <= 0) return Infinity;
   const mb = Number.isSafeInteger(job.memory_mb) && job.memory_mb > 0 ? job.memory_mb : limits.small_max_mb;
@@ -196,12 +201,12 @@ export function admitHost(state, now, { limits, current, resources, kind = "heav
   const projected = ram + reserved("ram");
   const cost = reviewer ? limits.reviewer_cost : limits[kind + "_cost"];
   if (duringTest) {
-    const declared = running.reduce((sum, job) => sum + testRam(job, current, limits), 0);
+    const declared = running.reduce((sum, job) => sum + testRam(job, current, limits, reviewer), 0);
     if (!Number.isFinite(declared)) return deny("ram_unavailable", { metric: "ram" });
     const projected_ram_percent = projected + cost.ram + declared;
     if (projected_ram_percent > limits.worker_ram_percent) return deny("ram_reservation", { metric: "ram", projected_ram_percent });
     // Não interrompa a recuperação de RAM para o próximo pesado.
-    if (ram < limits.max_ram_percent && ram + cost.ram >= limits.max_ram_percent &&
+    if (!reviewer && ram < limits.max_ram_percent && ram + cost.ram >= limits.max_ram_percent &&
         holds.some((h) => h.status === "active" && h.ram_since?.heavy != null)) return deny("capacity_high", { metric: "ram" });
   }
   if (projected >= ramThresholds(limits)[type]) return deny("capacity_high", { metric: "ram" });

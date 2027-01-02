@@ -248,8 +248,47 @@ test("partida do pesado conta uma vez até a leitura de 240 s e respeita a recup
   assert.equal(check(90_000, 77).projected_ram_percent, 91);
   assert.equal(check(239_999, 77).reason, "ram_reservation");
   assert.ok(check(240_000, 86).ok);
-  assert.equal(check(241_000, 79).reason, "capacity_high");
+  assert.equal(check(241_000, 76).reason, "capacity_high"); // 76 + 4 atinge o teto do pesado.
+  assert.equal(check(241_001, 79).reason, "capacity_high");
   assert.ok(check(301_000, 79).ok);
+});
+
+test("só o worker prevê a partida do pesado até comprovar os 240 s", () => {
+  const now = Date.parse("2026-01-01T12:00:00Z");
+  for (const admitted_at of [undefined, null, "inválido", 0, "0", iso(now - 239_999)]) {
+    const job = { lane: "heavy", status: "running" };
+    if (admitted_at !== undefined) job.admitted_at = admitted_at;
+    const check = (reserve) => admitHost({ jobs: [job], samples: [counter(now - 60_000)] }, now, {
+      kind: "worker", reserve, limits, current: counter(now, 40, 80),
+    });
+    assert.equal(check("worker").projected_ram_percent, 94);
+    assert.ok(check("reviewer").ok);
+  }
+});
+
+test("recuperação só do pequeno não barra o worker no teto do pesado", () => {
+  const hold = { id: "h", status: "active", reason: "capacity_high", scope: "all", resource: { metric: "ram" },
+    ram_since: { small: null }, created_at: iso(300_000), waiting: [] };
+  const state = { jobs: [{ lane: "heavy", status: "running", admitted_at: iso(0) }], holds: [hold], samples: [counter(240_000)] };
+  assert.ok(admitHost(state, 300_000, { kind: "worker", reserve: "worker", limits, current: counter(300_000, 40, 76) }).ok);
+  assert.deepEqual(hold.ram_since, { small: 300_000 });
+});
+
+test("revisor mantém 17 de 19 entradas durante o pesado com cinco minutos sem leituras entre pedidos", async (t) => {
+  const config = hostLimits({ host_limits: { max_cpu_percent: 85, max_ram_percent: 88, small_ram_percent: 89, reviewer_cost: { ram: 2 } } });
+  const { opts, queue, advance } = fixture(t, { limits: config });
+  const seq = queue("enqueue", { owner: localOwner }).job.seq;
+  assert.ok((await checkHostCapacity({ ...opts, seq })).job);
+  const start = opts.now();
+  let admitted = 0;
+  for (let i = 1; i <= 19; i++) {
+    advance(start + i * 300_000 - opts.now());
+    assert.equal(queue("heartbeat", { seq }).job.status, "running");
+    const ram = i <= 2 ? 89 : 86 + i % 2;
+    const result = await checkHostCapacity({ ...opts, reserve: "reviewer", sample: () => counter(opts.now(), 40, ram) });
+    if (result.ok) admitted++;
+  }
+  assert.equal(admitted, 17);
 });
 
 test("sem teste na concessão, revisor mantém 240 s independentemente da janela de CPU", () => {
@@ -448,7 +487,8 @@ test("reservas inválidas não apagam vizinhas válidas nem contaminam a projeç
     s.samples = [counter(0)];
     s.workers = [null, entry(90_000, { cpu: 1 }), entry(90_000, { ram: 1 }), valid,
       entry(90_000, { cpu: -5, ram: 1 }), entry(90_000, { cpu: 5, ram: -20 }),
-      entry(150_001), { ...entry(240_001), kind: "reviewer" }, { ...valid, expires_at: iso(start + 999_999) }];
+      entry(150_001), { ...entry(239_999), kind: "worker" }, { ...entry(240_001), kind: "reviewer" },
+      { ...valid, expires_at: iso(start + 999_999) }];
   });
   const review = () => checkHostCapacity({ ...opts, reserve: "reviewer", sample: () => counter(start, 40, 76) });
   assert.equal((await review()).reason, "reviewer_reserved");
@@ -458,13 +498,18 @@ test("reservas inválidas não apagam vizinhas válidas nem contaminam a projeç
   assert.ok((await review()).ok);
 });
 
-test("limite opcional de workers e vencimento da reserva", async (t) => {
-  const { opts, advance } = fixture(t, { limits: { ...limits, max_workers: 1 } });
+test("limite opcional de workers e vencimento da reserva sem teste em execução", async (t) => {
+  const { opts, advance, read, queue } = fixture(t, { limits: { ...limits, max_workers: 1 } });
   const worker = () => checkHostCapacity({ ...opts, reserve: "worker" });
   assert.ok((await worker()).reserve);
   assert.equal((await worker()).reason, "count_limit");
   advance(90_000);
   assert.ok((await worker()).reserve);
+  assert.equal(read().last_reviewer_end, undefined);
+  queue("enqueue");
+  advance(90_000);
+  assert.equal(queue("status").queued_count, 1);
+  assert.equal(read().last_reviewer_end, undefined);
 });
 
 test("claim respeita prioridade, FIFO, SHA superado e não interrompe execução a 99%", async (t) => {
@@ -1610,8 +1655,7 @@ test("recuo do relógio reinicia o prazo de um PID observado com heartbeat venci
 });
 
 test("24 h de teste pequeno com pedido de revisor a cada 5 min e revisões de 30 min", (t) => {
-  // Custos de 4 e 6 pontos podem interromper a recuperação para o próximo pesado.
-  const counts = { 1: [288, 240, 48, 0, 0, 0], 4: [124, 48, 0, 0, 0, 0], 6: [83, 0, 0, 0, 0, 0] };
+  const counts = { 1: [288, 240, 48, 0, 0, 0], 4: [144, 48, 0, 0, 0, 0], 6: [96, 0, 0, 0, 0, 0] };
   for (const cost of [1, 4, 6]) for (const [i, base] of [70, 80, 84, 86, 87, 89].entries()) {
     const config = hostLimits({ host_limits: { reviewer_cost: { ram: cost } } });
     const state = { jobs: [{ lane: "heavy", status: "running", small: true, seq: 1, memory_mb: 1024 }], samples: [counter(-60_000, 40, base)] };
