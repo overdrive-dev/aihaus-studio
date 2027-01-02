@@ -17,7 +17,7 @@ Boilerplate **standalone, offline e agnóstico de harness** para montar, visuali
 
 ### 1. Pré-requisitos
 - Node.js **22+**
-- Git
+- Git **2.39.0+** para o `p02`, que usa [`git symbolic-ref --no-recurse`](https://git-scm.com/docs/git-symbolic-ref/2.39.0)
 - Pelo menos um harness/CLI de agentes (Orca, Paseo, Hermes, OpenCode, T3, Claude Code, Codex ou equivalente)
 
 ### 2. Visualizar e validar o blueprint

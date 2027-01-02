@@ -19,7 +19,7 @@ import {
   rotatePassphrase,
   setSecret,
 } from "./vault.mjs";
-import { runDiffCheck } from "./runtime/diff-check.mjs";
+import { LEVEL_RANK, runDiffCheck } from "./runtime/diff-check.mjs";
 import { brief } from "./runtime/nested-repositories.mjs";
 import { checkSpec } from "./spec-check.mjs";
 import { resolveModel, validateModelHierarchy } from "./runtime/model-resolver.mjs";
@@ -51,7 +51,7 @@ function parseArgs(argv) {
       continue;
     }
     if ((["diff-check", "p02"].includes(cmd) && token.startsWith("--config=")) ||
-        (cmd === "diff-check" && /^--(?:checks-green|repo|input|base|head)=/.test(token)) ||
+        (cmd === "diff-check" && /^--(?:checks-green|repo|input|base|head|sensitive|initial-level)=/.test(token)) ||
         (cmd === "watchdog" && /^--(?:config|worktree|repo|profile|reserve|state-file|collect-input)=/.test(token)) ||
         (["heavy-run", "hold", "optimizer-report"].includes(cmd) && token.includes("="))) {
       const index = token.indexOf("=");
@@ -504,6 +504,12 @@ export async function main(argv) {
       if (flags.repo !== undefined && flags.input !== undefined) throw new Error("Escolha --repo ou --input.");
       const snapshot = flags.input ? readGraph(flags.input) : null;
       const sensitivePaths = flags.sensitive ? String(flags.sensitive).split(",").map((s) => s.trim()).filter(Boolean) : [];
+      if (flags.sensitive !== undefined && (flags.sensitive === true || !sensitivePaths.length)) {
+        throw new Error("Informe os caminhos de --sensitive.");
+      }
+      if (flags["initial-level"] !== undefined && !Object.hasOwn(LEVEL_RANK, flags["initial-level"])) {
+        throw new Error("Use quick_path, single_reviewer ou tribunal_3_3 em --initial-level.");
+      }
       const res = runDiffCheck({
         repo: flags.repo || null,
         baseRef: flags.base,
