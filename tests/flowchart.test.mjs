@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { compileGraph, estimateTokens, headingKey } from "../src/icm-core.mjs";
+import { compileGraph, estimateTokens, headingKey, validateGraph } from "../src/icm-core.mjs";
 import { importFactoryGraph } from "../src/reverse-parser.mjs";
 import { translateJornadaToIcm } from "../src/jornada-to-icm.mjs";
 import { buildFlowchartHtml } from "../src/build-flowchart-html.mjs";
@@ -522,10 +522,10 @@ test("autonomia: preserva os passos editáveis, os vínculos e o orçamento dos 
     const contracts = roles.map((role) => files[`core/roles/${role}.md`]);
     if (graph.diagrams) {
       contracts.push(files["core/workflows/self-improvement.md"]);
-      for (const key of ["tech_lead", "dev", "scrum_master", "sre_infra", "auditor_infra", "task-update", "agent-routines", "infra-intervention", "role-memory"]) {
+      for (const key of ["tech_lead", "dev", "scrum_master", "sre_infra", "auditor_infra", "tribunal", "task-update", "agent-routines", "infra-intervention", "role-memory"]) {
         const detail = files[`core/governance/etapas-${key}.md`];
         assert.ok(detail.split("\n").length <= 200);
-        const contract = files[`core/${key.includes("-") ? "workflows" : "roles"}/${key}.md`];
+        const contract = files[`core/${key === "tribunal" || key.includes("-") ? "workflows" : "roles"}/${key}.md`];
         assert.ok(estimateTokens(contract) >= 200 && estimateTokens(contract) <= 500, key);
         assert.ok(contract.includes(`etapas-${key}.md#`));
         for (const { icm_binding: binding } of graph.diagrams.flatMap((d) => d.nodes)) {
@@ -642,6 +642,13 @@ test("pipeline: aplicar, importar e recompilar sem Factory externo preserva a ro
   assert.ok(second["core/roles/tech_lead.md"].includes("](../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline)"));
   assertQueueBlueprint(second);
   assertCleanupBlueprint(second);
+  const { transitions } = JSON.parse(second["adapters/orca/blueprint.json"]);
+  for (const file of Object.keys(first).filter((name) => /etapas-test-suite-hygiene-|convencao-de-arquivos/.test(name))) {
+    assert.ok(!Object.hasOwn(second, file), file);
+    assert.equal(readFileSync(path.join(root, file), "utf8"), first[file]);
+  }
+  assert.ok(transitions.some((e) => e.from === "po" && e.to === "test-suite-hygiene"));
+  assert.ok(transitions.some((e) => e.from === "test-suite-hygiene" && e.to === "tool_test_queue"));
 });
 
 const factoryDir = process.env.AIHAUS_FACTORY_DIR || path.resolve(STUDIO_ROOT, "../aihaus-factory");
@@ -1174,6 +1181,7 @@ test("buildFlowchartHtml(v2) gera HTML offline <512KB, sem 100vh, com 7 abas, 4 
   assert.ok(!/<script[^>]+src=/i.test(html), "Contém script externo");
   assert.ok(!/<link[^>]+href=["']https?:/i.test(html), "Contém CSS/fonte externa");
   assert.ok(html.includes("5. Rotinas por Agente"));
+  assert.ok(html.includes('"label":"Higiene e Otimização da Suíte de Testes"'));
   assert.ok(html.includes("7. Core × Org × Projeto & Memória"));
   assert.ok(html.includes("Simular Org / Projeto:"));
   assert.ok(html.includes("Atlas · CoreApp"));
@@ -1223,6 +1231,134 @@ test("Vigia recupera avisos só pelo recibo, inclusive com leitura tardia", () =
   assert.match(project, /Limpeza no projeto só pelo p02/);
   assert.match(files["core/roles/watcher.md"], /last_alerts sem recibo, mesmo de rodada anterior/);
   assert.match(files["core/roles/watcher.md"], /No host, nunca faça limpeza. No projeto, limpeza só pelo p02/);
+});
+
+test("convenção nativa: cinco níveis, guia local sob demanda e orçamento de cada contrato", () => {
+  const factory = JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/factory-v8.icm-flow.json"), "utf8"));
+  const docs = readFileSync(path.join(STUDIO_ROOT, "docs/ARCHITECTURE.md"), "utf8");
+  const section = docs.split("## Convenção de instruções em arquivos")[1].split("\n## ")[0];
+  for (const { files } of [compileGraph(factory), translateJornadaToIcm(loadWorkflowV2()), translateJornadaToIcm(loadJornada())]) {
+    const guide = files["core/governance/convencao-de-arquivos.md"];
+    assert.ok(files["core/CONTEXT.md"].includes("](governance/convencao-de-arquivos.md)"));
+    assert.ok(estimateTokens(files["core/CONTEXT.md"]) <= 300);
+    for (const [file, text] of Object.entries(files)) {
+      if (/^core\/(roles|workflows)\/[^/]+\.md$/.test(file)) assert.ok(estimateTokens(text) <= 500, file);
+    }
+    for (const text of [guide, section]) {
+      assert.ok(estimateTokens(text) <= 500);
+      assert.doesNotMatch(text, /https?:|\]\(/i);
+      assert.match(text, /\*\*L0\*\*.*roteador.*raiz/);
+      assert.match(text, /\*\*L1\*\*.*CONTEXT\.md/);
+      assert.match(text, /\*\*L2\*\*.*500 tokens/);
+      assert.match(text, /\*\*L3\*\*.*sob demanda.*arquivos numerados.*um por vez/);
+      assert.match(text, /\*\*L4\*\*.*recibos em disco.*privada.*resultado parcial.*conferir.*retom/);
+      assert.match(text, /Crie um contrato.*Junte.*Divida/);
+      assert.match(text, /AGENTS\.md[\s\S]*etapas-revisao-01\.md[\s\S]*etapas-revisao-02\.md/);
+    }
+  }
+});
+
+test("higiene da suíte: gatilhos, leitura, prova e medição nos dois grafos", () => {
+  const read = (file) => readFileSync(path.join(STUDIO_ROOT, file), "utf8");
+  const graph = JSON.parse(read("graphs/factory-v8.icm-flow.json"));
+  const validation = validateGraph(graph);
+  assert.equal(validation.status, "healthy", JSON.stringify(validation.issues));
+  const v8 = compileGraph(graph).files;
+  const workflow = loadWorkflowV2();
+  const v2 = translateJornadaToIcm(workflow).files;
+  const file = "core/workflows/test-suite-hygiene.md";
+  const details = ["01", "02", "03", "04"].map((n) => `core/governance/etapas-test-suite-hygiene-${n}.md`);
+  const scheduled = /mensal|todo mês|\ba cada\b|diári[oa]|semanal|periódic|agendad|cron\b|FREQ=/i;
+  const suite = /test-suite-hygiene|higiene (?:e otimização )?da suíte|r_suite/i;
+  const title = "Higiene e Otimização da Suíte de Testes";
+  const rules = workflow.diagrams.find((d) => d.id === "regras");
+  assert.ok(rules.nodes.some((n) => n.label === title && n.icm_binding.workflow === "test-suite-hygiene"));
+  assert.ok(rules.edges.some((e) => e.from === "r_suite_in" && e.to === "r_suite"));
+  for (const name of details) assert.ok(v8["core/governance/CONTEXT.md"].includes(`](${path.posix.basename(name)})`));
+  assert.ok(v8["core/workflows/CONTEXT.md"].includes(`[${title}](test-suite-hygiene.md)`));
+  const policyPath = path.join(factoryDir, "core/governance/POLICY.md");
+  if (existsSync(policyPath)) {
+    const headings = readFileSync(policyPath, "utf8").split(/\r?\n/).filter((line) => line.startsWith("#")).map(headingKey);
+    const [, anchor] = v8[file].match(/\]\(\.\.\/governance\/POLICY\.md#([^)]+)\)/);
+    assert.ok(headings.includes(anchor), anchor);
+  }
+  for (const files of [v8, v2]) {
+    const text = files[file];
+    assert.ok(text?.startsWith(`# ${title}\n`));
+    assert.ok(estimateTokens(text) >= 200 && estimateTokens(text) <= 500);
+    assert.deepEqual(text.match(/^## .+$/gm), ["## Inputs", "## Process", "## Outputs"]);
+    assert.ok(files["core/CONTEXT.md"].includes(`[${title}](workflows/test-suite-hygiene.md) (sob demanda)`));
+    const policy = files["core/governance/perfis-e-auto-melhoria.md"];
+    assert.match(policy, /## Perfis de projeto\n[^#]*sob demanda.*test-suite-hygiene\.md/);
+    assert.ok(!policy.split("\n").some((line) => line.startsWith("|") && suite.test(line)));
+    const bp = JSON.parse(files["adapters/orca/blueprint.json"]);
+    assert.doesNotMatch(JSON.stringify([bp.automations, bp.automation_templates, bp.routines_by_agent]), suite);
+    if (files === v8) {
+      assert.ok(bp.transitions.some((e) => e.from === "po" && e.to === "test-suite-hygiene"));
+      assert.ok(bp.transitions.some((e) => e.from === "test-suite-hygiene" && e.to === "tool_test_queue"));
+    }
+    for (const [name, content] of Object.entries(files)) {
+      if (!name.startsWith("core/") || !name.endsWith(".md")) continue;
+      for (const line of content.split("\n").filter((line) => suite.test(line))) assert.doesNotMatch(line, scheduled, name);
+    }
+    assert.deepEqual(Object.keys(files).filter((name) => name.includes("etapas-test-suite-hygiene")), details);
+    const stages = details.map((name) => files[name]);
+    assert.doesNotMatch(text + stages.join("\n"), scheduled);
+    for (const stage of stages) {
+      assert.ok(estimateTokens(stage) <= 500);
+      assert.deepEqual(stage.match(/^## .+$/gm), ["## O que ler", "## O que fazer", "## O que gravar"]);
+      assert.match(stage, /Grave em .*\.md.*\n.*L4.*privad.*disco/);
+    }
+    const checks = stages.slice(0, 3).map((section) => section.split("\n").filter((line) => line.startsWith("- [ ] ")));
+    assert.deepEqual(checks, [
+      [
+        "- [ ] Compare a duração de todos os jobs paralelos da esteira antes de otimizar um deles. Acelerar o mais rápido não reduz o tempo total.",
+        "- [ ] Confira os testes que leem arquivos-fonte por caminho. A seleção pelo grafo de importação não vê esses vínculos. Cubra-os explicitamente.",
+      ],
+      [
+        "- [ ] Uma data futura fixa pode quebrar vários testes de uma vez quando chegar. Use datas relativas ao relógio ou fixe o relógio.",
+      ],
+      [
+        "- [ ] Esperar por uma chamada simulada não prova que a interface apareceu. Espere o elemento final visível.",
+        "- [ ] Uma escrita sob controle de acesso pode falhar em silêncio e alterar zero linhas. Confira as linhas afetadas ou o valor gravado.",
+      ],
+    ]);
+    assert.match(stages[0], /01 Tempo e seleção[\s\S]*testes e arquivos por duração.*branch.*suíte completa.*integração contínua.*redundâncias/);
+    assert.match(stages[1], /02 Testes instáveis e vazamentos[\s\S]*ordem, paralelismo, fuso, relógio, cache e ambiente do host.*processos, handles ou conexões.*fila/);
+    assert.match(stages[2], /03 Testes fracos ou obsoletos[\s\S]*texto ou detalhe interno antigo.*código removido ou duplicado/);
+    assert.match(stages[3], /04 Relatório[\s\S]*tarefas pequenas.*prioridade.*evidência.*ganho esperado.*risco/);
+    const steps = text.split("## Process\n")[1].split("## Outputs")[0].trim()
+      .replace(/^- \*\*.*?:\*\* /, "").split(/\n+/);
+    assert.deepEqual(steps, [
+      "O PO aciona este guia sob demanda quando precisar, sobretudo no perfil Complexo. Confira o histórico em L4 e mantenha uma revisão por projeto de cada vez.",
+      "O Otimizador só sugere a revisão ao PO se a leitura que já faz mostrar pelo menos um dos sinais abaixo.",
+      "- `calibration.queue_wait_p95_min` do `optimizer-report` acima do teto com pelo menos 48 amostras (`calibration.samples`). O teto padrão de 30 minutos é ajustável em texto na ficha do projeto.",
+      "- O mesmo teste falhou e depois passou sem mudança de código pelo menos 3 vezes em 7 dias.",
+      "- Há evidência de testes obsoletos.",
+      "O PO abre um worker Tech Lead somente leitura para a primeira passada. Use logs e medições existentes. Se indispensável, rode a suíte uma única vez pela fila `heavy-run`.",
+      "Só após o acionamento, leia uma etapa por vez, em ordem. Grave cada resultado parcial em disco no estado privado do projeto (L4), nunca no repositório público. Para retomar, confira o último registro e continue na próxima etapa.",
+      "- [01 Tempo e seleção](../governance/etapas-test-suite-hygiene-01.md)",
+      "- [02 Testes instáveis e vazamentos](../governance/etapas-test-suite-hygiene-02.md)",
+      "- [03 Testes fracos ou obsoletos](../governance/etapas-test-suite-hygiene-03.md)",
+      "- [04 Relatório e tarefas](../governance/etapas-test-suite-hygiene-04.md)",
+      "O Tech Lead devolve ao PO um relatório curto e tarefas pequenas e priorizadas, cada uma com evidência, ganho esperado e risco. O PO prioriza e abre um card normal por correção, com Dev e revisão.",
+      "Sem prova objetiva de redundância ou obsolescência e revisão independente, nunca apague, silencie, pule ou enfraqueça um teste, nem aumente prazo ou repetição automática para esconder falha. Prove que outra cobertura falha com a mesma quebra ou que o código coberto não existe mais.",
+      "Compare antes e depois, pelo mesmo método, duração total, p95 de espera na fila, taxa de intermitência e número de testes. Sem ganho comprovado, reverta.",
+    ]);
+    assert.ok(stages[3].split("\n").includes(steps.at(-2)), "trava da etapa 04");
+  }
+  for (const name of ["core/roles/optimizer.md", "core/workflows/self-improvement.md"]) {
+    assert.match(v2[name], /sob demanda\]\((?:\.\.\/workflows\/)?test-suite-hygiene\.md\)/);
+    assert.ok(estimateTokens(v2[name]) <= 500);
+  }
+  for (const name of ["docs/ROUTINES-AND-GOVERNANCE.md", "setup/harnesses/orca.md", "setup/templates/souls/optimizer.example.md"]) {
+    const content = read(name);
+    const links = content.split("\n").filter((line) => line.includes(file));
+    assert.equal(links.length, 1, name);
+    assert.match(links[0], /sob demanda/);
+    assert.doesNotMatch(links[0], scheduled);
+    assert.doesNotMatch(content.split("\n").filter((line) => line.includes("automations create")).join("\n"), suite);
+  }
 });
 
 test("Otimizador embarcado mantém procedimento, modelos neutros e comandos do guia em sincronia", () => {
