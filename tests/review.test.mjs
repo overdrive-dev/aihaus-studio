@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import childProcess, { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { test } from "node:test";
 import { inspectGitDiff, runDiffCheck } from "../src/runtime/diff-check.mjs";
 import { verifyGate } from "../src/runtime/gates.mjs";
+import { brief } from "../src/runtime/nested-repositories.mjs";
 import { STUDIO_ROOT, initGitRepo, runCli, tempDir } from "./runtime-fixtures.mjs";
 
 const binary = Buffer.from([0, 1, 2]);
@@ -42,15 +43,44 @@ function mockGit(t, run) {
   syncBuiltinESMExports();
 }
 
-test("diff-check: nomes inválidos em UTF-8 não podem fundir dois registros", (t) => {
-  const { repo, git } = repository(t);
-  // Construa a árvore sem passar os nomes pelo sistema de arquivos.
-  const blob = "100644 blob " + git("rev-parse", "HEAD:README.md") + "\t";
-  const input = Buffer.from(blob + "\xff.md\0" + blob + "\xfe.md\0", "latin1");
+// Construa a árvore sem passar os nomes pelo sistema de arquivos.
+function makeTree(repo, entries) {
+  const input = Buffer.from(entries, "latin1");
   const tree = spawnSync("git", ["-C", repo, "mktree", "-z"], { input, encoding: "utf8" });
   assert.equal(tree.status, 0, tree.stderr);
-  const headRef = git("commit-tree", tree.stdout.trim(), "-p", "HEAD", "-m", "teste");
-  assert.throws(() => runDiffCheck({ repo, baseRef: "HEAD", headRef }), /UTF-8/i);
+  return tree.stdout.trim();
+}
+
+test("diff-check: nomes inválidos em UTF-8 não podem fundir dois registros", (t) => {
+  const { repo, git } = repository(t);
+  const blob = "100644 blob " + git("rev-parse", "HEAD:README.md") + "\t";
+  const tree = makeTree(repo, blob + "guia-\xff.md\0" + blob + "guia-\xfe.md\0");
+  const headRef = git("commit-tree", tree, "-p", "HEAD", "-m", "teste");
+  assert.throws(() => runDiffCheck({ repo, baseRef: "HEAD", headRef }), /Caminho.*UTF-8.*guia-\\xF[EF]\.md/i);
+});
+
+test("diff-check: nome antigo fora do diff não exige UTF-8", (t) => {
+  const { repo, git, commit } = repository(t);
+  const outside = makeTree(repo, "100644 blob " + git("rev-parse", "HEAD:README.md") + "\tguia-\xff.md\0");
+  const tree = makeTree(repo, "040000 tree " + outside + "\tfora\0");
+  git("sparse-checkout", "set", "--cone", "docs");
+  git("reset", "--hard", git("commit-tree", tree, "-p", "HEAD", "-m", "base"));
+  commit({ "guia.md": "novo\n" });
+  const report = runDiffCheck({ repo, baseRef: "HEAD~1", checksGreen: true });
+  assert.equal(report.level, "quick_path");
+  assert.deepEqual(report.files.map((f) => f.path), ["guia.md"]);
+  assert.equal(verifyGate({ repo, ...gate(report) }).ok, true);
+});
+
+test("diff-check: barra invertida no nome não une contagens nem caminhos", (t) => {
+  const { repo, git } = repository(t);
+  const blob = "100644 blob " + git("rev-parse", "HEAD:README.md") + "\t";
+  const sub = makeTree(repo, blob + "b.js\0");
+  const tree = makeTree(repo, "040000 tree " + sub + "\ta\0" + blob + "a\\b.js\0" + blob + "README.md\0");
+  const headRef = git("commit-tree", tree, "-p", "HEAD", "-m", "teste");
+  const report = runDiffCheck({ repo, baseRef: "HEAD", headRef });
+  assert.deepEqual(report.files.map((f) => f.path).sort(), ["a/b.js", "a\\b.js"]);
+  assert.equal(report.total_lines, 2);
 });
 
 test("diff-check: origem divergente na recontagem invalida a contagem do renome", (t) => {
@@ -239,6 +269,38 @@ test("diff-check e verify-gate: conferência não aciona o monitor local", (t) =
   assert.equal(existsSync(mark), false);
 });
 
+test("diff-check e verify-gate: GIT_OPTIONAL_LOCKS preserva o índice", (t) => {
+  const { repo } = repository(t, { "a.md": "a\n" });
+  const index = path.join(repo, ".git/index");
+  const before = readFileSync(index);
+  utimesSync(path.join(repo, "a.md"), 1, 1);
+  const report = runDiffCheck({ repo, baseRef: "HEAD~1", checksGreen: true });
+  assert.deepEqual(readFileSync(index), before);
+  assert.equal(verifyGate({ repo, ...gate(report) }).ok, true);
+  assert.deepEqual(readFileSync(index), before);
+});
+
+test("diff-check e verify-gate: alteração em submódulo com ignore all impede árvore limpa", (t) => {
+  const { repo, git, commit, write } = repository(t);
+  initGitRepo(path.join(repo, "mod"));
+  git("config", "submodule.mod.ignore", "all");
+  commit({ ".gitmodules": '[submodule "mod"]\n\tpath = mod\n\tignore = all\n' });
+  const green = { repo, baseRef: "HEAD~1", checksGreen: true };
+  const report = runDiffCheck(green);
+  write("mod/README.md", "alterado\n");
+  assert.equal(git("status", "--porcelain"), "");
+  assert.throws(() => runDiffCheck(green), /alterações locais/);
+  assert.equal(verifyGate({ repo, ...gate(report) }).violations[0].code, "dirty_worktree");
+  const preview = runDiffCheck({ repo, baseRef: "HEAD", includeWorkingTree: true });
+  assert.deepEqual(preview.files.map((f) => f.path), ["mod"]);
+});
+
+test("CLI: verify-gate filtra e abrevia erros", () => {
+  const error = runCli(2, "verify-gate", "--in\u202eício" + "a".repeat(250) + "fim").error;
+  assert.match(error, /inícioa+…a+fim$/u);
+  assert.ok(error.length <= 200);
+});
+
 test("CLI: --sensitive e --initial-level aceitam valor com igual", (t) => {
   const { dir } = repository(t);
   const input = path.join(dir, "snapshot.json");
@@ -307,22 +369,60 @@ for (const flag of ["assume-unchanged", "skip-worktree"]) {
     const result = verifyGate({ repo: sub, ...gate(report) });
     assert.deepEqual(result.violations.map((v) => v.code), ["dirty_worktree"]);
     assert.match(result.violations[0].message, fix);
+    if (flag === "assume-unchanged") {
+      rmSync(path.join(repo, "a.md"));
+      assert.throws(() => runDiffCheck(green), fix);
+      assert.match(verifyGate({ repo: sub, ...gate(report) }).violations[0].message, fix);
+      write("a.md", "b\n");
+    }
+    git("update-index", "--no-" + flag, "--", "a.md");
+    assert.throws(() => runDiffCheck(green), /alterações locais/);
+    git("restore", "--", "a.md");
+    assert.deepEqual(runDiffCheck(green), report);
+    assert.equal(verifyGate({ repo: sub, ...gate(report) }).ok, true);
   });
 }
 
-test("diff-check e verify-gate: só a exclusão do projeto vale para a revisão", (t) => {
+test("diff-check e verify-gate: sparse-checkout limpo e arquivo presente fora do recorte", (t) => {
   const { repo, git, commit, write } = repository(t);
-  commit({ ".gitignore": "gerado/\n" });
-  mkdirSync(path.join(repo, "gerado"));
-  write("gerado/saida", "x");
+  const sub = path.join(repo, "docs");
+  mkdirSync(sub);
+  mkdirSync(path.join(repo, "fora"));
+  const file = "fora/a.md";
+  commit({ [file]: "a\n", "docs/b.md": "b\n" });
+  const green = { repo: sub, baseRef: "HEAD~1", checksGreen: true };
+  const report = runDiffCheck(green);
+  git("sparse-checkout", "set", "--cone", "docs");
+  assert.equal(existsSync(path.join(repo, file)), false);
+  assert.deepEqual(runDiffCheck(green), report);
+  assert.equal(verifyGate({ repo: sub, ...gate(report) }).ok, true);
+  mkdirSync(path.join(repo, "fora"), { recursive: true });
+  write(file, "a\n");
+  const fix = /git update-index --no-skip-worktree -- .*fora\/a\.md/;
+  assert.throws(() => runDiffCheck(green), fix);
+  assert.match(verifyGate({ repo: sub, ...gate(report) }).violations[0].message, fix);
+  git("update-index", "--no-skip-worktree", "--", file);
+  assert.deepEqual(runDiffCheck(green), report);
+  assert.equal(verifyGate({ repo: sub, ...gate(report) }).ok, true);
+});
+
+test("diff-check e verify-gate: exclusões locais e globais não mudam a revisão", (t) => {
+  const { repo, dir, git, commit, write } = repository(t);
+  commit({ "guia.md": "texto\n" });
   write(".git/info/exclude", "local.md\n");
-  const report = runDiffCheck({ repo, baseRef: "HEAD~1", checksGreen: true });
+  const ignore = path.join(dir, "ignore");
+  writeFileSync(ignore, "global.md\n");
+  git("config", "core.excludesFile", ignore);
+  const green = { repo, baseRef: "HEAD~1", checksGreen: true, sensitivePaths: ["local.md", "global.md"] };
+  const report = runDiffCheck(green);
   write("local.md", "b\n");
+  write("global.md", "c\n");
   assert.equal(git("status", "--porcelain"), "");
-  assert.throws(() => runDiffCheck({ repo, baseRef: "HEAD~1", checksGreen: true }), /alterações locais/);
+  assert.deepEqual(runDiffCheck(green), report);
+  assert.equal(verifyGate({ repo, ...gate(report) }).ok, true);
+  write("novo.md", "d\n");
   const preview = runDiffCheck({ repo, baseRef: "HEAD", includeWorkingTree: true });
-  assert.deepEqual(preview.files.map((f) => f.path), ["local.md"]);
-  assert.deepEqual(verifyGate({ repo, ...gate(report) }).violations.map((v) => v.code), ["dirty_worktree"]);
+  assert.deepEqual(preview.files.map((f) => f.path), ["novo.md"]);
 });
 
 test("verify-gate: avisa sobre a ficha ausente, inclusive em relatório legado", () => {
@@ -351,6 +451,20 @@ test("verify-gate: junção exige contexto linguístico e o emoji separa metades
     assert.equal(verifyGate(input).ok, false, actor);
     assert.equal(verifyGate({ ...gate(), devActor: actor }).ok, false, actor);
   }
+});
+
+test("brief: não junta metades soltas ao filtrar o texto", () => {
+  assert.equal(brief("a\ud83d\u202e\ude00b"), "a\ufffd\ufffdb");
+  assert.equal(brief("a😀b"), "a😀b");
+});
+
+test("verify-gate: conserva o id numérico dos achados", () => {
+  const input = gate();
+  input.verdicts[0].findings = ["P2", "P1", "?"].map((severity, id) => ({ severity, id }));
+  const { notes, violations } = verifyGate(input);
+  assert.equal(notes[0].id, 0);
+  assert.equal(violations.find((v) => v.code === "blocking_findings").blocking[0].id, 1);
+  assert.equal(violations.find((v) => v.code === "invalid_severity").id, 2);
 });
 
 test("verify-gate: limita os textos dos achados e do pedido, inclusive nos erros", (t) => {

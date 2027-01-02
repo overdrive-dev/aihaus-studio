@@ -2,8 +2,9 @@
  * Quick Path and common changes require 1 reviewer. Tribunal requires 3.
  * Auto-upgrades review level if actual changed files/lines exceed intake estimate.
  */
+import { isUtf8 } from "node:buffer";
 import { spawnSync } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { brief } from "./nested-repositories.mjs";
 
@@ -68,9 +69,7 @@ function isStructuralFile(filePath) {
   return STRUCTURAL_PATTERNS.some((re) => re.test(f));
 }
 
-const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-
-function runGit(repoDir, args, { input, baseRef, allowNoMatch = false } = {}) {
+function runGit(repoDir, args, { input, baseRef, allowNoMatch = false, encoding = "utf8" } = {}) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
   env.GIT_NO_REPLACE_OBJECTS = "1";
   env.GIT_OPTIONAL_LOCKS = "0";
@@ -84,24 +83,36 @@ function runGit(repoDir, args, { input, baseRef, allowNoMatch = false } = {}) {
   if (baseRef && stderr) {
     throw new Error("Base ambígua ou com aviso do Git: " + brief(baseRef) + ". Use o nome completo da referência ou o SHA.");
   }
-  // A conversão permissiva pode tornar dois caminhos distintos a mesma chave.
-  return utf8.decode(res.stdout);
+  return res.stdout.toString(encoding);
 }
 
 export function reviewWorktree(repo) {
-  // Só as exclusões do projeto valem na revisão, inclusive na prévia.
-  const entries = runGit(repo, ["ls-files", "-v", "-z", "--cached", "--others", "--exclude-per-directory=.gitignore",
-    "--full-name", "--", ":/"]);
-  const untracked = [];
+  // Com o recorte ativo, o Git pode ocultar a marca quando o arquivo reaparece.
+  const entries = runGit(repo, ["-c", "core.sparseCheckout=false", "ls-files", "-v", "-z", "--full-name", "--", ":/"],
+    { encoding: "latin1" });
+  let root;
   for (const entry of entries.split("\0")) {
-    if (entry.startsWith("? ")) untracked.push(entry.slice(2));
-    if (/^[a-zS] /.test(entry)) {
-      const flag = entry[0] === "S" ? "skip-worktree" : "assume-unchanged";
-      return { problem: "Na raiz, use git update-index --no-" + flag + " -- <arquivo> para " + brief(entry.slice(2)) + "." };
+    if (!/^[a-zS] /.test(entry)) continue;
+    const name = Buffer.from(entry.slice(2), "latin1");
+    if (entry[0] === "S") {
+      root ??= Buffer.from(runGit(repo, ["rev-parse", "--show-toplevel"]).replace(/\r?\n$/, "") + "/");
+      if (!lstatSync(Buffer.concat([root, name]), { throwIfNoEntry: false })) continue;
     }
+    const flag = entry[0] === "S" ? "skip-worktree" : "assume-unchanged";
+    return { problem: "Na raiz, use git update-index --no-" + flag + " -- <arquivo> para " + brief(name.toString()) + "." };
   }
-  const dirty = untracked.length > 0 || !!runGit(repo, ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]);
-  return { dirty, untracked };
+  const dirty = !!runGit(repo, ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]);
+  return { dirty };
+}
+
+// Latin1 conserva cada byte até separar os caminhos delimitados por NUL.
+function diffPath(raw) {
+  const bytes = Buffer.from(raw, "latin1");
+  if (!isUtf8(bytes)) {
+    const name = raw.replace(/[^\x20-\x7e]/g, (c) => "\\x" + c.charCodeAt(0).toString(16).padStart(2, "0"));
+    throw new Error("Caminho inválido em UTF-8 no diff: " + brief(name));
+  }
+  return bytes.toString();
 }
 
 function numstat(stats) {
@@ -111,8 +122,8 @@ function numstat(stats) {
     const [insRaw, delRaw, ...rest] = records[i].split("\t");
     // Com -z, o renome traz nome vazio seguido dos dois caminhos.
     const name = rest.join("\t");
-    const previous = name ? null : normPath(records[++i]);
-    const file = normPath(name || records[++i]);
+    const previous = name ? null : diffPath(records[++i]);
+    const file = diffPath(name || records[++i]);
     const binary = insRaw === "-" || delRaw === "-";
     const insertions = binary ? 0 : Number(insRaw) || 0;
     const deletions = binary ? 0 : Number(delRaw) || 0;
@@ -145,7 +156,7 @@ function hiddenCounts(repo, attributes, paths) {
 
 export function inspectGitDiff(repoDir, { baseRef = "HEAD~1", headRef = "HEAD", includeWorkingTree = false, checksGreen = false } = {}) {
   const repo = path.resolve(repoDir);
-  const { dirty = false, problem, untracked } = includeWorkingTree || checksGreen ? reviewWorktree(repo) : {};
+  const { dirty = false, problem } = includeWorkingTree || checksGreen ? reviewWorktree(repo) : {};
   if (problem) throw new Error(problem);
   if (checksGreen && dirty) throw new Error(DIRTY_MESSAGE);
 
@@ -165,30 +176,33 @@ export function inspectGitDiff(repoDir, { baseRef = "HEAD~1", headRef = "HEAD", 
   }
   const refs = dirty ? [baseSha] : [baseSha, headSha];
   const args = ["--numstat", "-z", "-M", "--no-relative", "--ignore-submodules=none", ...refs, "--"];
-  const diff = (attributes = []) => numstat(runGit(repo, ["-c", "core.bigFileThreshold=512m", ...attributes,
-    "diff", ...(dirty && attributes.length ? ["--ignore-cr-at-eol"] : []), ...args]));
-  const filesMap = diff();
+  const diff = (attributes = []) => runGit(repo, ["-c", "core.bigFileThreshold=512m", ...attributes,
+    "diff", ...(dirty && attributes.length ? ["--ignore-cr-at-eol"] : []), ...args], { encoding: "latin1" });
+  const filesMap = numstat(diff());
   let attributes = [];
   const missing = [...filesMap.values()].filter((f) => f.binary);
   if (missing.length) {
     attributes = ["--attr-source=" + emptyTree()];
-    try {
+    let stats;
+    try { stats = diff(attributes); }
+    catch { attributes = []; } // Git sem --attr-source. Confira os atributos ainda em vigor.
+    if (stats !== undefined) {
       // Mantenha os pares de renome e as contagens já obtidas com os atributos do projeto.
-      const recount = diff(attributes);
+      const recount = numstat(stats);
       for (const file of missing) {
         const next = recount.get(file.path);
         if (!next || next.previous_path !== file.previous_path) file.count_unavailable = true;
         else if (!next.binary) filesMap.set(file.path, next);
       }
-    } catch (err) {
-      if (err.code === "ERR_ENCODING_INVALID_ENCODED_DATA") throw err;
-      attributes = []; // Git sem --attr-source. Confira os atributos ainda em vigor.
     }
   }
 
   if (dirty) {
-    for (const name of untracked) {
-      const file = normPath(name);
+    const untracked = runGit(repo, ["ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", ":/"],
+      { encoding: "latin1" });
+    for (const name of untracked.split("\0")) {
+      if (!name) continue;
+      const file = diffPath(name);
       if (!filesMap.has(file)) {
         filesMap.set(file, { path: file, insertions: 0, deletions: 0, lines: 0, binary: false, untracked: true });
       }

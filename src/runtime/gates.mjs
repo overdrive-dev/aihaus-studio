@@ -144,11 +144,12 @@ export function verifyGate({
     const before = blocking.length;
     for (const f of v.findings ?? []) {
       const severity = typeof f?.severity === "string" ? f.severity.trim().toUpperCase() : "";
+      const id = typeof f?.id === "number" ? f.id : verdictText(f?.id);
       if (!["P0", "P1", "P2", "P3"].includes(severity)) {
-        violations.push({ code: "invalid_severity", role: v.role, id: verdictText(f?.id), message: "Informe a severidade de cada achado como P0, P1, P2 ou P3." });
+        violations.push({ code: "invalid_severity", role: v.role, id, message: "Informe a severidade de cada achado como P0, P1, P2 ou P3." });
         continue;
       }
-      const finding = { role: v.role, severity, id: verdictText(f.id), summary: verdictText(f.summary) ?? "" };
+      const finding = { role: v.role, severity, id, summary: verdictText(f.summary) ?? "" };
       if (severity === "P0" || severity === "P1") {
         blocking.push({ ...finding, owner_reserved: Boolean(f.owner_reserved) });
       } else {
