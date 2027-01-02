@@ -790,7 +790,7 @@ export async function main(argv) {
       return res.ok ? 0 : 2;
     }
 
-    print({
+    const help = {
       ok: false,
       error: "unknown_command",
       usage: [
@@ -810,6 +810,7 @@ export async function main(argv) {
         "model-validate --hierarchy <file.json>",
         "model-resolve --hierarchy <file.json> --role <role> --input <state.json>",
         "memory-prune --repo <dir> [--org-dir <dir>] [--core-dir <dir>] [--precheck]",
+        "soul-audit --souls <pasta> --profile <perfil.json> [--mirror <pasta>] [--summary]",
         "optimizer-report --profile <perfil.json> --state-file <estado.json> [--spec-dir <dir>] [--out <novo.json>] [--summary]",
         "watchdog (--state-file <file.json> [--profile <perfil.json>] | --input <snapshot.json>) [--dry-run] [--cooldown-minutes 60] [--precheck]",
         "watchdog --collect --profile <perfil.json> --state-file <estado.json> [--collect-input <bruto.json>] [--dry-run] [--precheck]",
@@ -825,7 +826,19 @@ export async function main(argv) {
         "kanban <init|create|move|list|next> --repo <dir>",
         "doctor --dir <compiled-icm-dir> [--strict]",
       ],
-    });
+    };
+    if (cmd === "soul-audit") {
+      if (subcmd || !flags.souls || !flags.profile || Object.entries(flags).some(([key, value]) =>
+        key === "summary" ? value !== true : !["souls", "profile", "mirror"].includes(key) || typeof value !== "string" || !value.trim())) {
+        throw new Error("Uso: " + help.usage.find(row => row.startsWith("soul-audit ")));
+      }
+      const { auditSouls } = await import("./runtime/soul-audit.mjs");
+      const report = auditSouls({ ...flags, usage: help.usage });
+      if (flags.summary) process.stdout.write(JSON.stringify({ ...report, findings: undefined }) + "\n");
+      else print(report);
+      return report.issues.length ? 2 : report.summary.decision ? 4 : report.summary.technical ? 3 : 0;
+    }
+    print(help);
     return 2;
   } catch (err) {
     if (cmd === "watchdog" && err instanceof SyntaxError) {

@@ -71,6 +71,8 @@ Exemplo de baseline com limites definidos antes do ensaio
 
 ## Relatório do Otimizador
 
+Use `aihaus-studio soul-audit --souls <pasta> --profile <perfil.json> [--mirror <pasta>] [--summary]` para conferir o `SOUL.md` de cada subpasta sem gravar, acessar a rede ou usar IA. A auditoria verifica comandos e caminhos em código, uso do portão e da fila, divergências explícitas do perfil e do espelho, teto de 60 linhas, repetições e validade. O JSON traz totais por classe e código e, sem `--summary`, os achados por bot e linha. A saída é `0` sem achados, `2` para uso inválido ou fonte geral indisponível ou inválida, `3` para achados `technical` (correção pelo Otimizador com backup e recibo) e `4` se houver `decision` (encaminhe ao PM Global). Com perfil inválido, a conferência técnica continua.
+
 Use os [modelos de agendamento](../setup/harnesses/orca.md#5-iniciar-o-piloto) após autorização do Titular. Para uma leitura avulsa, execute
 
 ```sh
