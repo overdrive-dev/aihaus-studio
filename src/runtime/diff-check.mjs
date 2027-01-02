@@ -3,6 +3,7 @@
  * Auto-upgrades review level if actual changed files/lines exceed intake estimate.
  */
 import { spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import { brief } from "./nested-repositories.mjs";
 
@@ -27,6 +28,7 @@ const STRUCTURAL_PATTERNS = [
 ];
 
 const TRIVIAL_EXT_RE = /\.(md|txt|css|scss)$/i;
+const DIRTY_MESSAGE = "Há alterações locais. Limpe a árvore e repita build e testes no candidato antes de usar --checks-green.";
 
 function normPath(p) {
   return String(p || "").replace(/\\/g, "/").replace(/^\.\//, "");
@@ -66,28 +68,40 @@ function isStructuralFile(filePath) {
   return STRUCTURAL_PATTERNS.some((re) => re.test(f));
 }
 
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
 function runGit(repoDir, args, { input, baseRef, allowNoMatch = false } = {}) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
   env.GIT_NO_REPLACE_OBJECTS = "1";
-  const res = spawnSync("git", ["-C", repoDir, ...args], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, env, input });
-  if (allowNoMatch && res.status === 1 && !res.error && !res.stderr && !res.stdout) return "";
+  env.GIT_OPTIONAL_LOCKS = "0";
+  const res = spawnSync("git", ["-C", repoDir, "-c", "core.fsmonitor=false", ...args], { maxBuffer: 32 * 1024 * 1024, env, input });
+  const stderr = res.stderr?.toString().trim();
+  if (allowNoMatch && res.status === 1 && !res.error && !stderr && !res.stdout.length) return "";
   if (res.error || res.status !== 0) {
-    const detail = res.error?.message || res.stderr?.trim() || `status ${res.status}`;
+    const detail = res.error?.message || stderr || `status ${res.status}`;
     throw new Error(`git ${brief(args.join(" "))} falhou em ${brief(repoDir)}: ${brief(detail)}`);
   }
-  if (baseRef && res.stderr?.trim()) {
+  if (baseRef && stderr) {
     throw new Error("Base ambígua ou com aviso do Git: " + brief(baseRef) + ". Use o nome completo da referência ou o SHA.");
   }
-  return res.stdout;
+  // A conversão permissiva pode tornar dois caminhos distintos a mesma chave.
+  return utf8.decode(res.stdout);
 }
 
-export function hasAssumeUnchanged(repo) {
-  return /(?:^|\0)[a-z] /.test(runGit(repo, ["ls-files", "-v", "-z", "--full-name", "--", ":/"]));
-}
-
-function hasLocalChanges(repo) {
-  if (hasAssumeUnchanged(repo)) throw new Error("Remova assume-unchanged para conferir as alterações locais.");
-  return !!runGit(repo, ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]);
+export function reviewWorktree(repo) {
+  // Só as exclusões do projeto valem na revisão, inclusive na prévia.
+  const entries = runGit(repo, ["ls-files", "-v", "-z", "--cached", "--others", "--exclude-per-directory=.gitignore",
+    "--full-name", "--", ":/"]);
+  const untracked = [];
+  for (const entry of entries.split("\0")) {
+    if (entry.startsWith("? ")) untracked.push(entry.slice(2));
+    if (/^[a-zS] /.test(entry)) {
+      const flag = entry[0] === "S" ? "skip-worktree" : "assume-unchanged";
+      return { problem: "Na raiz, use git update-index --no-" + flag + " -- <arquivo> para " + brief(entry.slice(2)) + "." };
+    }
+  }
+  const dirty = untracked.length > 0 || !!runGit(repo, ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]);
+  return { dirty, untracked };
 }
 
 function numstat(stats) {
@@ -109,13 +123,14 @@ function numstat(stats) {
 }
 
 function hiddenCounts(repo, attributes, paths) {
-  const root = path.resolve(repo, runGit(repo, ["rev-parse", "--show-cdup"]).trim());
+  const cdup = runGit(repo, ["rev-parse", "--show-cdup"]).trim();
   // --all omite atributos ausentes e distingue um driver chamado "unspecified".
-  const fields = runGit(root, [...attributes, "check-attr", "-z", "--stdin", "--all"],
+  // No Windows, até o segundo -C pode subir pelo pai da junção.
+  const fields = runGit(realpathSync.native(repo), ["-C", cdup || ".", ...attributes, "check-attr", "-z", "--stdin", "--all"],
     { input: paths.join("\0") + "\0" }).split("\0");
   const hidden = new Set();
   if (fields.length === 1) return hidden;
-  const config = runGit(root, ["config", "-z", "--type=bool", "--get-regexp", "^diff\\..*\\.binary$"], { allowNoMatch: true });
+  const config = runGit(repo, ["config", "-z", "--type=bool-or-str", "--get-regexp", "^diff\\..*\\.binary$"], { allowNoMatch: true });
   const drivers = new Map();
   for (const entry of config.split("\0")) {
     const [key, value] = entry.split("\n");
@@ -130,16 +145,20 @@ function hiddenCounts(repo, attributes, paths) {
 
 export function inspectGitDiff(repoDir, { baseRef = "HEAD~1", headRef = "HEAD", includeWorkingTree = false, checksGreen = false } = {}) {
   const repo = path.resolve(repoDir);
+  const { dirty = false, problem, untracked } = includeWorkingTree || checksGreen ? reviewWorktree(repo) : {};
+  if (problem) throw new Error(problem);
+  if (checksGreen && dirty) throw new Error(DIRTY_MESSAGE);
 
   const resolve = (ref, base = false) => runGit(repo, ["-c", "core.warnAmbiguousRefs=true", "rev-parse", "--verify",
     "--end-of-options", `${ref}^{commit}`], { baseRef: base ? ref : undefined }).trim();
   const emptyTree = () => runGit(repo, ["hash-object", "-t", "tree", "--stdin"]).trim();
   const baseSha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(baseRef) && baseRef.toLowerCase() === emptyTree()
     ? baseRef.toLowerCase() : resolve(baseRef, true);
-  if (baseRef.startsWith("origin/") && baseSha !== resolve("refs/remotes/" + baseRef, true)) {
-    throw new Error("Base diferente da referência remota. Use o nome completo da referência ou o SHA.");
+  if (/^(?:origin|upstream)\//.test(baseRef)) {
+    const remote = runGit(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", "refs/remotes/" + baseRef + "^{commit}"],
+      { baseRef, allowNoMatch: true }).trim();
+    if (baseSha !== remote) throw new Error("Base sem referência remota correspondente a " + brief(baseRef) + ". Use o nome completo da referência ou o SHA.");
   }
-  const dirty = includeWorkingTree && hasLocalChanges(repo);
   const headSha = dirty ? null : resolve(includeWorkingTree && !checksGreen ? "HEAD" : headRef);
   if (checksGreen && headRef !== "HEAD" && headSha !== resolve("HEAD")) {
     throw new Error("Com --checks-green, --head deve identificar o HEAD atual.");
@@ -161,13 +180,14 @@ export function inspectGitDiff(repoDir, { baseRef = "HEAD~1", headRef = "HEAD", 
         if (!next || next.previous_path !== file.previous_path) file.count_unavailable = true;
         else if (!next.binary) filesMap.set(file.path, next);
       }
-    } catch { attributes = []; } // Git sem --attr-source. Confira os atributos ainda em vigor.
+    } catch (err) {
+      if (err.code === "ERR_ENCODING_INVALID_ENCODED_DATA") throw err;
+      attributes = []; // Git sem --attr-source. Confira os atributos ainda em vigor.
+    }
   }
 
   if (dirty) {
-    const untracked = runGit(repo, ["ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", ":/"]);
-    for (const name of untracked.split("\0")) {
-      if (!name) continue;
+    for (const name of untracked) {
       const file = normPath(name);
       if (!filesMap.has(file)) {
         filesMap.set(file, { path: file, insertions: 0, deletions: 0, lines: 0, binary: false, untracked: true });
@@ -293,9 +313,7 @@ export function runDiffCheck({
   if (repo && green && (typeof baseRef !== "string" || !baseRef.trim())) {
     throw new Error("Com --checks-green, informe --base <branch de destino> para conferir todos os commits.");
   }
-  if (green && (snapshot?.dirty || (repo && hasLocalChanges(repo)))) {
-    throw new Error("Há alterações locais. Limpe a árvore e repita build e testes no candidato antes de usar --checks-green.");
-  }
+  if (green && snapshot?.dirty) throw new Error(DIRTY_MESSAGE);
   const diff = snapshot ?? inspectGitDiff(repo, { baseRef, headRef, includeWorkingTree, checksGreen: green });
   const files = diff.files ?? [];
 
@@ -305,8 +323,8 @@ export function runDiffCheck({
       totalLines: diff.total_lines ?? diff.totalLines,
       sensitivePaths: effectivePaths,
       initialLevel: snapshot?.initial_level ?? initialLevel,
-      isComplexBundle: snapshot?.is_complex_bundle ?? isComplexBundle,
-      ownerRequestedTribunal: snapshot?.owner_requested_tribunal ?? ownerRequestedTribunal,
+      isComplexBundle: snapshot?.is_complex_bundle || isComplexBundle,
+      ownerRequestedTribunal: snapshot?.owner_requested_tribunal || ownerRequestedTribunal,
       checksGreen: green,
       maxQuickLines,
       maxSingleFiles,

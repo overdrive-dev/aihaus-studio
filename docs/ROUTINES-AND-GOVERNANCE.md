@@ -341,7 +341,9 @@ Após build e testes verdes, rode `diff-check --base <branch de destino> --confi
 
 Para o merge autônomo, o próprio PO roda `diff-check` no repositório e sempre usa `verify-gate --repo <worktree> --input <gate.json>`. Com `--repo`, declarar `--checks-green` exige árvore limpa e `--base` explícita. Use a branch de destino para incluir todos os commits. O portão exige `base_sha` completo e diferente do candidato e o devolve no resultado.
 
-No `diff-check`, escolha `--repo` ou `--input`. Com `--checks-green`, o valor de `--head` deve identificar o HEAD atual do repositório. Se a base for ambígua, informe o nome completo da referência ou o SHA. A forma curta `origin/main` exige uma referência remota. Para conferir o primeiro commit, use como `--base` o SHA da árvore vazia, obtido com `git hash-object -t tree --stdin` com entrada vazia. Remova `assume-unchanged` antes da prévia da árvore de trabalho, dos checks verdes e da conferência do portão com `--repo`.
+No `diff-check`, escolha `--repo` ou `--input`. Com `--checks-green`, o valor de `--head` deve identificar o HEAD atual do repositório. Se a base for ambígua, informe o nome completo da referência ou o SHA. As formas curtas `origin/main` e `upstream/main` exigem uma referência remota. Para conferir o primeiro commit, use como `--base` o SHA da árvore vazia, obtido com `git hash-object -t tree --stdin` com entrada vazia.
+
+Antes da prévia, dos checks verdes e da conferência do portão com `--repo`, remova as marcas `assume-unchanged` e `skip-worktree`. Para arquivos novos, a revisão respeita os arquivos `.gitignore` do projeto e inclui os que só estão ocultos por regras locais ou globais. Use repositórios com configuração confiável, pois o Git pode executar filtros de conteúdo.
 
 Identifique o Dev e os revisores sem caracteres invisíveis ou de controle. A comparação aceita emojis compostos, normaliza os nomes em NFC e trata espaços repetidos como um só. O seletor de apresentação de emoji e as junções ortográficas aceitas em persa e hindi não distinguem autores.
 
