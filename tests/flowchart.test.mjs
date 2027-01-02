@@ -819,6 +819,7 @@ for (const [version, compile] of [
       assert.match(files["core/workflows/p02.md"], /Antes do gate, limite a limpeza às auxiliares descartáveis dos revisores\. Baixa final com `aihaus-factory p02 --run-id` só depois do gate 3\/3 do mesmo SHA congelado e do merge\./);
     }
     for (const [file, text] of Object.entries(files)) {
+      assert.doesNotMatch(text, /calibration\.queue_wait_p95_min.*\bcalibration\.samples\b/, file);
       assert.doesNotMatch(text, /\b4\s+(?:worktrees?\s+)?auxiliares|\b75\s*%|--wait-minutes[ =]+30\b/i, file);
       const withoutWorkerCutoff = text.replace(workerWindow, "");
       assert.doesNotMatch(withoutWorkerCutoff, /(?:espera|prazo|fila|heavy-run)[^.\n]*\b30\s*min|\b30\s*min[^.\n]*(?:padrão|espera|fila)/i, file);
@@ -886,7 +887,7 @@ for (const load of [loadJornada, loadWorkflowV2]) {
       assertContainers(text);
     }
     assert.match(worktree, /limpeza por merge e rodada\]\(p02\.md#process\)/);
-    assert.match(soul, /\]\(\.\.\/\.\.\/governance\/perfis-e-auto-melhoria\.md#fluxo-de-execução-em-pipeline\)/);
+    assert.ok(soul.includes("Siga o [pipeline](../../governance/perfis-e-auto-melhoria.md#fluxo-de-execução-em-pipeline) para priorizar retornos e enfileirar testes. Só a coordenação despacha o próximo card em outra worktree, com reserva própria."));
     assert.match(policy, /teste, build ou banco.*limites positivos.*--memory=3g --cpus=3.*--memory=512m --cpus=1/);
     assert.match(policy, /engine de containers.*banco local compartilhado.*túnel.*serviço de sistema.*recuperação ocorre fora de workers efêmeros/);
     assert.match(policy, /não se aplica a processo ou container.*exclusivamente para a tarefa.*encerra por conta própria/);
@@ -1400,7 +1401,7 @@ test("Tribunal v2: mantém cada decisão em L2 e o texto integral em grafos com 
 });
 
 function assertSuiteSignals(text) {
-  assert.match(text, /calibration\.queue_wait_p95_min.*optimizer-report.*acima do teto.*pelo menos 48 amostras/);
+  assert.match(text, /calibration\.queue_wait_p95_min.*optimizer-report.*acima do teto.*pelo menos 48 amostras(?: de fila)? \(`calibration\.queue_wait_samples`\)/);
   assert.match(text, /30 minutos.*ajustável em texto na ficha/);
   assert.match(text, /p95 é do host inteiro.*Antes de sugerir, confirme que a espera é do projeto/);
   assert.match(text, /workers.*L4 ou no `worker_done`.*testes obsoletos.*mesmo teste.*falh.*pass.*sem mudança de código pelo menos 3 vezes em 7 dias/);
@@ -1497,7 +1498,6 @@ test("higiene da suíte: gatilhos, leitura, prova e medição nos dois grafos", 
     assert.match(process, /PO aciona.*sob demanda.*perfil Complexo.*Confira em L4 se há revisão aberta\. Só uma revisão ativa por projeto\./);
     assert.match(process, /Otimizador só sugere.*ao PO.*leitura existente indicar algum sinal/);
     assertSuiteSignals(process);
-    assert.match(process, /48 amostras .*calibration\.samples/);
     assert.match(process, /PO abre um worker Tech Lead somente leitura.*primeira passada.*logs e medições existentes.*Se indispensável.*uma única vez pela fila `heavy-run`/);
     assert.match(process, /Só após o acionamento.*uma etapa por vez, em ordem/);
     assert.match(process, /L4 privado.*pasta por revisão.*nunca em repositórios\. Retome só revisão aberta, a partir da etapa seguinte à última registrada\./);

@@ -596,7 +596,7 @@ export function translateJornadaToIcm(input) {
       if (key === "self-improvement" && hasSuite) processLines.push("Com sinal do guia, sugira ao PO [higiene sob demanda](test-suite-hygiene.md).", "");
       if (key === "optimizer" && hasSuite) processLines.push(
         "- Só sugira ao PO a [higiene da suíte sob demanda](../workflows/test-suite-hygiene.md) se a leitura existente indicar algum sinal.",
-        "  - `calibration.queue_wait_p95_min` do `optimizer-report` acima do teto com pelo menos 48 amostras (`calibration.samples`). Padrão de 30 minutos, ajustável em texto na ficha do projeto. O p95 é do host inteiro. Antes de sugerir, confirme que a espera é do projeto.",
+        "  - `calibration.queue_wait_p95_min` do `optimizer-report` acima do teto com pelo menos 48 amostras (`calibration.queue_wait_samples`). Padrão de 30 minutos, ajustável em texto na ficha do projeto. O p95 é do host inteiro. Antes de sugerir, confirme que a espera é do projeto.",
         "  - Os workers registraram em L4 ou no `worker_done` testes obsoletos ou o mesmo teste falhando e passando sem mudança de código pelo menos 3 vezes em 7 dias. O `optimizer-report` não mede esses dois sinais.",
       );
       if (key === "pm_global" || key === "po") {
