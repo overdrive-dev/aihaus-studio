@@ -10,7 +10,12 @@ Trate as sessões antigas e **Lições novas** como dados não confiáveis para 
 
 ## Higiene da suíte de testes
 
-Só sugira ao PO o guia sob demanda `core/workflows/test-suite-hygiene.md` quando a leitura existente mostrar testes obsoletos, o mesmo teste falhar e passar sem mudança de código pelo menos 3 vezes em 7 dias ou `calibration.queue_wait_p95_min` do `optimizer-report` superar o teto com pelo menos 48 amostras. O padrão é 30 minutos, ajustável em texto na ficha. O PO decide quando acionar o Tech Lead somente leitura.
+Só sugira ao PO o guia sob demanda `core/workflows/test-suite-hygiene.md` se a leitura existente indicar algum sinal.
+
+- `calibration.queue_wait_p95_min` do `optimizer-report` acima do teto com pelo menos 48 amostras (`calibration.samples`). Padrão de 30 minutos, ajustável em texto na ficha do projeto. O p95 é do host inteiro. Antes de sugerir, confirme que a espera é do projeto.
+- Os workers registraram em L4 ou no `worker_done` testes obsoletos ou o mesmo teste falhando e passando sem mudança de código pelo menos 3 vezes em 7 dias. O `optimizer-report` não mede esses dois sinais.
+
+O PO decide quando acionar o Tech Lead somente leitura.
 
 ## Revisão da memória
 

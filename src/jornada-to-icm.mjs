@@ -473,7 +473,7 @@ export function translateJornadaToIcm(input) {
   Object.assign(files, instructionFiles(hasSuite));
   // As etapas completas ficam em L3. Mantenha em L2 as decisões e verificações do papel.
   const essentialSteps = {
-    "tribunal": ["j_dec_rev_level", "j_via_rapida", "j_rev_simples", "j_rev_3", "j_dec_rev", "s_revisao", "r_c_in", "r_c_notes", "r_c_r1", "r_c_r2", "r_t_crit", "r_t_triv", "r_t_quick", "r_t_1rev"],
+    "tribunal": ["j_dec_rev_level", "j_via_rapida", "j_rev_simples", "j_rev_3", "j_dec_rev", "s_revisao", "r_p_complexo", "r_c_in", "r_c_notes", "r_c_r1", "r_c_r2", "r_t_crit", "r_t_triv", "r_t_quick", "r_t_1rev"],
     "tech_lead": ["j_analise", "j_dec_rev_level", "j_dec_rev", "j_retrabalho", "rt_auto_apply"],
     "dev": ["j_worktree_dev", "j_dec_surpresa", "j_via_rapida", "u_size_small", "u_stg_homolog", "s_retrabalho"],
     "scrum_master": ["j_limpeza", "j_rot_ops", "u_pause_prio", "u_cancel_clean", "s_fila", "s_prebuffer", "s_pausado", "s_subindo", "s_cancelado", "r_q_skip", "r_q_slot", "r_q_wait", "ra_sm_queue", "ra_sm_events"],
@@ -525,7 +525,8 @@ export function translateJornadaToIcm(input) {
     }
 
     const measurement = key === "optimizer" || key === "self-improvement";
-    const essential = isMulti ? essentialSteps[key] : undefined;
+    const candidates = isMulti ? essentialSteps[key] : undefined;
+    const essential = key === "tribunal" && !groupNodes.some((n) => candidates?.includes(n.id)) ? undefined : candidates;
     const stepsFile = essential ? `core/governance/etapas-${key}.md` : "core/governance/etapas-de-autonomia.md";
     const stepsHref = relativePolicyHref(targetFile, stepsFile, headingKey(title));
     const compact = !!essential || measurement || key === "pm_global" || key === "po";
@@ -549,6 +550,11 @@ export function translateJornadaToIcm(input) {
       if (essential?.includes(n.id)) {
         const label = key === "tribunal" ? `**${n.label}** ` : "";
         processLines.push("- " + label + stepText);
+        // A terceira rodada também orienta o Tribunal, mas pertence à auto-melhoria.
+        if (key === "tribunal" && n.id === "r_c_r2") {
+          const third = nodeById.get("r_c_r3");
+          if (third?.icm_binding?.workflow === "self-improvement") processLines.push(`- **${third.label}** ${third.icm_binding.process_step}`);
+        }
       }
       const outs = outgoing.get(n.id) ?? [];
       if (n.shape === "decision" && outs.length) {
@@ -583,8 +589,12 @@ export function translateJornadaToIcm(input) {
       if (key === "pm_global") processLines.push("- Consulte L4 antes de pedir status. Encaminhe código ao PO do projeto. Em produção crítica, só você confirma com `watchdog --ack` e avisa o titular imediatamente.");
       if (key === "optimizer") processLines.push("- Siga o [procedimento](../workflows/self-improvement.md#process) horário e diário. Encaminhe melhorias universais aprovadas ao PO do Core.");
       if (key === "self-improvement") processLines.push("", ...OPTIMIZER_PROCEDURE, "");
-      if (key === "self-improvement" && hasSuite) processLines.push("- Só sugira ao PO [higiene sob demanda](test-suite-hygiene.md).");
-      if (key === "optimizer" && hasSuite) processLines.push("- Só sugira ao PO a [higiene da suíte sob demanda](../workflows/test-suite-hygiene.md) se a leitura existente indicar testes obsoletos, o mesmo teste falhar e passar sem mudança de código 3 vezes em 7 dias ou `calibration.queue_wait_p95_min` superar o teto com pelo menos 48 amostras. O padrão é 30 minutos, ajustável em texto na ficha.");
+      if (key === "self-improvement" && hasSuite) processLines.push("Com sinal do guia, sugira ao PO [higiene sob demanda](test-suite-hygiene.md).", "");
+      if (key === "optimizer" && hasSuite) processLines.push(
+        "- Só sugira ao PO a [higiene da suíte sob demanda](../workflows/test-suite-hygiene.md) se a leitura existente indicar algum sinal.",
+        "  - `calibration.queue_wait_p95_min` do `optimizer-report` acima do teto com pelo menos 48 amostras (`calibration.samples`). Padrão de 30 minutos, ajustável em texto na ficha do projeto. O p95 é do host inteiro. Antes de sugerir, confirme que a espera é do projeto.",
+        "  - Os workers registraram em L4 ou no `worker_done` testes obsoletos ou o mesmo teste falhando e passando sem mudança de código pelo menos 3 vezes em 7 dias. O `optimizer-report` não mede esses dois sinais.",
+      );
       if (key === "pm_global" || key === "po") {
         processLines.push("- " + SHORT_AUTHORIZATION, ...RESERVED.map((line) => "- " + line), "- Dev/homologação fora de §4 com revisão independente ou Tribunal verde dispensa Needs you, mesmo sob handoff antigo. Segunda conferência interna pelo PM Global.");
       }
