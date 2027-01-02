@@ -88,6 +88,8 @@ No agendamento, `--precheck` só acorda o agente com saída `0`. Qualquer outro 
 
 Deixe o alerta periódico `aihaus-studio vault check-expiry --days 14 --precheck` para a Fase 2. Para o Vault, os bots só consultam `vault list` e `vault check-expiry`. A senha mestra nunca entra no bot.
 
+## Higiene da suíte de testes
+
 O PO aciona o guia `core/workflows/test-suite-hygiene.md` sob demanda, sobretudo no perfil Complexo. O Otimizador só sugere a revisão se a leitura existente mostrar sinais de espera excessiva, intermitência ou testes obsoletos. O PO abre um worker Tech Lead somente leitura e prioriza os achados. Não crie outra automação.
 
 ## Watcher de produto (opcional, desligado por padrão)
