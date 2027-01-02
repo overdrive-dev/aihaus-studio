@@ -630,7 +630,12 @@ test("p02: consultas e remoção ignoram hooks, monitor e assinatura do reposit�
   git("-C", wt, "--no-optional-locks", "status", "--porcelain");
   assert.ok(existsSync(mark));
   rmSync(mark);
+  // Force a atualização do índice se o status permitir travas opcionais.
+  utimesSync(path.join(wt, "README.md"), 100, 100);
+  const index = path.join(git("-C", wt, "rev-parse", "--absolute-git-dir"), "index");
+  const before = readFileSync(index);
   assert.equal(clean({ dryRun: true }).ok, true);
+  assert.deepEqual(readFileSync(index), before);
   assert.equal(existsSync(mark), false);
   assert.equal(clean().worktree_removed, true);
   assert.equal(existsSync(mark), false);
