@@ -508,12 +508,21 @@ function checkedState(data, invalid, now, observed) {
     const keys = key === "alert_history" ? ["emitted_at", "fingerprint", "notified"] :
       ["emitted_at", "fingerprint", "scope", "count", "last_failed_at", "pending_since", "direct_notice",
         "direct_notice_at", "emissions", "acknowledgement", "legacy"];
-    copy[key] = Object.fromEntries(Object.entries(data[key]).filter(([, entry]) => {
-      const valid = isoInstant(entry?.emitted_at) && Date.parse(entry.emitted_at) <= now + clockSkewMs && fingerprintOf(entry?.fingerprint) &&
-        (key !== "capacity_alert_history" || entry.count == null || (Number.isSafeInteger(entry.count) && entry.count >= 0));
-      if (!valid) invalid(key, "entry");
-      return valid;
-    }).map(([name, entry]) => [name, fields(entry, keys)]));
+    copy[key] = Object.create(null);
+    for (const [name, entry] of Object.entries(data[key])) {
+      if (!isoInstant(entry?.emitted_at) || Date.parse(entry.emitted_at) > now + clockSkewMs || !fingerprintOf(entry?.fingerprint)) {
+        invalid(key, "entry");
+        continue;
+      }
+      const saved = fields(entry, keys);
+      if (key === "alert_history" && name.startsWith("waiting_item/") && Number.isSafeInteger(entry.since)) saved.since = entry.since;
+      if (saved.count != null && (!Number.isSafeInteger(saved.count) || saved.count < 0)) {
+        invalid(key, "entry");
+        if (!name.startsWith(pipelineKey(""))) continue;
+        delete saved.count;
+      }
+      copy[key][name] = saved;
+    }
   }
   if (!observed) return copy;
   for (const key of ["observed_history", "last_alerts"]) {
@@ -719,11 +728,11 @@ function observedAlerts(observed, previous, now, invalid, idleHistory, recurring
   const automations = sources.automations;
   const expires = Date.parse(automations?.last_ok_at) + 3600000;
   const cached = new Map();
-  if (automations?.status !== "ok" && expires > now && expires <= now + 3600000 + clockSkewMs &&
-      Array.isArray(previous?.orca?.waiting_items)) {
+  const reuse = automations?.status !== "ok" && expires > now && expires <= now + 3600000 + clockSkewMs;
+  if (Array.isArray(previous?.orca?.waiting_items)) {
     for (const [index, row] of previous.orca.waiting_items.entries()) {
       if (row?.wakes_at != null && !Number.isSafeInteger(row.wakes_at)) {
-        invalid(`observed.orca.waiting_items[${index}].wakes_at`);
+        if (reuse) invalid(`observed.orca.waiting_items[${index}].wakes_at`);
         continue;
       }
       if (!row?.wakes_at && !row?.recurring) continue;
@@ -738,7 +747,9 @@ function observedAlerts(observed, previous, now, invalid, idleHistory, recurring
     }
     const key = itemKey(item.bot, item.id);
     const prior = cached.get(key);
-    if (prior && Array.isArray(item.automation_refs) && item.automation_refs.length &&
+    // O Orca pode retirar o disparo único da lista antes da leitura seguinte.
+    if (item.wakes_at == null && prior?.wakes_at <= now) item.wakes_at = prior.wakes_at;
+    if (reuse && prior && Array.isArray(item.automation_refs) && item.automation_refs.length &&
         (prior.automation_refs === undefined || (Array.isArray(prior.automation_refs) && prior.automation_refs.length &&
           prior.automation_refs.every((ref) => fingerprintOf(ref) && item.automation_refs.includes(ref))))) {
       const until = Math.max(prior.wakes_at ?? 0, prior.recurring && Number.isSafeInteger(recurring[key]) ? recurring[key] + dayMs : 0);
@@ -784,7 +795,7 @@ const dailyDocker = (key) => key.startsWith("collector_degraded/docker/") || key
 const cleanText = (value) => value.replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, "");
 
 function filterAlert(a) {
-  if (typeof a.owner === "string") a.owner = cleanText(a.owner);
+  if (typeof a.owner === "string") a.owner = cleanText(a.owner).replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "").slice(0, 256);
   else delete a.owner;
   if (a.rule_id === "invalid_profile") a.target_id = profileField(a.target_id);
   else if (a.rule_id === "pipeline_stage_failed") a.target_id = pipelineLabel(a.target_id);
@@ -867,8 +878,8 @@ function unavailableState(file) {
   try {
     const info = statSync(file, { throwIfNoEntry: false });
     if (info) return info.isDirectory();
-    // No POSIX a troca atômica pode substituir um link de arquivo sem destino.
-    if (process.platform === "win32" && lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) return true;
+    // A troca atômica substituiria o próprio link sem destino no POSIX.
+    if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) return true;
     for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
       const parent = statSync(dir, { throwIfNoEntry: false });
       if (parent) return !parent.isDirectory();
@@ -919,13 +930,16 @@ export function runWatchdog({
       invalidCount++;
       if (invalidRecords.length < invalidRecordLimit) invalidRecords.push(location);
     };
-    const bounded = boundedState(data);
-    if (bounded !== data) {
+    try {
+      JSON.stringify(data, null, 2);
+    } catch (err) {
+      if (!(err instanceof RangeError)) throw err;
+      data = boundedState(data);
       invalid("state", "depth");
       persist = false;
       dryRun = true;
     }
-    const state = checkedState(bounded, invalid, nowMs, observed);
+    const state = checkedState(data, invalid, nowMs, observed);
     const idleHistory = observed && idleWorktreeHistory(state.idle_worktree_history, observed, nowMs, invalid);
     const recurring = { ...state.recurring_waits };
     const rawAlerts = [
@@ -953,16 +967,14 @@ export function runWatchdog({
       const rule = key.split("/", 1)[0];
       if (rule === "invalid_profile") {
         if ((profile === undefined || issues.size) && nowMs - Date.parse(prev.emitted_at) < cooldownMinutes * 60000) nextHistory[key] = prev;
-      } else if (rule === "waiting_item" || dailyDocker(key)) {
-        if (nowMs - Date.parse(prev.emitted_at) >= dayMs) continue;
-        if (rule === "waiting_item") {
-          nextHistory[key] = prev;
-          continue;
-        }
+      } else if (rule === "waiting_item") {
+        if (nowMs - Date.parse(prev.emitted_at) < dayMs) nextHistory[key] = prev;
+      } else if (dailyDocker(key)) {
         // Só uma leitura completa pode confirmar que a condição do Docker desapareceu.
         const id = key.slice(rule.length + 1);
         const target = containerRule(rule) ? "container_risk/" + id : key;
-        if (observed?.sources.docker?.status !== "ok" || rawAlerts.some((a) => historyKey(a) === target)) {
+        if (nowMs - Date.parse(prev?.emitted_at) < dayMs && (observed?.sources.docker?.status !== "ok" ||
+            rawAlerts.some((a) => historyKey(a) === target))) {
           if (containerRule(rule)) {
             // O histórico antigo só contava motivos. Recupere os avisos ainda disponíveis.
             const notified = Array.isArray(prev.notified) ? prev.notified :
@@ -979,9 +991,12 @@ export function runWatchdog({
     // Só o aviso emitido após o início da espera e o vencimento do lembrete conta para o intervalo.
     for (const item of observed?.orca.waiting_items ?? []) {
       const key = waitingKey(item.id, item.bot);
-      if (!nextHistory[key]) continue;
-      const emitted = Date.parse(nextHistory[key].emitted_at);
-      if (item.since >= emitted || (item.wakes_at > emitted && item.wakes_at <= nowMs)) delete nextHistory[key];
+      const prev = nextHistory[key];
+      if (!prev) continue;
+      const emitted = Date.parse(prev.emitted_at);
+      const restarted = prev.since == null ? item.since >= emitted : item.since > prev.since;
+      if (restarted || (item.wakes_at > emitted && item.wakes_at <= nowMs &&
+          nowMs - emitted >= cooldownMinutes * 60000)) delete nextHistory[key];
     }
     for (const a of rawAlerts) {
       const key = historyKey(a);
@@ -997,6 +1012,7 @@ export function runWatchdog({
       } else {
         alerts.push(a);
         nextHistory[key] = { fingerprint: a.fingerprint, emitted_at: new Date(nowMs).toISOString(),
+          ...(a.rule_id === "waiting_item" && { since: a.since }),
           ...(reasons.length && { notified: [...new Set([...notified, ...reasons])] }) };
       }
     }

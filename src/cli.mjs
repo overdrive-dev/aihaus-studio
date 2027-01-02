@@ -857,7 +857,7 @@ export async function main(argv) {
     return 2;
   } catch (err) {
     if (cmd === "watchdog" && err instanceof SyntaxError) {
-      print({ ok: false, error: "JSON inválido no estado do Vigia." });
+      print({ ok: false, error: flags.input ? "JSON inválido na entrada --input." : "JSON inválido no estado do Vigia." });
       return 2;
     }
     if (cmd === "p02" && err.code === "p02_nested_repository") {
