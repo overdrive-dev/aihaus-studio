@@ -1282,14 +1282,36 @@ test("convenção nativa: cinco níveis, guia local sob demanda e orçamento de 
   }
 });
 
-test("higiene da suíte: destinos dos guias e etapas são reservados", () => {
+test("higiene da suíte: compile identifica o destino reservado no erro", () => {
   const graph = JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/factory-v8.icm-flow.json"), "utf8"));
   const role = graph.nodes.find((node) => node.kind === "role");
-  for (const name of ["convencao-de-arquivos", "etapas-tribunal", ...["01", "02", "03", "04"].map((n) => "etapas-test-suite-hygiene-" + n)]) {
+  for (const name of ["convencao-de-arquivos", ...["01", "02", "03", "04"].map((n) => "etapas-test-suite-hygiene-" + n)]) {
     role.icm.file = "core/governance/" + name + ".md";
     const { issues } = validateGraph(graph);
     assert.ok(issues.some((i) => i.nodeId === role.id && i.code === "invalid_output_path" && i.file === role.icm.file), name);
-    assert.throws(() => compileGraph(graph), /invalid_output_path.*conflito/);
+    assert.throws(() => compileGraph(graph), (err) => /invalid_output_path.*conflito/.test(err.message) && err.message.includes(role.icm.file));
+  }
+});
+
+test("higiene da suíte: compile libera destinos de etapas que não gera", () => {
+  const graph = JSON.parse(readFileSync(path.join(STUDIO_ROOT, "graphs/factory-v8.icm-flow.json"), "utf8"));
+  const role = graph.nodes.find((node) => node.kind === "role");
+  role.icm.file = "core/governance/etapas-tribunal.md";
+  assert.ok(compileGraph(graph).files[role.icm.file].includes(role.label));
+  graph.nodes = graph.nodes.filter((n) => n.id !== "test-suite-hygiene");
+  role.icm.file = "core/governance/etapas-test-suite-hygiene-01.md";
+  assert.ok(compileGraph(graph).files[role.icm.file].includes(role.label));
+});
+
+test("Tribunal v2: terceira rodada sem passo usa subtítulo ou título", () => {
+  const graph = loadWorkflowV2();
+  const third = graph.diagrams.flatMap((d) => d.nodes).find((n) => n.id === "r_c_r3");
+  delete third.icm_binding.process_step;
+  for (const subtitle of ["  Resumo da rodada  ", undefined]) {
+    third.sublabel = subtitle;
+    const contract = translateJornadaToIcm(graph).files["core/workflows/tribunal.md"];
+    assert.ok(contract.includes("**" + third.label + "** " + (subtitle?.trim() ?? third.label)));
+    assert.doesNotMatch(contract, /undefined/);
   }
 });
 
@@ -1309,18 +1331,22 @@ test("Tribunal v2: mantém cada decisão em L2 e o texto integral em grafos com 
   assert.match(contract, /Mudanças lógicas comuns exigem 1 Bot Revisor independente/);
   assert.match(contract, /3ª\+ Rodada.*Fora de risco crítico\/Titular, PO decide em 1 turno.*causa raiz/);
 
-  for (const diagram of graph.diagrams) {
-    for (const node of diagram.nodes) node.id = "local_" + node.id;
-    for (const edge of diagram.edges) {
-      edge.from = "local_" + edge.from;
-      edge.to = "local_" + edge.to;
+  for (const changed of ["j_rev_simples", "r_c_r3", "todos"]) {
+    const local = structuredClone(graph);
+    const rename = (id) => changed === "todos" || id === changed ? "local_" + id : id;
+    for (const diagram of local.diagrams) {
+      for (const node of diagram.nodes) node.id = rename(node.id);
+      for (const edge of diagram.edges) {
+        edge.from = rename(edge.from);
+        edge.to = rename(edge.to);
+      }
     }
+    const custom = translateJornadaToIcm(local).files[file];
+    for (const node of nodes.filter((n) => n.icm_binding?.workflow === "tribunal")) {
+      assert.ok(custom.includes(node.icm_binding.process_step.replace("{{sensitive_paths}}", "<áreas sensíveis configuradas no projeto>")), node.id);
+    }
+    assert.match(custom, /Se \*\*3ª\+ volta\*\*.*3ª\+ Rodada/);
   }
-  const custom = translateJornadaToIcm(graph).files[file];
-  for (const node of nodes.filter((n) => n.icm_binding?.workflow === "tribunal")) {
-    assert.ok(custom.includes(node.icm_binding.process_step.replace("{{sensitive_paths}}", "<áreas sensíveis configuradas no projeto>")), node.id);
-  }
-  assert.match(custom, /Se \*\*3ª\+ volta\*\*.*3ª\+ Rodada/);
 });
 
 function assertSuiteSignals(text) {
@@ -1340,7 +1366,9 @@ test("higiene da suíte: sinais e fontes no papel, no modelo e nos guias", () =>
     assert.match(text, /[Ss]ó sugira ao PO|só sugere a revisão ao PO/);
   }
   assert.match(files["core/workflows/self-improvement.md"], /Com sinal do guia, sugira ao PO .*sob demanda\]\(test-suite-hygiene\.md\)/);
-  assert.match(read("setup/harnesses/orca.md"), /test-suite-hygiene\.md.*Não crie outra automação\./);
+  assert.match(read("setup/harnesses/orca.md"), /test-suite-hygiene\.md.*O PO abre um worker Tech Lead somente leitura.*Não crie outra automação\./);
+  const po = files["core/governance/etapas-de-autonomia.md"].split("## PO do Projeto")[1].split("\n## ")[0];
+  assert.ok(po.includes("Acione a [higiene da suíte sob demanda](../workflows/test-suite-hygiene.md)"));
 });
 
 test("higiene da suíte: gatilhos, leitura, prova e medição nos dois grafos", () => {
@@ -1353,7 +1381,7 @@ test("higiene da suíte: gatilhos, leitura, prova e medição nos dois grafos", 
   const v2 = translateJornadaToIcm(workflow).files;
   const file = "core/workflows/test-suite-hygiene.md";
   const details = ["01", "02", "03", "04"].map((n) => `core/governance/etapas-test-suite-hygiene-${n}.md`);
-  const scheduled = /mensal|todo mês|uma vez por mês|toda semana|por trimestre|\ba cada\b|diári[oa]|semanal|periódic|agendad|cron\b|FREQ=/i;
+  const scheduled = /mensal|todo mês|uma vez por mês|toda semana|por trimestre|\ba cada\b|diári[oa]|semanal|periódic|agend|cron\b|FREQ=/i;
   const suite = /test-suite-hygiene|higiene (?:e otimização )?da suíte|r_suite/i;
   const title = "Higiene e Otimização da Suíte de Testes";
   const rules = workflow.diagrams.find((d) => d.id === "regras");
@@ -1413,15 +1441,16 @@ test("higiene da suíte: gatilhos, leitura, prova e medição nos dois grafos", 
     assert.match(stages[0], /01 Tempo e seleção[\s\S]*testes e arquivos por duração.*branch.*suíte completa.*integração contínua.*redundâncias/);
     assert.match(stages[1], /02 Testes instáveis e vazamentos[\s\S]*ordem, paralelismo, fuso, relógio, cache e ambiente do host.*processos, handles ou conexões.*fila/);
     assert.match(stages[2], /03 Testes fracos ou obsoletos[\s\S]*texto ou detalhe interno antigo.*código removido ou duplicado/);
+    assert.ok(stages[2].includes("Uma suspeita não autoriza reduzir a cobertura."));
     assert.match(stages[3], /04 Relatório[\s\S]*tarefas pequenas.*prioridade.*evidência.*ganho esperado.*risco/);
     const process = text.split("## Process\n")[1].split("## Outputs")[0];
-    assert.match(process, /PO aciona.*sob demanda.*perfil Complexo.*uma revisão por projeto de cada vez/);
+    assert.match(process, /PO aciona.*sob demanda.*perfil Complexo.*Confira em L4 se há revisão aberta\. Só uma revisão ativa por projeto\./);
     assert.match(process, /Otimizador só sugere.*ao PO.*leitura existente indicar algum sinal/);
     assertSuiteSignals(process);
     assert.match(process, /48 amostras .*calibration\.samples/);
     assert.match(process, /PO abre um worker Tech Lead somente leitura.*primeira passada.*logs e medições existentes.*Se indispensável.*uma única vez pela fila `heavy-run`/);
     assert.match(process, /Só após o acionamento.*uma etapa por vez, em ordem/);
-    assert.match(process, /L4.*pasta.*revisão.*nenhum repositório.*Retome.*aberta/);
+    assert.match(process, /L4 privado.*pasta por revisão.*nunca em repositórios\. Retome só revisão aberta, a partir da etapa seguinte à última registrada\./);
     const links = [...process.matchAll(/\]\(\.\.\/(governance\/etapas-[^)]+)\)/g)];
     assert.deepEqual(links.map((m) => "core/" + m[1]), details);
     assert.match(process, /Tech Lead.*ao PO.*relatório curto.*tarefas pequenas.*priorizadas.*evidência.*ganho esperado.*risco/);
@@ -1443,7 +1472,7 @@ test("higiene da suíte: gatilhos, leitura, prova e medição nos dois grafos", 
     assert.equal(links.length, 1, name);
     assert.match(links[0], /sob demanda/);
     const section = content.split(/^## /m).find((s) => s.includes(file));
-    assert.doesNotMatch(name.includes("orca.md") ? links[0] : section, scheduled);
+    assert.doesNotMatch(section, scheduled);
     assert.doesNotMatch(content.split("\n").filter((line) => line.includes("automations create")).join("\n"), suite);
   }
 });
