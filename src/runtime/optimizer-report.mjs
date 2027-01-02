@@ -13,14 +13,70 @@ const percent = (value) => number(value) !== null && value <= 100 ? value : null
 const timestamp = (value) => typeof value === "string" ? Date.parse(value) : NaN;
 const record = (value) => value && typeof value === "object" && !Array.isArray(value);
 
-function calibrate(history) {
-  const rows = history.filter((r) => record(r) && (percent(r.cpu_percent) !== null || percent(r.ram_percent) !== null));
-  function p95(key, valid = percent) {
-    const values = rows.map((r) => valid(r[key])).filter((v) => v !== null).sort((a, b) => a - b);
-    return values[Math.ceil(values.length * 0.95) - 1] ?? null;
+function p95(values) {
+  values.sort((a, b) => a - b);
+  return values[Math.ceil(values.length * 0.95) - 1] ?? null;
+}
+
+function waitStats(values) {
+  const queue_wait_p95_min = p95(values);
+  return { queue_wait_samples: values.length, queue_wait_p95_min,
+    queue_wait_high: values.length >= 48 && queue_wait_p95_min > 30 };
+}
+
+function queueProject({ project, cwd }, projects) {
+  // heavy-run usa o ID da ficha ou, na falta dele, a pasta Git comum ou a própria raiz.
+  const same = (a, b) => typeof a === "string" && path.isAbsolute(a) && path.isAbsolute(b) && path.relative(a, b) === "";
+  const roots = projects.filter((p) => same(cwd, p.repo_path));
+  const matches = project == null ? roots : projects.filter(({ id, repo_path }) => project === id ||
+    same(project, repo_path) || same(project, path.join(repo_path, ".git")));
+  if (matches.length !== 1 || roots.some((p) => p !== matches[0])) return "desconhecido";
+  const [p] = matches;
+  return projects.filter((other) => other.report_id === p.report_id).length === 1 ? p.report_id : "desconhecido";
+}
+
+function projectWaits(rows, stateFile, projects) {
+  let jobs = [];
+  if (rows.length && stateFile) {
+    try {
+      const saved = readJson(stateFile);
+      for (const job of Array.isArray(saved?.jobs) ? saved.jobs : []) {
+        if (job?.lane !== "heavy") continue;
+        const pending = job.status === "queued" && job.admitted_at == null;
+        const end = pending ? Infinity : timestamp(job.admitted_at);
+        const start = timestamp(job.created_at);
+        if (start < end) jobs.push({ job, start, end });
+      }
+    } catch { /* A espera do host independe da disponibilidade da fila detalhada. */ }
   }
-  const cpu = p95("cpu_percent");
-  const ram = p95("ram_percent");
+  const groups = new Map();
+  for (const row of rows) {
+    const at = timestamp(row.collected_at);
+    const queued = jobs.filter(({ start, end }) => start <= at && at < end);
+    const waits = new Map();
+    // A fila é lida antes de collected_at. Recupere o instante da medição pela idade do mais antigo.
+    const measured = queued.reduce((min, j) => Math.min(min, j.start), Infinity) + Math.round(row.queue_wait_minutes * minute);
+    if (queued.length !== row.heavy_queued || measured > at || at - measured > 1000 || queued.some((j) => j.start > measured)) {
+      waits.set("desconhecido", row.queue_wait_minutes);
+    } else {
+      for (const { job, start } of queued) {
+        const id = queueProject(job, projects);
+        waits.set(id, Math.max(waits.get(id) ?? 0, (measured - start) / minute));
+      }
+    }
+    for (const [id, wait] of waits) {
+      if (!groups.has(id)) groups.set(id, []);
+      groups.get(id).push(wait);
+    }
+  }
+  return Array.from(groups, ([project_id, values]) => ({ project_id, ...waitStats(values) }));
+}
+
+function calibrate(history, stateFile, projects) {
+  const rows = history.filter((r) => record(r) && (percent(r.cpu_percent) !== null || percent(r.ram_percent) !== null));
+  const queue = history.filter((r) => Number.isSafeInteger(r?.heavy_queued) && r.heavy_queued > 0 && number(r.queue_wait_minutes) !== null);
+  const cpu = p95(rows.map((r) => percent(r.cpu_percent)).filter((v) => v !== null));
+  const ram = p95(rows.map((r) => percent(r.ram_percent)).filter((v) => v !== null));
   const measured = rows.filter((r) => ["held", "open", "high"].includes(r.capacity));
   const held = measured.filter((r) => r.capacity === "held" && r.capacity_high === true);
   let suggestion = "keep";
@@ -35,7 +91,7 @@ function calibrate(history) {
   }
   return { samples: rows.length, cpu_p95: cpu, ram_p95: ram,
     held_percent: measured.length ? 100 * held.length / measured.length : null,
-    queue_wait_p95_min: p95("queue_wait_minutes", number), suggestion };
+    ...waitStats(queue.map((r) => r.queue_wait_minutes)), queue_wait_by_project: projectWaits(queue, stateFile, projects), suggestion };
 }
 
 // Um byte extra detecta crescimento após o stat sem ler o restante do arquivo.
@@ -191,7 +247,7 @@ export function optimizerReport({ profile, stateFile, watchdogFile, specDir, now
     cpu_percent > limits.max_cpu_percent || ram_percent >= limits.max_ram_percent ? "high" :
     cpu_percent === null || ram_percent === null || host?.capacity !== "open" ? "unmeasured" : "open";
   const history = Array.isArray(state.observed_history) ? state.observed_history.slice(-96) : [];
-  const calibration = calibrate(history);
+  const calibration = calibrate(history, stateFile, inventory.projects);
   if (state.observed_history !== undefined && (!Array.isArray(state.observed_history) || (history.length && !calibration.samples))) {
     sources.history = { status: "partial" };
   }
@@ -200,11 +256,14 @@ export function optimizerReport({ profile, stateFile, watchdogFile, specDir, now
   const degraded = Object.entries(sources).some(([key, s]) => sourceDegraded(key, s) && s.code !== "git_budget");
   const active = bottlenecks.filter((a) => a.rule_id !== "agent_failed" || a.failed_at === undefined || ms - a.failed_at <= 1440 * minute);
   const attention = active.length || silent_waits.length || specs?.failed.length ||
-    memory.some((m) => !["healthy", "empty"].includes(m.status)) || calibration.suggestion !== "keep" || capacity === "held";
+    memory.some((m) => !["healthy", "empty"].includes(m.status)) || calibration.suggestion !== "keep" || capacity === "held" ||
+    calibration.queue_wait_high;
   const status = degraded ? "degraded" : attention ? "attention" : "healthy";
+  const queueP95 = calibration.queue_wait_p95_min;
   return {
     schema_version: 1, kind: "optimizer_report", status, generated_at,
-    summary_line: `${status} cpu=${cpu_percent} ram=${ram_percent} capacity=${capacity} bottlenecks=${active.length} silent_waits=${silent_waits.length} suggestion=${calibration.suggestion}`,
+    summary_line: `${status} cpu=${cpu_percent} ram=${ram_percent} capacity=${capacity} bottlenecks=${active.length} silent_waits=${silent_waits.length} suggestion=${calibration.suggestion}` +
+      ` queue_p95_min=${queueP95 === null ? null : Number(queueP95.toFixed(2))} queue_n=${calibration.queue_wait_samples} queue_high=${calibration.queue_wait_high}`,
     capacity: { cpu_percent, ram_percent, max: limits.max_cpu_percent === limits.max_ram_percent ? limits.max_cpu_percent : null,
       max_cpu_percent: limits.max_cpu_percent, max_ram_percent: limits.max_ram_percent, state: capacity },
     containers, parallelism, calibration, bottlenecks, silent_waits, memory, specs, sources, model_calls: 0, network_calls: 0,
