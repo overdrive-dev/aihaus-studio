@@ -454,18 +454,22 @@ export const projectId = (value) => typeof value === "string" && /^[\p{L}\d_.-][
 export function profileProjects(profile) {
   const projects = [];
   const rejected = [];
+  const slots = new Map();
   if (profile.organizations !== undefined && !Array.isArray(profile.organizations)) rejected.push("organizations");
   for (const [i, org] of (Array.isArray(profile.organizations) ? profile.organizations : []).entries()) {
     if (!Array.isArray(org?.projects)) { rejected.push(`org-${i}`); continue; }
     for (const [j, project] of org.projects.entries()) {
+      const slot = `org-${i}-project-${j}`;
+      // A fila pode ter recebido o ID mesmo de uma ficha que não entra no inventário.
+      if (label(project?.id)) slots.set(project.id, slots.has(project.id) ? null : slot);
       if (project && typeof project === "object" && !Array.isArray(project) && project.repo_path === undefined) continue;
       if (!label(project?.id) || !project.id.trim() || typeof project.repo_path !== "string" || !project.repo_path.trim() ||
           [project.min_free_gb, project.max_worktrees].some((v) => v !== undefined && !(Number.isSafeInteger(v) && v > 0))) {
-        rejected.push(`org-${i}-project-${j}`);
-      } else projects.push({ ...project, report_id: projectId(project.id) ?? `org-${i}-project-${j}` });
+        rejected.push(slot);
+      } else projects.push({ ...project, report_id: projectId(project.id) ?? slot });
     }
   }
-  return { projects, rejected };
+  return { projects, rejected, slots };
 }
 
 export function collectTelemetry({

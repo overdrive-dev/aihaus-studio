@@ -24,28 +24,53 @@ function waitStats(values) {
     queue_wait_high: values.length >= 48 && queue_wait_p95_min > 30 };
 }
 
-function queueProject({ project, cwd }, projects) {
-  // heavy-run usa o ID da ficha ou, na falta dele, a pasta Git comum ou a própria raiz.
-  const same = (a, b) => typeof a === "string" && path.isAbsolute(a) && path.isAbsolute(b) && path.relative(a, b) === "";
-  const roots = projects.filter((p) => same(cwd, p.repo_path));
-  const matches = project == null ? roots : projects.filter(({ id, repo_path }) => project === id ||
-    same(project, repo_path) || same(project, path.join(repo_path, ".git")));
-  if (matches.length !== 1 || roots.some((p) => p !== matches[0])) return "desconhecido";
-  const [p] = matches;
-  return projects.filter((other) => other.report_id === p.report_id).length === 1 ? p.report_id : "desconhecido";
+const unknown = "desconhecido";
+const maxPath = 4096;
+
+function queuePath(value) {
+  if (typeof value !== "string" || value.length > maxPath || !path.isAbsolute(value)) return null;
+  const root = path.resolve(value);
+  return process.platform === "win32" ? root.toLowerCase() : root;
 }
 
-function projectWaits(rows, stateFile, projects) {
-  let jobs = [];
+function queueResolver({ projects, slots }) {
+  const entries = projects.map(({ id, repo_path, report_id }) => {
+    const root = queuePath(repo_path);
+    return { id, root, prefix: root && path.join(root, path.sep), git: root && path.join(root, ".git"),
+      report: id === unknown ? slots.get(id) : report_id };
+  });
+  return ({ project, cwd }) => {
+    if ([project, cwd].some((v) => v != null && (typeof v !== "string" || v.length > maxPath))) return unknown;
+    const dir = queuePath(cwd);
+    const key = queuePath(project);
+    const roots = entries.filter((p) => dir && p.root === dir);
+    const matches = project == null ? roots : entries.filter((p) => project === p.id || (key && (key === p.root || key === p.git)));
+    if (matches.length !== 1 || roots.some((p) => p !== matches[0])) return unknown;
+    const [p] = matches;
+    if (!p.root || !slots.get(p.id) || (p.report !== p.id && slots.has(p.report)) ||
+        entries.some((other) => other !== p && other.report === p.report)) return unknown;
+    // Sem ficha explícita, o Git da pasta externa também atende à subpasta de outro projeto.
+    if (key && dir && entries.some((other) => other.root !== p.root && other.root?.startsWith(p.prefix) &&
+        dir.startsWith(other.prefix))) return unknown;
+    return p.report;
+  };
+}
+
+function projectWaits(rows, stateFile, inventory, now) {
+  const jobs = [];
+  const cancelled = [];
   if (rows.length && stateFile) {
     try {
       const saved = readJson(stateFile);
+      const resolve = queueResolver(inventory);
       for (const job of Array.isArray(saved?.jobs) ? saved.jobs : []) {
         if (job?.lane !== "heavy") continue;
         const pending = job.status === "queued" && job.admitted_at == null;
         const end = pending ? Infinity : timestamp(job.admitted_at);
         const start = timestamp(job.created_at);
-        if (start < end) jobs.push({ job, start, end });
+        if (timestamp(job.heartbeat_at) < start || (job.status === "queued" && !pending)) continue;
+        if (start < end) jobs.push({ id: resolve(job), start, end });
+        else if (job.status === "cancelled" && job.admitted_at == null && Number.isFinite(start)) cancelled.push(start);
       }
     } catch { /* A espera do host independe da disponibilidade da fila detalhada. */ }
   }
@@ -55,14 +80,22 @@ function projectWaits(rows, stateFile, projects) {
     const queued = jobs.filter(({ start, end }) => start <= at && at < end);
     const waits = new Map();
     // A fila é lida antes de collected_at. Recupere o instante da medição pela idade do mais antigo.
-    const measured = queued.reduce((min, j) => Math.min(min, j.start), Infinity) + Math.round(row.queue_wait_minutes * minute);
-    if (queued.length !== row.heavy_queued || measured > at || at - measured > 1000 || queued.some((j) => j.start > measured)) {
-      waits.set("desconhecido", row.queue_wait_minutes);
+    const age = Math.round(row.queue_wait_minutes * minute);
+    const missing = row.heavy_queued - queued.length;
+    const oldest = queued.reduce((min, j) => Math.min(min, j.start), Infinity);
+    // O heartbeat pode continuar após o cancelamento. Só a entrada ajuda a reconstituir a medição.
+    const possible = missing > 0 ? cancelled.filter((start) => start >= at - age - 1000 && start <= at) : [];
+    const first = possible.reduce((min, start) => Math.min(min, start), Infinity);
+    const measured = Math.min(oldest, first) + age;
+    if (!Number.isFinite(at) || at > now || missing < 0 || measured > at || at - measured > 1000 ||
+        queued.some((j) => j.start > measured) || jobs.some((j) => j.start <= measured && measured < j.end && j.end <= at) ||
+        possible.filter((start) => start <= measured).length < missing) {
+      waits.set(unknown, row.queue_wait_minutes);
     } else {
-      for (const { job, start } of queued) {
-        const id = queueProject(job, projects);
+      for (const { id, start } of queued) {
         waits.set(id, Math.max(waits.get(id) ?? 0, (measured - start) / minute));
       }
+      if (missing) waits.set(unknown, Math.max(waits.get(unknown) ?? 0, (measured - first) / minute));
     }
     for (const [id, wait] of waits) {
       if (!groups.has(id)) groups.set(id, []);
@@ -72,7 +105,7 @@ function projectWaits(rows, stateFile, projects) {
   return Array.from(groups, ([project_id, values]) => ({ project_id, ...waitStats(values) }));
 }
 
-function calibrate(history, stateFile, projects) {
+function calibrate(history, stateFile, inventory, now) {
   const rows = history.filter((r) => record(r) && (percent(r.cpu_percent) !== null || percent(r.ram_percent) !== null));
   const queue = history.filter((r) => Number.isSafeInteger(r?.heavy_queued) && r.heavy_queued > 0 && number(r.queue_wait_minutes) !== null);
   const cpu = p95(rows.map((r) => percent(r.cpu_percent)).filter((v) => v !== null));
@@ -91,7 +124,7 @@ function calibrate(history, stateFile, projects) {
   }
   return { samples: rows.length, cpu_p95: cpu, ram_p95: ram,
     held_percent: measured.length ? 100 * held.length / measured.length : null,
-    ...waitStats(queue.map((r) => r.queue_wait_minutes)), queue_wait_by_project: projectWaits(queue, stateFile, projects), suggestion };
+    ...waitStats(queue.map((r) => r.queue_wait_minutes)), queue_wait_by_project: projectWaits(queue, stateFile, inventory, now), suggestion };
 }
 
 // Um byte extra detecta crescimento após o stat sem ler o restante do arquivo.
@@ -247,7 +280,7 @@ export function optimizerReport({ profile, stateFile, watchdogFile, specDir, now
     cpu_percent > limits.max_cpu_percent || ram_percent >= limits.max_ram_percent ? "high" :
     cpu_percent === null || ram_percent === null || host?.capacity !== "open" ? "unmeasured" : "open";
   const history = Array.isArray(state.observed_history) ? state.observed_history.slice(-96) : [];
-  const calibration = calibrate(history, stateFile, inventory.projects);
+  const calibration = calibrate(history, stateFile, inventory, ms);
   if (state.observed_history !== undefined && (!Array.isArray(state.observed_history) || (history.length && !calibration.samples))) {
     sources.history = { status: "partial" };
   }

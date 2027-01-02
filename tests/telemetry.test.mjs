@@ -3682,6 +3682,102 @@ test("Otimizador separa as leituras da fila das 47 leituras ociosas de carga", (
   assert.equal(report().status, "attention");
   history.fill({ ...wait, queue_wait_minutes: 30 });
   assert.equal(report().calibration.queue_wait_high, false);
+  history.fill({ ...wait, queue_wait_minutes: 30.006 });
+  history.push(idle);
+  assert.match(report().summary_line, /queue_p95_min=30\.01 queue_n=48 queue_high=true$/);
+});
+
+function queueReport(t) {
+  const { stateFile, host, dir } = files(t);
+  const repo = path.join(dir, "repo");
+  const projects = [{ id: "a", repo_path: repo }];
+  const profile = { organizations: [{ projects }] };
+  const job = { lane: "heavy", project: "a", created_at: iso(45), status: "queued" };
+  const groups = (jobs, row = {}) => {
+    writeJsonAtomic(host, { jobs });
+    const observed_history = [{ collected_at: iso(0), heavy_queued: 1, queue_wait_minutes: 45, ...row }];
+    return savedReport(stateFile, { observed_history }, { stateFile: host, profile }).calibration.queue_wait_by_project
+      .map(({ project_id, queue_wait_p95_min }) => [project_id, queue_wait_p95_min]);
+  };
+  return { job, projects, repo, groups };
+}
+
+test("Otimizador preserva a espera comprovada quando há cancelamentos sem hora de saída", (t) => {
+  const { job, groups } = queueReport(t);
+  const cancelled = { ...job, status: "cancelled", heartbeat_at: iso(-1) };
+  const recent = { ...job, created_at: iso(12) };
+  const two = { heavy_queued: 2 };
+  assert.deepEqual(groups([cancelled, recent], two), [["a", 12], ["desconhecido", 45]]);
+  assert.deepEqual(groups([job, { ...cancelled, created_at: iso(12), heartbeat_at: undefined }], two),
+    [["a", 45], ["desconhecido", 12]]);
+  assert.deepEqual(groups([cancelled]), [["desconhecido", 45]]);
+  assert.deepEqual(groups([cancelled, recent], { heavy_queued: 3 }), [["desconhecido", 45]]);
+  assert.deepEqual(groups([job, recent]), [["desconhecido", 45]]);
+});
+
+test("Otimizador limita os caminhos antes de identificar o projeto", (t) => {
+  const { job, repo, groups } = queueReport(t);
+  const long = repo + path.sep.repeat(5000);
+  assert.deepEqual(groups([{ ...job, cwd: long }]), [["desconhecido", 45]]);
+  assert.deepEqual(groups([{ ...job, project: long }]), [["desconhecido", 45]]);
+});
+
+test("Otimizador identifica o pedido uma vez para as 96 leituras", (t) => {
+  const { stateFile, host, dir } = files(t);
+  const project = path.join(dir, "repo", ".git");
+  const projects = [{ id: "a", repo_path: path.dirname(project) }, { id: "b", repo_path: dir }];
+  writeJsonAtomic(host, { jobs: [{ lane: "heavy", project, created_at: iso(45), status: "queued" }] });
+  const observed_history = Array(96).fill({ collected_at: iso(0), heavy_queued: 1, queue_wait_minutes: 45 });
+  const check = t.mock.method(path, "isAbsolute");
+  const { calibration } = savedReport(stateFile, { observed_history }, { stateFile: host, profile: { organizations: [{ projects }] } });
+  assert.equal(calibration.queue_wait_by_project[0].project_id, "a");
+  assert.equal(check.mock.calls.filter((c) => c.arguments[0] === project).length, 1);
+});
+
+test("Otimizador confere raiz, pasta Git compartilhada e fichas internas", (t) => {
+  const { job, repo, projects, groups } = queueReport(t);
+  const child = path.join(repo, "interno");
+  projects.push({ id: "b", repo_path: child });
+  assert.deepEqual(groups([{ ...job, project: repo }]), [["a", 45]]);
+  const common = { ...job, project: path.join(repo, ".git") };
+  assert.deepEqual(groups([{ ...common, cwd: path.join(child, "src") }]), [["desconhecido", 45]]);
+  assert.deepEqual(groups([{ ...common, cwd: path.join(repo, "interno-2") }]), [["a", 45]]);
+  projects.push({ id: "c", repo_path: repo });
+  assert.deepEqual(groups([common]), [["desconhecido", 45]]);
+});
+
+test("Otimizador detecta ID repetido mesmo em ficha sem raiz ou rejeitada", (t) => {
+  const { job, projects, groups, repo } = queueReport(t);
+  for (const extra of [{}, { repo_path: repo, max_worktrees: 0 }]) {
+    projects[1] = { id: "a", ...extra };
+    assert.deepEqual(groups([job]), [["desconhecido", 45]]);
+    assert.deepEqual(groups([{ ...job, project: repo }]), [["desconhecido", 45]]);
+  }
+});
+
+test("Otimizador separa o ID literal desconhecido dos pedidos sem dono", (t) => {
+  const { job, projects, groups } = queueReport(t);
+  projects[0].id = "desconhecido";
+  assert.deepEqual(groups([{ ...job, project: "desconhecido" }, { ...job, created_at: iso(5) }], { heavy_queued: 2 }),
+    [["org-0-project-0", 45], ["desconhecido", 5]]);
+});
+
+test("Otimizador respeita os limites da leitura e a margem de um segundo", (t) => {
+  const { job, groups } = queueReport(t);
+  const known = [["a", 45]];
+  const unknown = [["desconhecido", 45]];
+  const start = (delta) => ({ ...job, created_at: new Date(ago(45) + delta).toISOString() });
+  assert.deepEqual(groups([start(-1000)]), known);
+  assert.deepEqual(groups([start(-1001)]), unknown);
+  assert.deepEqual(groups([start(1)]), unknown);
+  assert.deepEqual(groups([job, { ...job, created_at: iso(-1) }]), known);
+  assert.deepEqual(groups([job, { ...job, status: "completed", admitted_at: iso(0) }]), known);
+  assert.deepEqual(groups([start(-1000), { ...job, created_at: iso(0) }], { heavy_queued: 2 }), unknown);
+  assert.deepEqual(groups([start(-1000), { ...job, status: "completed", admitted_at: iso(0) }]), unknown);
+  assert.deepEqual(groups([{ ...job, status: "completed", admitted_at: iso(46) }]), unknown);
+  assert.deepEqual(groups([{ ...job, heartbeat_at: iso(46) }]), unknown);
+  assert.deepEqual(groups([{ ...job, created_at: iso(44) }], { collected_at: iso(-1) }), unknown);
+  assert.deepEqual(groups([job], { collected_at: "inválido" }), unknown);
 });
 
 test("Otimizador mede o pedido mais antigo por projeto na coleta, sem inferir pelo nome da pasta", (t) => {
