@@ -131,7 +131,7 @@ Use `autonomous` para seguir com recibo ou resumo curto. Apenas `operations`, `h
 - Durante o teste de 7 dias, mudar o Core (C1) exige `Needs you` prévio. O prazo não libera mudanças automaticamente.
 - Fora de §4, em dev/homologação, com revisão verde dentro do contrato, o PO segue sozinho. O merge nunca exige `Needs you` do Titular, mesmo sob handoff antigo. Para segunda conferência técnica, o PO consulta internamente o PM Global, que aprova ou pede correção sem envolver o Titular. Handoffs do PM Global ao PO nunca exigem `Needs you` nesses casos.
 
-Atualize as automações existentes do Vigia de projeto. Troque `watchdog --state-file` por `watchdog --profile "<perfil.json>" --state-file` e mantenha `--precheck` sem `--collect`. Sem perfil ou com perfil inválido, falhas de produção vão ao PM Global e ao SRE. Só um perfil válido sem `needs_you_spoc` encaminha ao PO.
+Para atualizar o Vigia, siga a [escolha da melhoria recursiva](#melhoria-recursiva) na Fase 5.
 
 No setup em Node, `validateAutonomyConfig(perfil)` de [autonomy-policy.mjs](../src/runtime/autonomy-policy.mjs) verifica todos os blocos e informa os caminhos inválidos em `issues`. Só use o resultado com `ok: true`. O campo `autonomy_policy` do resultado contém o bloco da raiz com os padrões. Para um projeto com ajuste próprio, use `validateAutonomyConfig(projeto, { scope: "project" })`. Nesse escopo, `needs_you_spoc` é proibido. Recuse também grafias alternativas do campo em qualquer nível.
 
@@ -178,7 +178,24 @@ Inclua as regras comuns de `core/roles/templates/SOUL.md` do pacote compilado na
 
 Use um único perfil privado por máquina, fora do Git. Revise [a capacidade do host](../docs/ROUTINES-AND-GOVERNANCE.md#capacidade-do-host) e copie o bloco opcional `host_limits` do exemplo para ajustar os padrões. Confira com `aihaus-studio hold --profile "<perfil.json>" --operation status`. Use `--reserve reviewer` só para revisão somente leitura e `--reserve worker` nos demais casos. Enfileire testes, builds e containers pelo `heavy-run`, inclusive se o revisor precisar testar.
 
-Abra o guia específico em `setup/harnesses/` e siga os passos para criar os bots/perfis dedicados, isolamento por worktree, portão humano e rotinas **somente do Piloto Ativo**:
+### Melhoria recursiva
+
+Antes de configurar as rotinas do piloto, apresente as quatro partes ao titular e pergunte **“Quais delas você quer ativar?”**
+
+- **Vigia sem IA** verifica alertas por projeto a cada 10–30 minutos e coleta sinais do host a cada 15 minutos, com até 180 segundos para o precheck.
+- **Varredura horária do Otimizador** confere o relatório em leitura e aponta desvios. Às 21h encerra antes da leitura.
+- **Melhoria diária do Otimizador** analisa falhas e lições às 21h locais, faz a poda de memórias com `memory-prune` e audita os `SOUL.md` com `soul-audit`.
+- **Guias sob demanda** orientam revisões pontuais sem agendamento. No perfil Complexo, sugira o [guia da suíte de testes](../docs/ROUTINES-AND-GOVERNANCE.md#higiene-e-otimização-da-suíte-de-testes).
+
+Registre a escolha por parte. Não ative nada sem resposta do titular. Se ele recusar uma ou todas as partes, siga com o restante do setup. No Orca, mostre os três modelos de `automation_templates` em `adapters/orca/blueprint.json` e agende apenas os aprovados conforme o [guia do piloto](harnesses/orca.md#5-iniciar-o-piloto). Para a diária, prepare a pasta privada de prompts finais para `--spec-dir` ou omita a opção. Siga o [procedimento do Otimizador](templates/souls/optimizer.example.md).
+
+Se o titular escolher o Vigia, aplique a migração a seguir.
+
+Atualize as automações existentes do Vigia de projeto. Troque `watchdog --state-file` por `watchdog --profile "<perfil.json>" --state-file` e mantenha `--precheck` sem `--collect`. Sem perfil ou com perfil inválido, falhas de produção vão ao PM Global e ao SRE. Só um perfil válido sem `needs_you_spoc` encaminha ao PO.
+
+### Configuração por ambiente
+
+Abra o guia específico em `setup/harnesses/` e siga os passos para criar os bots/perfis dedicados, isolamento por worktree, portão humano e rotinas autorizadas **somente do Piloto Ativo**:
 
 - Orca → `setup/harnesses/orca.md`
 - Paseo → `setup/harnesses/paseo.md`
@@ -186,7 +203,7 @@ Abra o guia específico em `setup/harnesses/` e siga os passos para criar os bot
 - OpenCode → `setup/harnesses/opencode.md`
 - T3 / Claude Code / Codex / CLI → `setup/harnesses/generic-cli.md`
 
-Apresente ao Titular os três modelos de `automation_templates` em `adapters/orca/blueprint.json`. Só agende com o aval dele. Use um Vigia com coleta por host a cada 15 min (precheck de 180 s), varredura horária em leitura e auditoria completa às 21h no horário local. Às 21h encerre a horária antes da leitura. Prepare a pasta privada de prompts finais para `--spec-dir` ou omita a opção. Siga o [procedimento do Otimizador](templates/souls/optimizer.example.md).
+Respeite as [escolhas do titular](#melhoria-recursiva) também nas verificações finais.
 
 ## Fase 6 — Verificação final do piloto
 
@@ -196,4 +213,4 @@ Execute e mostre um resumo curto ao Titular:
 - `node bin/aihaus-studio.mjs vault check-expiry --days 14` (exit `0` se nada vencendo)
 - Confirmar que nenhum segredo, `.env` ou nome privado entrou no repositório boilerplate (`git status -s`).
 - Rode uma tarefa trivial de ponta a ponta. Confirme o encaminhamento PM Global → PO, o pacote no topo do prompt de cada worker (C1 papel, C2 organização, C3 projeto, C4 memória do papel no projeto) e **Lições novas** no `worker_done`. Teste também uma consulta de acompanhamento sem acionar workers.
-- Confira `optimizer-report` com o perfil e o estado privados. No Orca, consulte `orca search --index-status --json`. Só com `enabled: true` e indexação concluída, localize a tarefa autorizada pelo marcador do piloto conforme o [guia do Orca](harnesses/orca.md). Registre lacunas e confira a primeira auditoria do Otimizador.
+- Se o titular autorizou a varredura ou a diária, confira `optimizer-report` com o perfil e o estado privados. No Orca, consulte `orca search --index-status --json`. Só com `enabled: true` e indexação concluída, localize a tarefa autorizada pelo marcador do piloto conforme o [guia do Orca](harnesses/orca.md). Registre lacunas e confira a primeira auditoria do Otimizador se a diária foi autorizada.
