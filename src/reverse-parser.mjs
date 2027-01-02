@@ -564,10 +564,10 @@ export function importFactoryGraph(factoryDir) {
       id: "tool_p02",
       kind: "tool",
       layer: "runtime",
-      label: "CLI: p02 do Factory só para baixa final após o gate",
+      label: "CLI: p02 do Factory só para baixa final após o gate e o merge",
       lane: "hygiene",
       icm: { command: "node bin/aihaus-factory.mjs p02 --config $cfg --run-id $runId --dry-run", zero_llm: true },
-      orca: { runtime_kind: "cli_tool", purpose: "Simula a baixa final do run após o gate, nunca a limpeza de rodada." },
+      orca: { runtime_kind: "cli_tool", purpose: "Simula a baixa final do run após o gate e o merge, nunca a limpeza de rodada." },
     },
   ];
 
@@ -625,7 +625,7 @@ export function importFactoryGraph(factoryDir) {
     ["sre_infra", "auditor_infra", "flow", "parallel_veto / single_go", null],
     ["release_manager", "p02", "flow", "pós-entrega", null],
     ["tech_lead", "tool_p02_worktree", "uses_tool", "limpeza por merge e rodada", null],
-    ["p02", "tool_p02", "uses_tool", "baixa final após o gate", null],
+    ["p02", "tool_p02", "uses_tool", "baixa final após o gate e o merge", null],
     ["p02", "scrum_master", "flow", "baixa com recibo final", null],
     ["scrum_master", "po", "flow", "recibo consolidado", null],
     ["trig_cron_vigia", "tool_watchdog", "uses_tool", "precheck", null],

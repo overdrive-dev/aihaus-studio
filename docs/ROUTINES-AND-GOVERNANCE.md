@@ -48,7 +48,7 @@ Exemplo de baseline com limites definidos antes do ensaio
 
 - Escreva código e faça revisão estática em paralelo nos cards liberados. Respeite a [guarda de disco e de worktrees](#guarda-de-disco-e-limpeza-incremental). Se os cards alteram os mesmos arquivos, o PO define a ordem antes de qualquer trabalho em paralelo.
 - Rode builds, suítes e containers um por vez pela [fila do host](#capacidade-do-host), com `heavy-run`.
-- Não altere a worktree com teste na fila ou em execução. O Dev não puxa outro card por conta própria. Enquanto um card espera, o PO, o Scrum Master ou o Tech Lead despacha o próximo card liberado em outra worktree, com reserva própria, para adiantar código e revisão estática até ficar pronto para teste. Respeite a ordem de merge e nunca pule testes nem revisão independente. O PO define a ordem dos cards. Quem despacha registra o worker no card antes de iniciá-lo.
+- Não altere a worktree com teste na fila ou em execução. O Dev não puxa outro card por conta própria. Enquanto um card espera, o PO, o Scrum Master ou o Tech Lead despacha o próximo card liberado em outra worktree, com reserva própria, para adiantar código e revisão estática até ficar pronto para teste. Respeite a ordem de merge e nunca pule testes nem revisão independente. O PO define a ordem dos cards. Quem despacha registra o worker no card antes de iniciá-lo. Não despache outro worker para a mesma etapa enquanto houver um ativo registrado no card. Quem despachou só retira o registro após confirmar o término do worker, mesmo em caso de queda. Cada papel do Tribunal conta como etapa separada.
 - Reserve a prioridade máxima de correção e `--priority card-return` só para cards devolvidos por teste ou revisão, com a referência da devolução. Corrija em paralelo com quem já edita código. Na fila de testes, o retorno pode trocar de posição uma vez com o `card-dev` comum elegível mais antigo do mesmo projeto, respeitando as prioridades de integração e produção. Repita o ciclo até zerar as filas.
 - Logo após cada merge e cada rodada encerrada de revisores, o Tech Lead faz a [limpeza com p02](#limpeza-por-rodada-com-p02). Antes do `p02`, confirme que cada commit da worktree está em branch local ou referência remota. Em repositórios Git dentro de pastas ignoradas, exija todos os commits publicados, árvore limpa e nenhum stash. Sem confirmação, preserve a pasta. A baixa exige o recibo final.
 
@@ -399,6 +399,10 @@ Informe `cycle` como número inteiro na raiz do JSON. A partir do ciclo 3, o PO 
 | **Dev / Homolog** | Autônomo, snapshot, pausa breve, aplicação e verificação de saúde + **Auditor RO em paralelo** (sem travar início) | `STOP` exclusivo nos 4 riscos reais (perda de dado, segredo/PII, impacto em prod/vizinho, §4 sem Titular) | Teto de **2 docs** |
 | **Produção — aditiva segura ou risco baixo reversível** | **1 GO do Titular** em `Needs you` + **1 conferência final** (sem pausar API) | Dívida antiga = **`GO com ressalvas` + `Backlog sugerido`** ao PO (nunca `NO-GO`) | Teto de **2 docs** |
 | **Produção — destrutiva / gasto / §4** | SRE consolida **Pacote Único de Acessos** antes de escalar | Card **`Needs you`** com 3 opções para decisão do Titular | Teto de **2 docs** |
+
+### Auto-deploy e evidência
+
+Siga `core/governance/infra-squad.md#auto-deploy-e-evidência`. Se o auto-deploy vier ativo por padrão, registre no Checklist, antes de criar o ambiente, se ficará ligado ou desligado. Após a alteração, registre na evidência os valores relidos da API do provedor. O payload enviado não basta. Para dados sensíveis, registre só nome ou presença. Reprove a verificação de segurança, recursos pagos não autorizados ou variáveis críticas se faltar campo esperado na resposta.
 
 ### Ensaio local e isolamento em CI
 

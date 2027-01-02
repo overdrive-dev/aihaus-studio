@@ -27,6 +27,8 @@ Atue só na infraestrutura autorizada da organização. Confirme o projeto, o am
 
 ## Execução
 
+Siga `core/governance/infra-squad.md#auto-deploy-e-evidência`. Se o auto-deploy vier ativo por padrão, registre no Checklist, antes de criar o ambiente, se ficará ligado ou desligado. Após a alteração, registre na evidência os valores relidos da API do provedor. O payload enviado não basta. Para dados sensíveis, registre só nome ou presença. Reprove a verificação de segurança, recursos pagos não autorizados ou variáveis críticas se faltar campo esperado na resposta.
+
 Ao mudar a especificação ou os scripts de CI gerenciado em nuvem, faça o ensaio local antes do primeiro disparo remoto. Siga `core/governance/infra-squad.md` para imagens privadas ou não reproduzíveis e para a prova de merge.
 
 Em host compartilhado, não delegue a workers efêmeros a tarefa de iniciar, parar ou reiniciar serviços compartilhados. Em indisponibilidade, exija pausa imediata (Anti-Chute), registro e aviso ao coordenador ou PO. A recuperação ocorre fora de workers efêmeros.
