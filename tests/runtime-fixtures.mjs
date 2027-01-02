@@ -8,12 +8,17 @@ import { cleanupWorktreeP02 } from "../src/runtime/gates.mjs";
 
 export const STUDIO_ROOT = path.resolve(import.meta.dirname, "..");
 
-// No Git for Windows, evite o processo intermediário de cmd/git.exe.
-if (process.platform === "win32" && !process.env.GIT_EXEC_PATH) {
-  const result = spawnSync("git", ["--exec-path"], { encoding: "utf8" });
-  const dir = result.stdout?.trim();
-  if (result.status === 0 && dir && path.isAbsolute(dir) && existsSync(path.join(dir, "git.exe"))) {
-    process.env.PATH = dir + path.delimiter + process.env.PATH;
+if (process.platform === "win32") {
+  process.env.NoDefaultCurrentDirectoryInExePath = "1";
+  const safeDir = (dir) => /^[a-z]:[\\/]/i.test(dir) && path.relative(process.cwd(), dir) !== "";
+  process.env.PATH = process.env.PATH.split(path.delimiter).filter(safeDir).join(path.delimiter);
+  // No Git for Windows, evite o processo intermediário de cmd/git.exe.
+  if (!process.env.GIT_EXEC_PATH) {
+    const result = spawnSync("git", ["--exec-path"], { encoding: "utf8" });
+    const dir = result.stdout?.trim();
+    if (result.status === 0 && safeDir(dir) && existsSync(path.join(dir, "git.exe"))) {
+      process.env.PATH = dir + path.delimiter + process.env.PATH;
+    }
   }
 }
 
@@ -27,9 +32,9 @@ export function runCli(expectedStatus, ...args) {
   return JSON.parse(res.stdout);
 }
 
-function gitIn(dir) {
+function gitIn(dir, env = process.env) {
   return (...args) => {
-    const res = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" });
+    const res = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", env });
     if (res.status !== 0) throw new Error(`git ${args.join(" ")}: ${res.stderr || res.stdout}`);
     return res.stdout.trim();
   };
@@ -43,7 +48,7 @@ function repoTemplate(p02, initArgs = []) {
   const key = JSON.stringify([p02, ...initArgs]);
   if (templates.has(key)) return templates.get(key);
   const dir = mkdtempSync(path.join(templateRoot, "repo-"));
-  const git = gitIn(dir);
+  const git = gitIn(dir, { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
   const model = { dir };
   git("init", "-b", "main", ...initArgs);
   git("config", "user.email", "test@example.com");

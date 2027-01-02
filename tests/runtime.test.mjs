@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import childProcess, { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { runDiffCheck } from "../src/runtime/diff-check.mjs";
@@ -17,6 +17,40 @@ import { createTask, initKanban, listTasks, moveTask, nextEligibleTask } from ".
 import { runIcmDoctor } from "../src/runtime/icm-doctor.mjs";
 import { translateJornadaToIcm } from "../src/jornada-to-icm.mjs";
 import { STUDIO_ROOT, initGitRepo, p02Fixture, runCli, tempDir } from "./runtime-fixtures.mjs";
+
+// Cada processo começa com o cache de modelos vazio.
+function createTestRepo(cwd, env) {
+  const fixtures = new URL("./runtime-fixtures.mjs", import.meta.url);
+  const script = `import { initGitRepo } from "${fixtures}"; initGitRepo("repo")("rev-parse", "HEAD");`;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd, env, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+}
+
+test("o modelo Git ignora os modelos globais e do sistema", (t) => {
+  const dir = tempDir("modelo-");
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  const template = path.join(dir, "modelo");
+  mkdirSync(template);
+  writeFileSync(path.join(template, "marca"), "prova");
+  const config = path.join(dir, "config");
+  writeFileSync(config, `[init]\n templateDir = "${template.replaceAll("\\", "/")}"\n`);
+  createTestRepo(dir, { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_SYSTEM: config, GIT_CONFIG_NOSYSTEM: "0" });
+  assert.equal(existsSync(path.join(dir, "repo", ".git", "marca")), false);
+});
+
+test("Windows ignora Git da pasta atual e de caminho sem unidade", { skip: process.platform !== "win32" }, (t) => {
+  const dir = tempDir("busca-");
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  const cwd = path.join(dir, "atual");
+  mkdirSync(cwd);
+  for (const folder of [dir, cwd]) copyFileSync(process.execPath, path.join(folder, "git.exe"));
+  const env = { ...process.env };
+  delete env.NoDefaultCurrentDirectoryInExePath;
+  delete env.GIT_EXEC_PATH;
+  const key = Object.keys(env).find((name) => name.toUpperCase() === "PATH");
+  env[key] = [cwd, dir.slice(2), env[key]].join(path.delimiter);
+  createTestRepo(cwd, env);
+});
 
 test("observability: o schema protege os blocos da raiz, organizações e projetos", () => {
   const schema = JSON.parse(readFileSync(path.join(STUDIO_ROOT, "schema/observability.schema.json"), "utf8"));
@@ -843,6 +877,7 @@ test("watchdog: fluxo, higiene, capacidade/pipeline e cooldown em dry-run", () =
         targets: [
           { id: "c1", status: "migration_waiting", blocked_since: "2026-12-30T09:00:00Z" },
           { id: "c2", status: "paused", blocked_since: "2026-12-30T10:00:00Z" },
+          { id: "c3", status: "paused", blocked_since: "2026-12-30T10:00:00Z", decision_id: "d1" },
         ],
       },
       hygiene_watch: {
@@ -871,7 +906,7 @@ test("watchdog: fluxo, higiene, capacidade/pipeline e cooldown em dry-run", () =
     assert.equal(existsSync(stateFile), false);
     const rules = new Set(dry.alerts.map((a) => a.rule_id));
     assert.ok(rules.has("queue_freeze"));
-    assert.ok(rules.has("queue_deadlock"));
+    assert.deepEqual(dry.alerts.filter((a) => a.rule_id === "queue_deadlock").map((a) => a.target_id), ["c2"]);
     assert.ok(rules.has("ghost_doing"));
     assert.ok(rules.has("orphan_worktree"));
     assert.ok(rules.has("idle_chat_no_outcome"));
@@ -1253,11 +1288,14 @@ test("gates: verifyGate, planBundle, verifyBundle, testQueue e p02 em Git real",
 
     // Add intrusive commit -> verifyBundle rejects
     writeFileSync(path.join(repo, "sneaky.txt"), "intruder\n", "utf8");
-    git("add", "sneaky.txt");
+    writeFileSync(path.join(repo, "a.txt"), "changed\n");
+    git("add", "sneaky.txt", "a.txt");
     git("commit", "-m", "sneaky");
     const badBundle = verifyBundle({ repo, baseRef: baseSha, candidateRef: "HEAD", manifest: { cards: [{ id: "c1", commits: [shaA] }] } });
     assert.equal(badBundle.ok, false);
     assert.ok(badBundle.violations.some((v) => v.code === "unapproved_commit"));
+    assert.ok(badBundle.violations.some((v) => v.code === "unauthorized_tree_entry" && v.path === "a.txt" &&
+      v.pair === "100644:" + git("rev-parse", "HEAD:a.txt")));
 
     // planBundle isolates migration
     const plan = planBundle({
