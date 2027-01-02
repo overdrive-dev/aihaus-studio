@@ -3405,6 +3405,100 @@ test("Otimizador reaproveita até 20 min, não duplica falha e acusa Vigia parad
   assert.equal(readFileSync(stateFile, "utf8"), "{");
 });
 
+test("Otimizador separa as leituras da fila das 47 leituras ociosas de carga", (t) => {
+  const { stateFile } = files(t);
+  const idle = { cpu_percent: 70, heavy_queued: 0, queue_wait_minutes: 0 };
+  const wait = { ...idle, heavy_queued: 1, queue_wait_minutes: 45 };
+  const history = [...Array(47).fill(idle), wait];
+  const report = () => savedReport(stateFile, { observed_history: history });
+  const { calibration: c, status } = report();
+  assert.equal(c.samples, 48);
+  assert.equal(c.queue_wait_p95_min, 45);
+  assert.equal(c.queue_wait_samples, 1);
+  assert.equal(c.queue_wait_high, false);
+  assert.equal(status, "healthy");
+  idle.queue_wait_minutes = null;
+  assert.equal(report().calibration.queue_wait_p95_min, 45);
+  assert.equal(report().calibration.queue_wait_high, false);
+  history.push({ heavy_queued: 1, queue_wait_minutes: 0 }, { heavy_queued: 0, queue_wait_minutes: 90 },
+    { heavy_queued: 1, queue_wait_minutes: -1 }, { queue_wait_minutes: 80 }, { heavy_queued: 1 });
+  assert.equal(report().calibration.queue_wait_samples, 2);
+  history.splice(0, history.length, ...Array(47).fill(wait));
+  assert.equal(report().calibration.queue_wait_high, false);
+  history.push({ heavy_queued: 2, queue_wait_minutes: 45 });
+  assert.equal(report().calibration.queue_wait_high, true);
+  assert.equal(report().status, "attention");
+  history.fill({ ...wait, queue_wait_minutes: 30 });
+  assert.equal(report().calibration.queue_wait_high, false);
+});
+
+test("Otimizador mede o pedido mais antigo por projeto na coleta, sem inferir pelo nome da pasta", (t) => {
+  const { stateFile, host, dir } = files(t);
+  const repo = path.join(dir, "repo");
+  const other = path.join(dir, "outro");
+  const profile = { organizations: [{ projects: [{ id: "a", repo_path: repo }, { id: "b", repo_path: other }] }] };
+  const job = { lane: "heavy", status: "completed", created_at: iso(55), admitted_at: iso(5) };
+  const jobs = [
+    { ...job, project: "a", cwd: path.join(dir, "auxiliar") },
+    { ...job, cwd: repo, created_at: iso(40) },
+    { ...job, project: path.join(other, ".git"), created_at: iso(25), status: "queued", admitted_at: undefined },
+    { ...job, project: "SENTINELA", cwd: path.join(dir, "a"), created_at: iso(20) },
+    { ...job, project: "b", admitted_at: iso(10) },
+    { ...job, project: "b", created_at: iso(9) },
+    { ...job, lane: "default", project: "b" },
+  ];
+  const row = { collected_at: new Date(ago(10) + 8).toISOString(), heavy_queued: 4, queue_wait_minutes: 45, ram_percent: 70 };
+  const report = () => savedReport(stateFile, { observed_history: [row] }, { stateFile: host, profile });
+  const groups = () => report().calibration.queue_wait_by_project;
+  const group = (project_id, queue_wait_p95_min) => ({ project_id, queue_wait_p95_min, queue_wait_samples: 1, queue_wait_high: false });
+  writeJsonAtomic(host, { jobs });
+  const before = readFileSync(host);
+  assert.deepEqual(groups(), [group("a", 45), group("b", 15), group("desconhecido", 10)]);
+  assert.deepEqual(readFileSync(host), before);
+  assert.doesNotMatch(JSON.stringify(report()), /SENTINELA|watch test/);
+  row.heavy_queued++;
+  assert.deepEqual(groups(), [group("desconhecido", 45)]);
+  row.heavy_queued--;
+  row.queue_wait_minutes = 40;
+  assert.deepEqual(groups(), [group("desconhecido", 40)]);
+  row.queue_wait_minutes = 45;
+  jobs[0].project = undefined;
+  jobs[0].cwd = repo;
+  jobs[2].cwd = repo;
+  writeJsonAtomic(host, { jobs });
+  assert.deepEqual(groups(), [group("a", 45), group("desconhecido", 15)]);
+  profile.organizations[0].projects.push({ id: "a", repo_path: path.join(dir, "duplicado") });
+  assert.deepEqual(groups(), [group("desconhecido", 45)]);
+});
+
+test("Otimizador exige 48 leituras do próprio projeto, mesmo com vários pedidos na fila", (t) => {
+  const { stateFile, host, dir } = files(t);
+  const profile = { organizations: [{ projects: [{ id: "a", repo_path: dir }, { id: "b", repo_path: path.join(dir, "b") }] }] };
+  const job = { lane: "heavy", status: "queued", project: "a", created_at: iso(90) };
+  writeJsonAtomic(host, { jobs: [job, { ...job, project: "b", created_at: iso(46) }, { ...job, project: "b", created_at: iso(45) }] });
+  const observed_history = Array.from({ length: 48 }, (_, i) => ({
+    collected_at: iso(i), heavy_queued: i === 47 ? 1 : i === 46 ? 2 : 3, queue_wait_minutes: 90 - i, ram_percent: 70,
+  }));
+  const c = savedReport(stateFile, { observed_history }, { stateFile: host, profile }).calibration;
+  assert.deepEqual(c.queue_wait_by_project, [
+    { project_id: "a", queue_wait_samples: 48, queue_wait_p95_min: 88, queue_wait_high: true },
+    { project_id: "b", queue_wait_samples: 47, queue_wait_p95_min: 44, queue_wait_high: false },
+  ]);
+});
+
+test("Otimizador preserva a espera sem atribuição com fila ausente, parcial ou danificada", (t) => {
+  const { stateFile, host } = files(t);
+  const row = { collected_at: iso(0), heavy_queued: 1, queue_wait_minutes: 45 };
+  for (const data of [undefined, "{", "null", "{}", '{"jobs":[null,{}]}', '{"jobs":"x"}']) {
+    if (data !== undefined) writeFileSync(host, data);
+    const c = savedReport(stateFile, { observed_history: [row] }, { stateFile: host }).calibration;
+    assert.deepEqual(c.queue_wait_by_project, [{ project_id: "desconhecido", queue_wait_samples: 1,
+      queue_wait_p95_min: 45, queue_wait_high: false }]);
+    if (data !== undefined) assert.equal(readFileSync(host, "utf8"), data);
+    else assert.equal(existsSync(host), false);
+  }
+});
+
 test("Otimizador calcula p95 e sugere sem aplicar, com pelo menos 48 amostras", (t) => {
   const { stateFile } = files(t);
   const row = { cpu_percent: 40, ram_percent: 50, capacity: "open", heavy_running: 0, heavy_queued: 1, queue_wait_minutes: 3 };
@@ -3416,7 +3510,9 @@ test("Otimizador calcula p95 e sugere sem aplicar, com pelo menos 48 amostras", 
   };
   assert.equal(report().suggestion, "keep");
   history.push({ ...row, cpu_percent: 95, heavy_running: 1, queue_wait_minutes: 30 });
-  assert.deepEqual(report(), { samples: 48, cpu_p95: 40, ram_p95: 50, queue_wait_p95_min: 3, held_percent: 0, suggestion: "reserve_less" });
+  assert.deepEqual(report(), { samples: 48, cpu_p95: 40, ram_p95: 50, queue_wait_p95_min: 3, held_percent: 0, suggestion: "reserve_less",
+    queue_wait_samples: 48, queue_wait_high: false, queue_wait_by_project: [
+      { project_id: "desconhecido", queue_wait_samples: 48, queue_wait_p95_min: 3, queue_wait_high: false }] });
   Object.assign(history[0], { capacity: "held", capacity_high: true });
   assert.equal(report().suggestion, "review_baseline");
   assert.equal(report().held_percent, 100 / 48);
@@ -3499,6 +3595,7 @@ test("CLI optimizer-report só grava saída nova separada, inclusive com alias d
   assert.deepEqual(hashes(), before);
   assert.equal(existsSync(host), false);
   assert.equal(cli(0, "--out", out, "--summary"), readJson(out).summary_line);
+  assert.match(readJson(out).summary_line, /queue_p95_min=null queue_n=0 queue_high=false/);
   for (const target of [out, path.join(dir, "core", "new.json"), "//example.invalid/share/new.json"]) {
     assert.equal(JSON.parse(cli(2, "--out", target)).error, "invalid_output");
   }
@@ -3507,6 +3604,9 @@ test("CLI optimizer-report só grava saída nova separada, inclusive com alias d
   assert.equal(JSON.parse(cli(2, "--state-file", profile)).error, "invalid_inputs");
   writeJsonAtomic(stateFile, { last_checked_at: now, observed, hygiene_watch: { tasks: [{ id: "t", status: "doing" }] } });
   assert.match(cli(3, "--summary"), /^attention /);
+  const row = { cpu_percent: 70, heavy_queued: 1, queue_wait_minutes: 45 };
+  writeJsonAtomic(stateFile, { last_checked_at: now, observed, observed_history: Array(48).fill(row) });
+  assert.match(cli(3, "--summary"), /^attention [^\r\n]*queue_p95_min=45 queue_n=48 queue_high=true$/);
 });
 
 test("relatório em leitura coleta sem alterar fila nem consumir cooldown e mantém falha parcial visível", (t) => {
