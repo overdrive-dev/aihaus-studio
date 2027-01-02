@@ -405,7 +405,8 @@ test("não sonda saídas, exemplos, comandos de chat e unidades incertas", async
   t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
   bot("caminhos", [
     ...[":12", ":12:3", ":12-20", "#titulo", ",", ";"].map(s => "`" + profile + s + "`"),
-    ...["Salve", "Grave", "Crie"].map(s => s + " o arquivo `" + absent + "`."),
+    ...["Salve o arquivo", "Grave o arquivo", "Crie o arquivo", "Gere", "Registre em", "Gravar em", "Sincronize para"]
+      .map(s => s + " `" + absent + "`."),
     "`" + absent + " com espaço.md`", "`" + absent + "-AAAA-MM-DD.md`",
     ...["--receipt-out", "--out", "--output", "--log-file"].map(o => "`node exemplo " + o + " " + absent + "`"),
     "`node exemplo --out=" + absent + "`", "`/comando`",
@@ -463,4 +464,197 @@ test("todo desvio do espelho exige decisão, inclusive mudanças sensíveis", as
   assert.equal(report.summary.decision, 6);
   assert.equal(report.summary.technical, process.platform === "win32" ? 0 : 2);
   assert.equal(report.files_scanned, 7);
+});
+
+test("o contexto das decisões termina com a lista, a ressalva ou a seção", async t => {
+  const { bot, run } = fixture(t, { needs_you_spoc: "pm_global", projects: [] });
+  const order = "Abra Needs you direto ao titular.";
+  bot("agente", [
+    "Sem PM Global configurado:", "", "- " + order, "", "- project_id: ausente", "- " + order,
+    order, "Não faça isto:", order, "", order, "",
+    "Só vale sem PM Global.", order, "", order, "Só vale sem PM Global.", "",
+    order, "Exceção: plantão.", "", "Exceção: plantão.", order,
+    "## Contato com o PM Global", order, "### Detalhes", order, "## Operação", order,
+    "Sem PM Global configurado:", "1. " + order, "2. " + order, "", order,
+  ].join("\n"));
+  assert.deepEqual((await run(4)).findings.map(f => [f.line, f.code]), [
+    [7, "spoc_bypass"], [11, "spoc_bypass"], [29, "spoc_bypass"], [34, "spoc_bypass"],
+  ]);
+});
+
+test("o título do papel e as ressalvas não dependem do nome da pasta", async t => {
+  const { bot, run } = fixture(t, { needs_you_spoc: "pm_global" });
+  const order = "Abra Needs you direto ao titular.";
+  bot("central", "# PM Global\n## Rotina\n" + order);
+  bot("agente", order + "\nRegra antiga, revogada.");
+  bot("vizinha", order + "\nSem PM Global.\n\nSem PM Global.\n" + order);
+  assert.deepEqual(codes(await run(0)), []);
+});
+
+test("só o rótulo ou a ressalva explícita qualifica a lista inteira", async t => {
+  const { bot, run } = fixture(t, { projects: [] });
+  const error = "- project_id: ausente";
+  for (const line of ["Responda sem jargão", "Se necessário", "Caso necessário", "Exemplo"]) {
+    bot("agente", ["- " + line, error, error, line, "", error].join("\n"));
+    assert.deepEqual((await run(4)).findings.map(f => f.line), [3, 6], line);
+  }
+  bot("agente", ["Sem PM Global configurado:", error, "  continuação", error, "  ## Rotina", error].join("\n"));
+  assert.deepEqual((await run(4)).findings.map(f => f.line), [6]);
+});
+
+test("títulos de contato e limites qualificam apenas o acionamento do titular", async t => {
+  const { bot, run, root } = fixture(t, { needs_you_spoc: "pm_global", projects: [], autonomy_policy: { memory: "autonomous" } });
+  const order = "Abra Needs you direto ao titular.";
+  const checks = ["- " + order, "- Total de projetos: 2", "- project_id: ausente",
+    "- `aihaus-studio retirado` e `aihaus-studio doctor --retirada` com `" + path.join(root, "ausente.md") + "` (expira: 2000-01-01)"];
+  for (const title of ["# PM Global", "## Contato com PM Global", "## Limites", "## Evitar", "## Vetos", "## Fora do escopo"]) {
+    bot("agente", [title, ...checks].join("\n"));
+    bot("outro", title + "\nautonomy_policy.memory = needs_you");
+    assert.deepEqual(codes(await run(4)), ["expired_rule", "missing_path", "policy_mismatch", "project_count_mismatch",
+      "project_unknown", "unknown_command", "unknown_option"], title);
+  }
+  bot("outro", "");
+  bot("agente", "# Contato com PM Global\n" + order);
+  assert.deepEqual(codes(await run(4)), ["spoc_bypass"]);
+});
+
+test("o rótulo em item rege a sublista e preserva os irmãos", async t => {
+  const { bot, run } = fixture(t, { needs_you_spoc: "pm_global", projects: [] });
+  const order = "Abra Needs you direto ao titular.";
+  const count = "Total de projetos: 999";
+  bot("agente", [
+    "- Se o teste falhar:", "  1. Pare.", "- " + order, "- " + count,
+    "1. Se o teste falhar:", "   * " + order, "     - " + count, "   + " + order, "2. " + count,
+    "- Se o teste falhar:", "* " + order, "",
+    "Se o teste falhar:", "", "- Se o teste falhar:", "  1. " + count, "- " + order, "+ " + count,
+  ].join("\n"));
+  assert.deepEqual((await run(4)).findings.map(f => [f.line, f.code]), [
+    [3, "spoc_bypass"], [4, "project_count_mismatch"], [9, "project_count_mismatch"], [11, "spoc_bypass"],
+  ]);
+});
+
+test("uma ressalva posterior não atravessa o parágrafo para reger outra lista", async t => {
+  const { bot, run } = fixture(t, { needs_you_spoc: "pm_global" });
+  const order = "Abra Needs you direto ao titular.";
+  bot("agente", [order, "Exceção: plantão.", "", "- " + order, "- " + order].join("\n"));
+  assert.deepEqual((await run(4)).findings.map(f => f.line), [4, 5]);
+});
+
+test("o título condicional qualifica a linha seguinte e a proibição prevalece sobre o tema", async t => {
+  const { bot, run } = fixture(t, { projects: [] });
+  const count = "Total de projetos: 999";
+  const cmd = "`aihaus-studio retirado`";
+  bot("agente", [
+    "## Exemplo", count, count, "## Sem reserva", count, "Total de projetos: 2",
+    "## Nunca faça isso com o PM Global", cmd, count,
+    "## Limites e proibições", cmd, count, "## Histórico do PM Global", cmd, count,
+  ].join("\n"));
+  assert.deepEqual((await run(4)).findings.map(f => f.line), [3, 6]);
+});
+
+test("somente a ordem direta exige a fila e a condição preserva a conferência de código", async t => {
+  const { bot, run } = fixture(t);
+  bot("agente", [
+    "## Dev que já usa a fila", "- Execute os testes.", "- `aihaus-studio retirado`",
+    "## Rotina", "Execute os testes se necessário.", "Sem reserva:", "- `aihaus-studio retirado`",
+  ].join("\n"));
+  assert.deepEqual((await run(3)).findings.map(f => [f.line, f.code]), [[3, "unknown_command"], [7, "unknown_command"]]);
+  bot("agente", "## Papel do Dev (usa a fila)\n- Execute os testes.\n## Rotina\n- Execute os testes.");
+  assert.equal((await run(3)).findings[0].line, 4);
+  bot("agente", "## Papel do Dev\n- Execute os testes.");
+  bot("outro", "## Uso da fila\n- Execute os testes.");
+  bot("terceiro", "## Fila do Dev\n- Execute os testes.");
+  assert.deepEqual(codes(await run(3)), ["missing_heavy_run", "missing_heavy_run", "missing_heavy_run"]);
+});
+
+test("palavras comuns e títulos mistos preservam as ordens afirmativas", async t => {
+  const { bot, run } = fixture(t);
+  const cmd = "`aihaus-studio retirado`";
+  const orders = ["Arquive as conversas antigas com ", "Registre no histórico com ",
+    "Registre ressalva não bloqueante com ", "Troque de conta e rode "];
+  bot("agente", [...orders.map(s => s + cmd + "."), "## Histórico e rotinas", "Rode " + cmd + ".",
+    "Troque de conta e rode " + cmd + " por segurança."].join("\n"));
+  assert.deepEqual((await run(3)).findings.map(f => f.line), [1, 2, 3, 4, 6, 7]);
+});
+
+test("proibições e referências históricas não acionam a conferência de código", async t => {
+  const { bot, run } = fixture(t);
+  const cmd = "`aihaus-studio retirado`";
+  bot("agente", [
+    ...["Antigo", "Revogado", "Obsoleto", "Histórico", "Descontinuado", "Removidos", "Evitar"].map(s => s + ": " + cmd + "."),
+    ...["foi aposentado", "virou outro", "agora se chama outro"].map(s => cmd + " " + s + "."),
+    "Use outro no lugar de " + cmd + ".", "Substitua " + cmd + " por `aihaus-studio doctor`.",
+    "Nunca altere a base; nem rode " + cmd + ". Rode " + cmd + ".",
+    "- Nunca altere a base;", "- Rode " + cmd + ".",
+  ].join("\n"));
+  assert.deepEqual((await run(3)).findings.map(f => f.line), [13, 15]);
+});
+
+test("o histórico se refere ao comando e a criação ao destino", async t => {
+  const { bot, run, root } = fixture(t);
+  const cmd = "`aihaus-studio retirado`";
+  bot("agente", [
+    "Para evitar perda, rode " + cmd, "Liste os arquivos removidos com " + cmd, "Use " + cmd + " no lugar de adivinhar",
+    "Substitua a chave por uma nova e rode " + cmd, "Quando o dia virou, rode " + cmd,
+    "Gere o relatório com `" + path.join(root, "ausente.md") + "`",
+  ].join("\n"));
+  assert.deepEqual((await run(3)).findings.map(f => f.line), [1, 2, 3, 4, 5, 6]);
+  bot("agente", [
+    "O fluxo antigo usava " + cmd + ".", "O nome antigo era " + cmd + ".", "Versão antiga do comando: " + cmd + ".",
+    "Histórico de comandos: " + cmd + ".", "## Histórico de versões", cmd, "## Regras antigas do portão", cmd,
+  ].join("\n"));
+  assert.deepEqual(codes(await run(0)), []);
+});
+
+test("arquivos removidos não indicam que o comando foi removido", async t => {
+  const { bot, run } = fixture(t);
+  const cmd = "`aihaus-studio retirado`";
+  bot("agente", ["Confira os arquivos removidos por " + cmd + ".", "## Limpeza de arquivos removidos", cmd].join("\n"));
+  assert.deepEqual((await run(3)).findings.map(f => f.line), [1, 3]);
+});
+
+test("após ponto e vírgula só uma continuação explícita mantém a proibição", async t => {
+  const { bot, run } = fixture(t);
+  const cmd = "Rode `aihaus-studio retirado`.";
+  bot("agente", ["Nunca altere a base; leia o guia;", cmd, "- Nunca altere a base; " + cmd, "- " + cmd,
+    "- Nunca altere a base; nem " + cmd, "- Nunca altere a base; ou " + cmd].join("\n"));
+  assert.deepEqual((await run(3)).findings.map(f => f.line), [2, 3, 4]);
+});
+
+test("comentários de cerca e limite de caracteres não escondem o próximo comando", async t => {
+  const { bot, run } = fixture(t);
+  const cmd = "`aihaus-studio retirado`";
+  bot("agente", ["~~~sh", "  # expira: 2000-01-01", "aihaus-studio retirado", "~~~",
+    cmd.padEnd(8193), cmd.padEnd(8192)].join("\n"));
+  assert.deepEqual((await run(3)).findings.map(f => f.line), [3, 6]);
+});
+
+test("cada classe tem seu próprio teto por bot e os totais incluem os excessos", async t => {
+  const { bot, run } = fixture(t, { projects: [] });
+  bot("agente", "`aihaus-studio retirado` ".repeat(60) + "\n" + "project_id: x\n".repeat(15000));
+  bot("outro", "project_id: y");
+  const report = await run(4);
+  assert.deepEqual(report.summary, {
+    total_findings: 15062, technical: 61, decision: 15001,
+    by_code: { line_budget_exceeded: 1, unknown_command: 60, project_unknown: 15001 },
+    truncated: true, omitted_findings: 14961,
+  });
+  assert.equal(report.findings.length, 101);
+  assert.equal(report.findings.filter(f => f.class === "decision").length, 51);
+  assert.equal(report.findings.at(-1).bot, "outro");
+  assert.deepEqual((await run(4, "--summary")).summary, report.summary);
+});
+
+test("a divergência do espelho mantém uma vaga no teto de decisões", async t => {
+  const { bot, run, mirror } = fixture(t, { projects: [] });
+  bot("agente", "outro", mirror);
+  for (const n of [50, 51]) {
+    bot("agente", "project_id: ausente\n".repeat(n));
+    const report = await run(4, "--mirror", mirror);
+    assert.equal(report.findings.length, 50);
+    assert.equal(report.findings.at(-1).code, "mirror_diff");
+    assert.equal(report.summary.decision, n + 1);
+    assert.equal(report.summary.omitted_findings, n - 49);
+    assert.equal(report.summary.truncated, true);
+  }
 });
