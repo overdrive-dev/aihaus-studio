@@ -615,7 +615,7 @@ export function renderOrcaBlueprint(graph) {
         id: n.id,
         name: n.label,
         command: n.icm?.command ?? "",
-        ...(n.id === "tool_test_queue" ? { purpose: o.purpose } : {}),
+        ...(n.id === "tool_test_queue" || n.id === "tool_p02" ? { purpose: o.purpose } : {}),
         zero_llm: n.icm?.zero_llm !== false,
       });
     }
@@ -812,11 +812,11 @@ export function pipelinePolicySections({ factory = false } = {}) {
     "- Passe build, suíte, teste pequeno e container pela mesma fila `heavy-run`, um por vez no host.",
     ...(factory ? ["- O `heavy-run` prevalece no host. A fila por lane do Factory só ordena cards e nunca libera execução."] : []),
     "- Preserve o que já está rodando. Só a guarda pode abortar o teste pequeno por excesso de RAM. Ao fim do comando, a guarda espera até 5 s e encerra apenas os processos restantes da própria árvore.",
-    "- Não altere a worktree com teste na fila ou em execução. O Dev não puxa outro card por conta própria. Enquanto um card espera, o PO, o Scrum Master ou o Tech Lead despacha o próximo card liberado em outra worktree, com reserva própria, para adiantar código e revisão estática até ficar pronto para teste. Respeite a ordem de merge e nunca pule testes nem revisão independente. O PO define a ordem dos cards. Quem despacha registra o worker no card antes de iniciá-lo. Não despache outro worker para a mesma etapa enquanto houver um ativo registrado no card. Quem despachou atualiza o registro quando o worker termina ou cai. Cada papel do Tribunal conta como etapa separada.",
+    "- Não altere a worktree com teste na fila ou em execução. O Dev não puxa outro card por conta própria. Enquanto um card espera, o PO, o Scrum Master ou o Tech Lead despacha o próximo card liberado em outra worktree, com reserva própria, para adiantar código e revisão estática até ficar pronto para teste. Respeite a ordem de merge e nunca pule testes nem revisão independente. O PO define a ordem dos cards. Quem despacha registra o worker no card antes de iniciá-lo. Não despache outro worker para a mesma etapa enquanto houver um ativo registrado no card. Quem despachou só retira o registro após confirmar o término do worker, mesmo em caso de queda. Cada papel do Tribunal conta como etapa separada.",
     "- Reserve a prioridade máxima de correção e `--priority card-return` só para cards devolvidos por teste ou revisão, com a referência da devolução. Corrija em paralelo com quem já edita código. Na fila de testes, o retorno pode trocar de posição uma vez com o `card-dev` comum elegível mais antigo do mesmo projeto, respeitando as prioridades de integração e produção. Repita o ciclo até zerar as filas.",
     "- " + ROUND_CLEANUP,
     "- O destinatário sempre responde à mensagem original, fecha os itens concluídos na conversa, abre as pendências no chat principal e desliga as automações de uso único já concluídas. Encerrado o assunto, o remetente fecha a conversa do destinatário ou o próprio bot a fecha pelo chat principal na limpeza `p02`. Cada automação recorrente reutiliza a mesma conversa ou fecha a da execução anterior. A diária das 21h só intervém em conversas paradas há pelo menos 24 horas. Preserve as que ainda têm trabalho em aberto.",
-    ...(factory ? ["- Na limpeza por merge ou rodada e nas auxiliares de revisores, use `aihaus-studio p02 --worktree` para cada alvo. Antes do gate, limpe só auxiliares descartáveis dos revisores e preserve a worktree do Dev. Use `aihaus-factory p02 --run-id` só para a baixa final após o gate, pois encerra o run inteiro."] : []),
+    ...(factory ? ["- Na limpeza por merge ou rodada e nas auxiliares de revisores, use `aihaus-studio p02 --worktree` para cada alvo. Antes do gate, limpe só auxiliares descartáveis dos revisores e preserve a worktree do Dev. Use `aihaus-factory p02 --run-id` só para a baixa final após o gate e o merge, pois encerra o run inteiro."] : []),
     "",
     "## Guarda de disco e limpeza incremental",
     "- Por padrão, `max_worktrees` permite 12 auxiliares por repositório, inclusive ociosas, sem contar o checkout principal nem registros `prunable`. Exija pelo menos 10 GB livres por padrão (`min_free_gb`, com 1024³ bytes/GB). A ficha do projeto prevalece e aceita inteiros positivos. Ao atingir o teto, aguarde vaga ou faça a limpeza segura. A guarda de disco continua valendo nas worktrees existentes.",
@@ -1040,6 +1040,20 @@ export function validateGraph(graph, options = {}) {
     }
   }
 
+  // Os índices e contratos também apontam para seções fora das arestas reads_policy.
+  function checkPolicyAnchor(ref, file, nodeId) {
+    if (!ref?.section || (ref.name !== PIPELINE_POLICY && ref.name !== INFRA_POLICY)) return;
+    if (files[ref.name] !== undefined || options.policyTexts) {
+      const text = files[ref.name] ?? options.policyTexts[ref.name];
+      if (markdownLines(text).some((line) => /^ {0,3}#{1,6}[ \t]/.test(line) && headingKey(line) === ref.section)) return;
+    } else {
+      const policy = graph.nodes?.find((n) => n.kind === "policy" && n.icm?.file === ref.name);
+      if (policy?.icm.sections?.some((s) => headingKey(s.anchor ?? s.title) === ref.section)) return;
+    }
+    pushIssue("error", nodeId ? "l2_input_section_missing" : "l1_input_section_missing",
+      `Âncora L3 não encontrada: "#${ref.section}" em ${ref.name}.`, { nodeId, file });
+  }
+
   // Validate L1 contexts
   for (const ctxFile of ["core/CONTEXT.md", "core/roles/CONTEXT.md", "core/workflows/CONTEXT.md", "core/governance/CONTEXT.md", "core/models/CONTEXT.md"]) {
     const text = files[ctxFile];
@@ -1056,11 +1070,11 @@ export function validateGraph(graph, options = {}) {
     for (const href of documentLinks(markdownLines(text))) {
       const ref = localReference(href, ctxFile);
       if (ref && ref.name !== ctxFile) recordPointer(ctxFile, ref.name);
+      checkPolicyAnchor(ref, ctxFile);
     }
   }
 
   // Validate L3 policy nodes
-  const policyFiles = new Map();
   for (const node of graph.nodes ?? []) {
     if (node.kind !== "policy") continue;
     const file = node.icm?.file ?? "";
@@ -1072,7 +1086,6 @@ export function validateGraph(graph, options = {}) {
       pushIssue("error", "l3_line_limit_exceeded", msg, { nodeId: node.id, file });
       nodeMetrics[node.id].issues.push("l3_line_limit_exceeded");
     }
-    policyFiles.set(file, node);
   }
 
   // Validate graph edges (especially Docs > Outputs and policy sections)
@@ -1167,15 +1180,7 @@ export function validateGraph(graph, options = {}) {
     for (const href of documentLinks(markdownLines(text))) {
       const ref = localReference(href, file);
       if (ref && ref.name !== file) recordPointer(file, ref.name);
-      // Os contratos de Infra também citam a política fora da tabela de entradas.
-      if (ref?.name === INFRA_POLICY && ref.section && policyFiles.has(INFRA_POLICY)) {
-        const found = options.policyTexts
-          ? markdownLines(options.policyTexts[INFRA_POLICY]).some((line) => /^ {0,3}#{1,6}[ \t]/.test(line) && headingKey(line) === ref.section)
-          : policyFiles.get(INFRA_POLICY).icm.sections?.some((s) => headingKey(s.anchor ?? s.title) === ref.section);
-        if (!found) {
-          pushIssue("error", "l2_input_section_missing", `Âncora L3 não encontrada: "#${ref.section}" em ${ref.name}.`, { nodeId: node.id, file });
-        }
-      }
+      checkPolicyAnchor(ref, file, node.id);
     }
 
     // Check existing node-specific edge issues
