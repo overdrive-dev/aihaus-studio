@@ -2,7 +2,7 @@
  * multi-flowchart JSON into ICM-style instructions (L0, L1, L2, L3 draft)
  * + Orca blueprint. Zero Node-specific imports so it runs in the browser HTML.
  */
-import { DISK_GUARD, FILE_GUIDE_LINK, HOST_GUARD, REVIEW_LOAD, ROUND_CLEANUP, SHARED_HOST, SUITE_PROFILES, assertGraphPaths, estimateTokens, headingKey, infraPolicySections, instructionFiles, lineCount, pipelinePolicySections, relativePolicyHref } from "./icm-core.mjs";
+import { DISK_GUARD, FILE_GUIDE_LINK, HOST_GUARD, REVIEW_LOAD, ROUND_CLEANUP, SHARED_HOST, SOUL_AUDIT, SUITE_PROFILES, assertGraphPaths, estimateTokens, headingKey, infraPolicySections, instructionFiles, lineCount, pipelinePolicySections, relativePolicyHref } from "./icm-core.mjs";
 
 const ROLE_LABELS = {
   pm_global: "PM Global",
@@ -177,7 +177,7 @@ const OPTIMIZER_PROCEDURE = [
   "a) A cada hora, rode `optimizer-report --summary` em leitura. Se saudável, responda em uma linha. Às 21h faça só a diária completa, sem `--summary`. Compare CPU, RAM, fila e paralelismo com os limites. Com menos de 48 amostras, mantenha-os. Use `calibration.suggestion` apenas para propor ajustes de reserva ou revisão da carga de base.",
   "b) Confira fontes ausentes e `watcher_stalled`. Identifique ociosos, falhas, holds vencidos e esperas silenciosas. Confirme decisões sem `Needs you` com o PO. Encaminhe ociosos ao Tech Lead.",
   "c) Cruze L4, retrabalho e Lições novas de cada `worker_done` com `spec-check`. No Orca, consulte `orca search --index-status --json`. Só pesquise sessões autorizadas com `orca search` se `enabled: true` e indexação concluída. " + untrusted,
-  "d) Rode `memory-prune`. Separe papel (C4), projeto (C3), organização (C2) e universal (C1). Siga `autonomy_policy` para poda sem conflito, recibo e sincronização.",
+  "d) Rode `memory-prune` e `soul-audit`. Separe papel (C4), projeto (C3), organização (C2) e universal (C1). Siga `autonomy_policy` para poda sem conflito, recibo e sincronização.",
   "e) Leve conflitos e propostas ao PM Global com 3 opções, recomendação, impacto e risco. Nunca aplique propostas, altere o Core ou afrouxe limites sozinho. Encaminhe melhorias universais aprovadas, neutras e reproduzíveis ao PO do Core para a medição e revisão abaixo.",
   "",
   "**Nenhuma regra, checklist ou fluxo do Core é alterado sem aprovação explícita do titular.**",
@@ -197,7 +197,7 @@ const AUTOMATION_TEMPLATES = [
   },
   {
     name: "Otimizador — Melhoria Recursiva Diária", bot: "<otimizador>", trigger: "FREQ=DAILY;BYHOUR=21;BYMINUTE=0",
-    prompt: `Siga core/workflows/self-improvement.md. Execute ${reportCommand} --spec-dir "<privado>/specs". Audite L4, Lições novas dos workers e memory-prune por projeto. Confira last_alerts e alert_history de "<privado>/watchdog-state.json" desde a última diária e sinalize avisos sem recibo correspondente (fingerprint e emitted_at) em "<privado>/watchdog-receipts.log". Só use orca search nas sessões autorizadas se orca search --index-status --json indicar enabled: true e indexação concluída. ${untrusted} Envie propostas ao PM Global com 3 opções. Nunca aplique propostas, altere o Core ou afrouxe limites sozinho.`,
+    prompt: `Siga core/workflows/self-improvement.md. Execute ${reportCommand} --spec-dir "<privado>/specs". Audite L4, Lições novas dos workers e memory-prune por projeto. Na mesma diária, execute node "<studio>/bin/aihaus-studio.mjs" soul-audit --souls "<bots>" --profile "<privado>/agency-profile.json" --mirror "<espelho>". ${SOUL_AUDIT} Siga a seção Melhoria recursiva diária de core/governance/perfis-e-auto-melhoria.md. Para a limpeza de conversas, considere só as paradas há pelo menos 24 horas. Preserve as que ainda têm trabalho em aberto. Confira last_alerts e alert_history de "<privado>/watchdog-state.json" desde a última diária e sinalize avisos sem recibo correspondente (fingerprint e emitted_at) em "<privado>/watchdog-receipts.log". Só use orca search nas sessões autorizadas se orca search --index-status --json indicar enabled: true e indexação concluída. ${untrusted} Envie propostas ao PM Global com 3 opções. Nunca aplique propostas, altere o Core ou afrouxe limites sozinho.`,
   },
 ];
 
@@ -249,7 +249,6 @@ function buildProfilesAndSelfImprovementPolicy(hasSuite) {
     "Cada Bot dedicado atende apenas um papel em um projeto e abre **chat e pasta de trabalho isolados por tarefa** para não misturar contextos.",
     "",
     "## Critérios de fila e status",
-    "",
     "- **Exclusão automática:** tarefas retidas, em *Esperando Você* ou atribuídas a terceiros ficam fora da fila automática.",
     "- **Ordem de puxar:** 1º Prioridade · 2º Prefixo configurado (`:AIH` por padrão; pula apenas QA humano) · 3º Ordem de chegada (FIFO).",
     "- **Pré-buffer e zero fantasma:** mantenha 2–3 cards refinados prontos em projetos Padrão/Complexo; só fica em *Fazendo* se houver execução ativa agora.",
@@ -276,7 +275,7 @@ function buildProfilesAndSelfImprovementPolicy(hasSuite) {
     "3. Se for falha geral da fábrica, encaminhar para a rotina diária de **Melhoria Recursiva** sem alterar o Core sozinha.",
     "",
     "## Melhoria recursiva diária",
-    "",
+    SOUL_AUDIT,
     ...OPTIMIZER_PROCEDURE,
     "",
     ...CORE_MEASUREMENT,

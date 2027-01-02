@@ -4370,7 +4370,7 @@
           "badge": "PILOTO ATIVO",
           "x": 400,
           "y": 410,
-          "orca_action": "automation_templates · FREQ=DAILY;BYHOUR=21;BYMINUTE=0 · optimizer-report e memory-prune",
+          "orca_action": "automation_templates · FREQ=DAILY;BYHOUR=21;BYMINUTE=0 · optimizer-report, memory-prune e soul-audit",
           "icm_binding": {
             "role": "optimizer",
             "workflow": "self-improvement",
@@ -5684,7 +5684,7 @@
           "badge": "PILOTO ATIVO",
           "x": 830,
           "y": 40,
-          "orca_action": "automation_templates · FREQ=DAILY;BYHOUR=21;BYMINUTE=0 · optimizer-report e memory-prune",
+          "orca_action": "automation_templates · FREQ=DAILY;BYHOUR=21;BYMINUTE=0 · optimizer-report, memory-prune e soul-audit",
           "icm_binding": {
             "role": "optimizer",
             "workflow": "self-improvement",
@@ -5695,7 +5695,7 @@
                 "why": "Analisar a esteira diariamente e encaminhar propostas ao PM Global antes de mudar o Core."
               }
             ],
-            "process_step": "Às 21h rode a auditoria completa com optimizer-report e memory-prune.",
+            "process_step": "Às 21h rode a auditoria completa com optimizer-report, memory-prune e soul-audit.",
             "output_artifact": null
           }
         },
