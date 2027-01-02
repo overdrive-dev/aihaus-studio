@@ -333,7 +333,7 @@ export function verifyBundle({ repo, baseRef, candidateRef = "HEAD", manifest } 
 const validPid = (pid) => Number.isSafeInteger(pid) && pid > 0 && pid <= 0x7fffffff;
 
 export const preferenceMs = 30 * 60_000;
-const clockSkewMs = 60_000;
+export const clockSkewMs = 60_000;
 export const sharedReserveMs = 240_000;
 
 export function refreshReservations(state, now) {
@@ -351,7 +351,15 @@ export function refreshReservations(state, now) {
     // A janela configurável de CPU dura no máximo 120 s, mais 30 s de reserva.
     if (entry.admitted_at === undefined) return end <= now + 90_000 ? end : undefined;
     const extended = kind === "reviewer" || (kind === "worker" && end - start === sharedReserveMs);
-    if (start <= now + clockSkewMs && end > start && end - start <= (extended ? sharedReserveMs : 150_000)) return end;
+    if (!(end > start && end - start <= (extended ? sharedReserveMs : 150_000))) return;
+    if (start <= now + clockSkewMs) return end;
+    // Após recuo, preserve no máximo a duração original a partir da primeira observação.
+    if (entry.expires_at !== undefined && Date.parse(entry.expires_at) !== end) return;
+    entry.admitted_at = new Date(now).toISOString();
+    r.expires_at = new Date(now + (end - start)).toISOString();
+    if (entry.expires_at !== undefined) entry.expires_at = r.expires_at;
+    changed = true;
+    return Date.parse(r.expires_at);
   }
   for (const job of state.jobs) {
     if (job.reserve !== undefined && !(expiry(job) > now)) {
@@ -522,7 +530,7 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
       const job = { seq: ++state.seq, lane, run_id: input.run_id ?? null, cwd, sha, priority: input.priority === "card-return" ? "card-dev" : input.priority, status: "queued", created_at: nowIso };
       if (lane === "heavy") {
         job.small = input.small === true;
-        if (job.small && Number.isSafeInteger(input.memory_mb) && input.memory_mb > 0) job.memory_mb = input.memory_mb;
+        if (Number.isSafeInteger(input.memory_mb) && input.memory_mb > 0) job.memory_mb = input.memory_mb;
         if (Number.isFinite(input.deadline)) job.deadline = input.deadline;
         job.project = input.project || cwd;
         if (input.priority === "card-return") {
@@ -599,11 +607,11 @@ export function testQueue({ stateFile, operation, input = {}, now, isAlive, admi
       }
       if (result) {
         if (picked !== job) return save({ job: null, reason: "not_next" });
-        Object.assign(picked, { admitted_at: nowIso, reserve: result.reserve, capacity: result.capacity });
+        Object.assign(picked, { reserve: result.reserve, capacity: result.capacity });
       }
       if (operation === "claim" && picked) {
         picked.status = "running";
-        if (lane === "heavy") picked.streak_before = laneCfg.dev_int_streak;
+        if (lane === "heavy") Object.assign(picked, { admitted_at: nowIso, streak_before: laneCfg.dev_int_streak });
         if (picked.priority === "dev-int") laneCfg.dev_int_streak += 1;
         else if (picked.priority === "card-dev") laneCfg.dev_int_streak = 0;
         return save({ job: picked });
