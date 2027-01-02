@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { preferenceMs, refreshPreference, refreshReservations, reviewerReserveMs, testQueue, withQueueState } from "./gates.mjs";
+import { preferenceMs, refreshPreference, refreshReservations, sharedReserveMs, testQueue, withQueueState } from "./gates.mjs";
 import { checkResources, ramThresholds, recheckHolds, refreshHolds, trackRam } from "./holds.mjs";
 import { readJson } from "./state-file.mjs";
 import { checkWorktreeCapacity } from "./watchdog.mjs";
@@ -146,8 +146,15 @@ function testHasPreference(state, now, limits, running) {
   return true;
 }
 
-function declaredRam(job, total, limits) {
-  if (!job.small) return 0;
+function testRam(job, current, limits, reviewer) {
+  if (!job.small) {
+    if (reviewer || job.reserve) return 0;
+    // Só o horário ISO gravado pela fila comprova o fim da partida do pesado.
+    const start = typeof job.admitted_at === "string" ? Date.parse(job.admitted_at) : NaN;
+    const valid = Number.isFinite(start) && new Date(start).toISOString() === job.admitted_at;
+    return valid && current.at - start >= sharedReserveMs ? 0 : limits.heavy_cost.ram;
+  }
+  const total = current.total_bytes;
   if (!Number.isFinite(total) || total <= 0) return Infinity;
   const mb = Number.isSafeInteger(job.memory_mb) && job.memory_mb > 0 ? job.memory_mb : limits.small_max_mb;
   return 100 * mb * 1024 ** 2 / total;
@@ -179,28 +186,31 @@ export function admitHost(state, now, { limits, current, resources, kind = "heav
     { id: blocking.id, hold_reason: blocking.reason, metric: blocking.resource.metric });
   if (!Number.isFinite(ram)) return deny("ram_unavailable", { metric: "ram" });
   const reviewer = kind === "worker" && request === "reviewer";
-  const reviewing = reviewer && running.length > 0;
+  const duringTest = kind === "worker" && running.length > 0;
   if (kind === "worker") {
-    if (running.length && !reviewing) return deny("test_running");
+    if (duringTest && !request) return deny("test_running");
     if (testHasPreference(state, now, limits, running.length)) return deny("test_waiting");
-    if (reviewing && (workers.some((w) => w.kind === "reviewer") || current.at < state.last_reviewer_end)) return deny("reviewer_reserved");
   }
   const max = kind === "heavy" ? limits.max_heavy_tests : limits.max_workers;
   if (max !== null && counts[kind] >= max) return deny("count_limit");
+  if (duringTest && (workers.length || current.at < state.last_reviewer_end)) return deny("reviewer_reserved");
   if (capacity === "unmeasured" && running.length + workers.length) return deny("unmeasured_serial");
   const recent = [...running, ...workers].map((j) => j.reserve).filter(Boolean);
   const reserved = (key) => recent.reduce((sum, r) => sum + r[key], 0);
   if (cpu !== null && cpu + reserved("cpu") > limits.max_cpu_percent) return deny("capacity_high", { metric: "cpu" });
   const projected = ram + reserved("ram");
   const cost = reviewer ? limits.reviewer_cost : limits[kind + "_cost"];
-  if (reviewing) {
-    const declared = running.reduce((sum, job) => sum + declaredRam(job, current.total_bytes, limits), 0);
+  if (duringTest) {
+    const declared = running.reduce((sum, job) => sum + testRam(job, current, limits, reviewer), 0);
     if (!Number.isFinite(declared)) return deny("ram_unavailable", { metric: "ram" });
     const projected_ram_percent = projected + cost.ram + declared;
     if (projected_ram_percent > limits.worker_ram_percent) return deny("ram_reservation", { metric: "ram", projected_ram_percent });
+    // Não interrompa a recuperação de RAM para o próximo pesado.
+    if (!reviewer && ram < limits.max_ram_percent && ram + cost.ram >= limits.max_ram_percent &&
+        holds.some((h) => h.status === "active" && h.ram_since?.heavy != null)) return deny("capacity_high", { metric: "ram" });
   }
   if (projected >= ramThresholds(limits)[type]) return deny("capacity_high", { metric: "ram" });
-  const duration = reviewer ? reviewerReserveMs : (limits.cpu_window_seconds + 30) * 1000;
+  const duration = reviewer || duringTest ? sharedReserveMs : (limits.cpu_window_seconds + 30) * 1000;
   const expires_at = new Date(now + duration).toISOString();
   const reserve = { ...cost, expires_at };
   if (small) info.heavy_blocked = projected >= limits.max_ram_percent ||

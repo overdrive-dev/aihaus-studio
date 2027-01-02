@@ -328,7 +328,7 @@ const validPid = (pid) => Number.isSafeInteger(pid) && pid > 0 && pid <= 0x7ffff
 
 export const preferenceMs = 30 * 60_000;
 const clockSkewMs = 60_000;
-export const reviewerReserveMs = 240_000;
+export const sharedReserveMs = 240_000;
 
 export function refreshReservations(state, now) {
   let changed = false;
@@ -337,17 +337,18 @@ export function refreshReservations(state, now) {
     delete state.last_reviewer_end;
     changed = true;
   }
-  function expiry(entry, reviewer) {
+  function expiry(entry, kind) {
     const r = entry?.reserve;
     if (!r || ![r.cpu, r.ram].every((n) => Number.isFinite(n) && n >= 1 && n <= 100)) return;
     const end = Date.parse(r.expires_at);
     const start = Date.parse(entry.admitted_at);
     // A janela configurável de CPU dura no máximo 120 s, mais 30 s de reserva.
     if (entry.admitted_at === undefined) return end <= now + 90_000 ? end : undefined;
-    if (start <= now + clockSkewMs && end > start && end - start <= (reviewer ? reviewerReserveMs : 150_000)) return end;
+    const extended = kind === "reviewer" || (kind === "worker" && end - start === sharedReserveMs);
+    if (start <= now + clockSkewMs && end > start && end - start <= (extended ? sharedReserveMs : 150_000)) return end;
   }
   for (const job of state.jobs) {
-    if (job.reserve !== undefined && !(expiry(job, false) > now)) {
+    if (job.reserve !== undefined && !(expiry(job) > now)) {
       delete job.reserve;
       changed = true;
     }
@@ -357,11 +358,12 @@ export function refreshReservations(state, now) {
     state.workers = [];
     return true;
   }
+  const running = state.jobs.some((j) => j.lane === "heavy" && j.status === "running");
   const active = state.workers.filter((w) => {
-    const end = expiry(w, w?.kind === "reviewer");
+    const end = expiry(w, w?.kind);
     if (end === undefined || end !== Date.parse(w.expires_at)) return false;
     // Outra consulta pode limpar a reserva entre a leitura da RAM e a admissão.
-    if (w.kind === "reviewer" && end <= now) state.last_reviewer_end = Math.max(state.last_reviewer_end ?? 0, end);
+    if (end <= now && (running || w.kind === "reviewer")) state.last_reviewer_end = Math.max(state.last_reviewer_end ?? 0, end);
     return end > now;
   });
   if (active.length === state.workers.length) return changed;
