@@ -3869,6 +3869,64 @@
               "format": "3 opções + escopo completo"
             }
           }
+        },
+        {
+          "id": "r_suite_in",
+          "shape": "pill",
+          "label": "H) Revisão sob demanda",
+          "sublabel": "O PO decide quando acionar o guia",
+          "actor": "PO",
+          "actor_color": "#3b82f6",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ],
+          "badge": null,
+          "x": 3070,
+          "y": 40,
+          "orca_action": "Abrir uma revisão por projeto de cada vez.",
+          "icm_binding": {
+            "role": "po",
+            "workflow": null,
+            "policies": [],
+            "process_step": "Acione a [higiene da suíte sob demanda](../workflows/test-suite-hygiene.md) quando precisar, sobretudo no perfil Complexo. Abra um worker Tech Lead somente leitura e priorize o relatório.",
+            "output_artifact": null
+          }
+        },
+        {
+          "id": "r_suite",
+          "shape": "action",
+          "label": "Higiene e Otimização da Suíte de Testes",
+          "sublabel": "Tech Lead em leitura · PO prioriza correções",
+          "actor": "Tech Lead",
+          "actor_color": "#a855f7",
+          "profiles": [
+            "simples",
+            "padrao",
+            "complexo"
+          ],
+          "badge": null,
+          "x": 3070,
+          "y": 210,
+          "orca_action": "Revisar em modo somente leitura e devolver o relatório ao PO.",
+          "icm_binding": {
+            "role": null,
+            "workflow": "test-suite-hygiene",
+            "policies": [
+              {
+                "file": "core/governance/perfis-e-auto-melhoria.md",
+                "section": "Fluxo de execução em pipeline",
+                "why": "Medir pela fila única."
+              }
+            ],
+            "process_step": "O PO aciona sob demanda, sobretudo no perfil Complexo. Confira L4 e mantenha uma revisão por projeto de cada vez.\n\nO Otimizador só sugere ao PO se a leitura existente indicar algum sinal.\n- `calibration.queue_wait_p95_min` do `optimizer-report` acima do teto com pelo menos 48 amostras (`calibration.samples`). Padrão de 30 minutos, ajustável em texto na ficha do projeto. O p95 é do host inteiro. Antes de sugerir, confirme que a espera é do projeto.\n- Os workers registraram em L4 ou no `worker_done` testes obsoletos ou o mesmo teste falhando e passando sem mudança de código pelo menos 3 vezes em 7 dias. O `optimizer-report` não mede esses dois sinais.\n\nO PO abre um worker Tech Lead somente leitura na primeira passada. Use logs e medições existentes. Se indispensável, rode a suíte uma única vez pela fila `heavy-run`.\n\nSó após o acionamento, leia uma etapa por vez, em ordem. Grave resultados parciais em L4 privado, numa pasta por revisão. Não grave em nenhum repositório. Retome só a revisão aberta após a última etapa registrada.\n- [01 Tempo e seleção](../governance/etapas-test-suite-hygiene-01.md)\n- [02 Testes instáveis e vazamentos](../governance/etapas-test-suite-hygiene-02.md)\n- [03 Testes fracos ou obsoletos](../governance/etapas-test-suite-hygiene-03.md)\n- [04 Relatório e tarefas](../governance/etapas-test-suite-hygiene-04.md)\n\nO Tech Lead entrega ao PO relatório curto e tarefas pequenas priorizadas, cada qual com evidência, ganho esperado e risco. O PO prioriza e abre um card normal por correção, com Dev e revisão.\n\nSem prova objetiva de redundância ou obsolescência e revisão independente, nunca apague, silencie, pule ou enfraqueça um teste, nem aumente prazo ou repetição automática para esconder falha. Prove que outra cobertura falha com a mesma quebra ou que o código coberto não existe mais.\n\nCompare antes e depois, pelo mesmo método, duração total, p95 de espera na fila, taxa de intermitência e número de testes. Sem ganho comprovado, reverta.",
+            "output_artifact": {
+              "artifact": "Relatório da suíte",
+              "location": "L4",
+              "format": "Diagnóstico e tarefas para o PO."
+            }
+          }
         }
       ],
       "edges": [
@@ -4116,6 +4174,13 @@
           "to": "r_inf_go",
           "label": "GO único via PM Global",
           "tone": "warn"
+        },
+        {
+          "id": "re_suite",
+          "from": "r_suite_in",
+          "to": "r_suite",
+          "label": "PO aciona",
+          "tone": "default"
         }
       ]
     },

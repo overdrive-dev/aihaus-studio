@@ -1777,6 +1777,56 @@
       }
     },
     {
+      "id": "test-suite-hygiene",
+      "kind": "workflow",
+      "layer": "L2",
+      "label": "Higiene e Otimização da Suíte de Testes",
+      "lane": "hygiene",
+      "x": 792,
+      "y": 1112,
+      "icm": {
+        "file": "core/workflows/test-suite-hygiene.md",
+        "route_key": "test-suite-hygiene",
+        "summary_line": "orienta a revisão sob demanda pelo Tech Lead.",
+        "inputs_notes": "",
+        "process": "O PO aciona sob demanda, sobretudo no perfil Complexo. Confira L4 e mantenha uma revisão por projeto de cada vez.\n\nO Otimizador só sugere ao PO se a leitura existente indicar algum sinal.\n- `calibration.queue_wait_p95_min` do `optimizer-report` acima do teto com pelo menos 48 amostras (`calibration.samples`). Padrão de 30 minutos, ajustável em texto na ficha do projeto. O p95 é do host inteiro. Antes de sugerir, confirme que a espera é do projeto.\n- Os workers registraram em L4 ou no `worker_done` testes obsoletos ou o mesmo teste falhando e passando sem mudança de código pelo menos 3 vezes em 7 dias. O `optimizer-report` não mede esses dois sinais.\n\nO PO abre um worker Tech Lead somente leitura na primeira passada. Use logs e medições existentes. Se indispensável, rode a suíte uma única vez pela fila `heavy-run`.\n\nSó após o acionamento, leia uma etapa por vez, em ordem. Grave resultados parciais em L4 privado, numa pasta por revisão. Não grave em nenhum repositório. Retome só a revisão aberta após a última etapa registrada.\n- [01 Tempo e seleção](../governance/etapas-test-suite-hygiene-01.md)\n- [02 Testes instáveis e vazamentos](../governance/etapas-test-suite-hygiene-02.md)\n- [03 Testes fracos ou obsoletos](../governance/etapas-test-suite-hygiene-03.md)\n- [04 Relatório e tarefas](../governance/etapas-test-suite-hygiene-04.md)\n\nO Tech Lead entrega ao PO relatório curto e tarefas pequenas priorizadas, cada qual com evidência, ganho esperado e risco. O PO prioriza e abre um card normal por correção, com Dev e revisão.\n\nSem prova objetiva de redundância ou obsolescência e revisão independente, nunca apague, silencie, pule ou enfraqueça um teste, nem aumente prazo ou repetição automática para esconder falha. Prove que outra cobertura falha com a mesma quebra ou que o código coberto não existe mais.\n\nCompare antes e depois, pelo mesmo método, duração total, p95 de espera na fila, taxa de intermitência e número de testes. Sem ganho comprovado, reverta.",
+        "outputs_notes": ""
+      },
+      "model": null,
+      "orca": {
+        "runtime_kind": "cli_tool",
+        "agent_cli": null,
+        "questions_mode": null,
+        "code_work": null,
+        "automation_trigger": null,
+        "precheck_cmd": null,
+        "purpose": "Etapa L2 (core/workflows/test-suite-hygiene.md)."
+      }
+    },
+    {
+      "id": "art_relatorio_suite",
+      "kind": "artifact",
+      "layer": "L4",
+      "label": "Relatório da suíte",
+      "lane": "artifacts_l4",
+      "x": 296,
+      "y": 2008,
+      "icm": {
+        "default_location": "L4",
+        "default_format": "Diagnóstico e tarefas para o PO."
+      },
+      "model": null,
+      "orca": {
+        "runtime_kind": "state_l4",
+        "agent_cli": null,
+        "questions_mode": null,
+        "code_work": null,
+        "automation_trigger": null,
+        "precheck_cmd": null,
+        "purpose": "Artefato/estado externo L4 fora do repositório."
+      }
+    },
+    {
       "id": "flow-sync",
       "kind": "workflow",
       "layer": "L2",
@@ -3775,6 +3825,49 @@
       "to": "scrum_master",
       "kind": "flow",
       "label": "vaga livre / pipeline",
+      "condition": null
+    },
+    {
+      "id": "e_pol_suite",
+      "from": "test-suite-hygiene",
+      "to": "pol_policy",
+      "kind": "reads_policy",
+      "label": "Repetição de falha intermitente",
+      "condition": null,
+      "policy_meta": {
+        "source_label": "Testes",
+        "section": "Repetição de falha intermitente",
+        "anchor": "repetição-de-falha-intermitente",
+        "why": "Respeitar limites de repetição."
+      }
+    },
+    {
+      "id": "e_out_suite",
+      "from": "test-suite-hygiene",
+      "to": "art_relatorio_suite",
+      "kind": "produces",
+      "label": "Relatório da suíte",
+      "condition": null,
+      "output_meta": {
+        "artifact": "Relatório da suíte",
+        "location": "L4",
+        "format": "Diagnóstico e tarefas para o PO."
+      }
+    },
+    {
+      "id": "e_flow_suite",
+      "from": "po",
+      "to": "test-suite-hygiene",
+      "kind": "flow",
+      "label": "revisão sob demanda pelo Tech Lead",
+      "condition": null
+    },
+    {
+      "id": "e_tool_suite",
+      "from": "test-suite-hygiene",
+      "to": "tool_test_queue",
+      "kind": "uses_tool",
+      "label": "medição se necessária",
       "condition": null
     },
     {
