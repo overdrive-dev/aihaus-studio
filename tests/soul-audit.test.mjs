@@ -518,6 +518,40 @@ test("títulos de contato e limites qualificam apenas o acionamento do titular",
   assert.deepEqual(codes(await run(4)), ["spoc_bypass"]);
 });
 
+test("o rótulo em item rege a sublista e preserva os irmãos", async t => {
+  const { bot, run } = fixture(t, { needs_you_spoc: "pm_global", projects: [] });
+  const order = "Abra Needs you direto ao titular.";
+  const count = "Total de projetos: 999";
+  bot("agente", [
+    "- Se o teste falhar:", "  1. Pare.", "- " + order, "- " + count,
+    "1. Se o teste falhar:", "   * " + order, "     - " + count, "   + " + order, "2. " + count,
+    "- Se o teste falhar:", "* " + order, "",
+    "Se o teste falhar:", "", "- Se o teste falhar:", "  1. " + count, "- " + order, "+ " + count,
+  ].join("\n"));
+  assert.deepEqual((await run(4)).findings.map(f => [f.line, f.code]), [
+    [3, "spoc_bypass"], [4, "project_count_mismatch"], [9, "project_count_mismatch"], [11, "spoc_bypass"],
+  ]);
+});
+
+test("uma ressalva posterior não atravessa o parágrafo para reger outra lista", async t => {
+  const { bot, run } = fixture(t, { needs_you_spoc: "pm_global" });
+  const order = "Abra Needs you direto ao titular.";
+  bot("agente", [order, "Exceção: plantão.", "", "- " + order, "- " + order].join("\n"));
+  assert.deepEqual((await run(4)).findings.map(f => f.line), [4, 5]);
+});
+
+test("o título condicional qualifica a linha seguinte e a proibição prevalece sobre o tema", async t => {
+  const { bot, run } = fixture(t, { projects: [] });
+  const count = "Total de projetos: 999";
+  const cmd = "`aihaus-studio retirado`";
+  bot("agente", [
+    "## Exemplo", count, count, "## Sem reserva", count, "Total de projetos: 2",
+    "## Nunca faça isso com o PM Global", cmd, count,
+    "## Limites e proibições", cmd, count, "## Histórico do PM Global", cmd, count,
+  ].join("\n"));
+  assert.deepEqual((await run(4)).findings.map(f => f.line), [3, 6]);
+});
+
 test("somente a ordem direta exige a fila e a condição preserva a conferência de código", async t => {
   const { bot, run } = fixture(t);
   bot("agente", [
@@ -529,7 +563,8 @@ test("somente a ordem direta exige a fila e a condição preserva a conferência
   assert.equal((await run(3)).findings[0].line, 4);
   bot("agente", "## Papel do Dev\n- Execute os testes.");
   bot("outro", "## Uso da fila\n- Execute os testes.");
-  assert.deepEqual(codes(await run(3)), ["missing_heavy_run", "missing_heavy_run"]);
+  bot("terceiro", "## Fila do Dev\n- Execute os testes.");
+  assert.deepEqual(codes(await run(3)), ["missing_heavy_run", "missing_heavy_run", "missing_heavy_run"]);
 });
 
 test("palavras comuns e títulos mistos preservam as ordens afirmativas", async t => {
@@ -549,7 +584,7 @@ test("proibições e referências históricas não acionam a conferência de có
     ...["Antigo", "Revogado", "Obsoleto", "Histórico", "Descontinuado", "Removidos", "Evitar"].map(s => s + ": " + cmd + "."),
     ...["foi aposentado", "virou outro", "agora se chama outro"].map(s => cmd + " " + s + "."),
     "Use outro no lugar de " + cmd + ".", "Substitua " + cmd + " por `aihaus-studio doctor`.",
-    "Nunca altere a base; rode " + cmd + ". Rode " + cmd + ".",
+    "Nunca altere a base; nem rode " + cmd + ". Rode " + cmd + ".",
     "- Nunca altere a base;", "- Rode " + cmd + ".",
   ].join("\n"));
   assert.deepEqual((await run(3)).findings.map(f => f.line), [13, 15]);
@@ -571,11 +606,19 @@ test("o histórico se refere ao comando e a criação ao destino", async t => {
   assert.deepEqual(codes(await run(0)), []);
 });
 
-test("a proibição continua após ponto e vírgula só dentro da linha", async t => {
+test("arquivos removidos não indicam que o comando foi removido", async t => {
+  const { bot, run } = fixture(t);
+  const cmd = "`aihaus-studio retirado`";
+  bot("agente", ["Confira os arquivos removidos por " + cmd + ".", "## Limpeza de arquivos removidos", cmd].join("\n"));
+  assert.deepEqual((await run(3)).findings.map(f => f.line), [1, 3]);
+});
+
+test("após ponto e vírgula só uma continuação explícita mantém a proibição", async t => {
   const { bot, run } = fixture(t);
   const cmd = "Rode `aihaus-studio retirado`.";
-  bot("agente", ["Nunca altere a base; leia o guia;", cmd, "- Nunca altere a base; " + cmd, "- " + cmd].join("\n"));
-  assert.deepEqual((await run(3)).findings.map(f => f.line), [2, 4]);
+  bot("agente", ["Nunca altere a base; leia o guia;", cmd, "- Nunca altere a base; " + cmd, "- " + cmd,
+    "- Nunca altere a base; nem " + cmd, "- Nunca altere a base; ou " + cmd].join("\n"));
+  assert.deepEqual((await run(3)).findings.map(f => f.line), [2, 3, 4]);
 });
 
 test("comentários de cerca e limite de caracteres não escondem o próximo comando", async t => {

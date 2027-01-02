@@ -117,7 +117,7 @@ function checkCode(code, line, table, vault, add, creating = false) {
 
 const negative = /\b(?:nunca|n[aã]o(?![-\s]+bloqueante\b)|jamais|evite|proibid[oa]s?|proibiç(?:ão|ões)|never|vedad[oa]s?|vetad[oa]s?|ningu[eé]m usa)\b/i;
 const historical = /\b(?:revogad[oa]s?|substitu[ií]d[oa]s?|obsolet[oa]s?|descontinuad[oa]s?|depreciad[oa]s?|foi aposentad[oa]|deixou de existir|em vez de|agora se chama)\b/i;
-const historyLabel = /\b(?:antig[oa]s?|histórico|removid[oa]s?)\b(?!\s+(?:com|e)\b)/i;
+const historyLabel = /\b(?:antig[oa]s?|histórico)\b(?!\s+(?:com|e)\b)|\bfoi removid[oa]\b|^removidos:/i;
 const conditional = /\b(?:se|sem|caso|exemplo)\b/i;
 const prefix = /^\s*(?:[-+*]\s+|\d+[.)]\s+)?/;
 const incomplete = [
@@ -157,10 +157,10 @@ function checkProfile(lines, profile, add, bot, spocContext) {
   }
 }
 
-function excluded(prose) {
+function excluded(prose, heading = false) {
   const swap = prose.search(/\btroque\b(?! de )/i);
   return negative.test(prose) || historical.test(prose) || historyLabel.test(prose) ||
-    /^evitar\b/i.test(prose.replace(prefix, "")) || /·\s+virou\b|\bno lugar de\s+·|\bsubstitua\s+·+\s+por\b/i.test(prose) ||
+    (!heading && /^evitar\b/i.test(prose.replace(prefix, ""))) || /·\s+virou\b|\bno lugar de\s+·|\bsubstitua\s+·+\s+por\b/i.test(prose) ||
     (swap >= 0 && /\bpor\b/i.test(prose.slice(swap)));
 }
 
@@ -170,7 +170,8 @@ const proviso = /^(?:só vale\b|exceção\s*:|sem (?:o )?PM Global(?: configurad
 // A máscara mantém as posições e deixa a pontuação do código fora da divisão em frases.
 function instructions(source, check) {
   const headings = [], qualified = new Set(), spocContext = new Set(), queued = new Set();
-  let list, pending, continuation = false, fence, skipFence;
+  const lists = [];
+  let pending, continuation = false, fence, skipFence;
   const lines = source.map((line, i) => {
     if (line.length > 8192) return "";
     const marker = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
@@ -180,6 +181,7 @@ function instructions(source, check) {
       return "";
     }
     if (!line.trim()) {
+      if (pending?.adjacent) pending = undefined;
       continuation = false;
       return "";
     }
@@ -191,21 +193,28 @@ function instructions(source, check) {
       // O título principal só rege a introdução. Os demais incluem subtítulos.
       headings[1] = undefined;
       headings.length = level;
-      if (/^(?:limites|evitar|vetos|fora do escopo)\b/i.test(title) ||
+      if (excluded(title, true)) headings[level] = "blocked";
+      else if (/^(?:limites|evitar|vetos|fora do escopo)\b/i.test(title) ||
           (level >= 2 && /\bPM Global\b/i.test(title))) headings[level] = "spoc";
-      else if (excluded(title)) headings[level] = "blocked";
-      else if (/\bdev(?:eloper)?\b/i.test(title) && /\bfila\b/i.test(title)) headings[level] = "queued";
-      list = pending = undefined;
+      else if (/\bdev(?:eloper)?\b/i.test(title) && /\busa a fila\b/i.test(title)) headings[level] = "queued";
+      if (conditional.test(title) && !/[.!?;]$/.test(title)) qualified.add(i + 1);
+      lists.length = 0;
+      pending = undefined;
       continuation = false;
     }
-    // Um rótulo rege o texto seguinte ou todos os itens, inclusive com linhas em branco.
-    if (item.test(line) || marker) list = pending || list;
-    else if (!/^\s/.test(line)) list = undefined;
-    if (list || pending) qualified.add(i);
+    // Um rótulo em item só rege uma sublista. O primeiro item fixa o recuo dela.
+    const indent = line.length - line.trimStart().length;
+    const isItem = item.test(line);
+    if (pending && indent <= pending.indent) pending = undefined;
+    if (isItem || marker) {
+      while (lists.length && indent < lists.at(-1).indent) lists.pop();
+      if (pending) lists.push({ indent, kind: pending.kind });
+    } else if (!indent) lists.length = 0;
+    if (lists.length || pending) qualified.add(i);
     if (headings.includes("spoc")) spocContext.add(i);
     if (headings.includes("queued")) queued.add(i);
     pending = undefined;
-    const blocked = list === "blocked" || headings.includes("blocked");
+    const blocked = lists.at(-1)?.kind === "blocked" || headings.includes("blocked");
     if (marker) {
       fence = marker;
       skipFence = blocked || continuation;
@@ -224,13 +233,15 @@ function instructions(source, check) {
       // Uma ressalva entre parênteses não proíbe a lista inteira.
       const label = prose.replace(/\([^()]*\)|\*/g, "").trim();
       if (!heading && offset === line.length) {
+        const parent = isItem ? indent : -1;
         if ((label.endsWith(":") && excluded(label)) ||
-            /^(?:nunca(?: faça)?|never|proibições)$/i.test(label)) pending = "blocked";
-        else if (proviso.test(label) || (conditional.test(label) && label.endsWith(":"))) pending = "qualified";
-        else if (conditional.test(label) && !/[.!?;]$/.test(label)) qualified.add(i + 1);
+            /^(?:nunca(?: faça)?|never|proibições)$/i.test(label)) pending = { kind: "blocked", indent: parent };
+        else if (proviso.test(label) || (conditional.test(label) && label.endsWith(":"))) {
+          pending = { kind: "qualified", indent: parent, adjacent: !label.endsWith(":") };
+        } else if (conditional.test(label) && !/[.!?;]$/.test(label)) qualified.add(i + 1);
       }
-      continuation = (offset < line.length && skip && /;$/.test(label)) ||
-        (excludedHere && !/[.!?;:]$/.test(label) && (!item.test(line) || !item.test(next)));
+      continuation = (skip && /;$/.test(label) && /^\s+(?:nem|ou)\b/i.test(masked.slice(offset))) ||
+        (excludedHere && !/[.!?;:]$/.test(label) && (!isItem || !item.test(next)));
       if (skip || (offset === line.length && !/[.!?;]$/.test(label) &&
           /^(?:foi (?:substituíd|removid)|deixou de existir)/i.test(next))) continue;
       check(part, i + 1, false, prose);
