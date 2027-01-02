@@ -1631,9 +1631,9 @@ test("Vigia vincula automação ao bot e ao item, usa once.by e respeita enabled
   entry.enabled = true;
   entry.once.by = ago(-1800);
   item.links = [{ ...reminder, wakesAt: ago(-2000) }];
-  assert.equal(run(1800).alert_count, 2);
+  assert.deepEqual(run(1800).alerts.map((a) => a.bot), ["bot1"]);
   delete input.automations;
-  assert.equal(run(1900).alert_count, 2);
+  assert.equal(run(1900).suppressed_count, 2);
 });
 
 test("Vigia mantém só vínculos ativos por até uma hora da última leitura boa de automações", (t) => {
@@ -1738,7 +1738,41 @@ test("waiting_item ignora vínculos inválidos, encerrados ou de outro tipo sem 
   }
 });
 
-test("waiting_item retira só o aviso agendado após leitura completa e conta 60 min da emissão real", (t) => {
+test("waiting_item repete a cada 24 h por item, inclusive com histórico anterior e coleta ausente", (t) => {
+  const { stateFile } = files(t);
+  const input = clean();
+  bot(input, "sample", [], [waitingItem, { ...waitingItem, uid: "other", wait: { at: ago(180) } }]);
+  const fingerprint = createHash("sha256").update(JSON.stringify(["waiting_item", "item", "sample"])).digest("hex");
+  writeJsonAtomic(stateFile, { alert_history: { "waiting_item/item/sample": { emitted_at: iso(0), fingerprint } } });
+  const run = (min) => runWatchdog({ stateFile, observed: collectTelemetry({ input, now: () => ago(-min) }) })
+    .alerts.map((a) => a.target_id);
+  assert.deepEqual(run(2), []);
+  assert.deepEqual(run(60), ["other"]);
+  runWatchdog({ stateFile, now: iso(-120) });
+  assert.deepEqual(run(1439), []);
+  assert.deepEqual(run(1440), ["item"]);
+  assert.deepEqual(run(1499), []);
+  assert.deepEqual(run(1500), ["other"]);
+});
+
+test("waiting_item avisa após 4 h de uma nova espera mesmo com intervalo geral de 24 h", (t) => {
+  const { stateFile } = files(t);
+  const input = clean();
+  const item = { ...waitingItem };
+  bot(input, "sample", [], [item]);
+  const run = (min) => rules(runWatchdog({ stateFile, cooldownMinutes: 1440,
+    observed: collectTelemetry({ input, now: () => ago(-min) }) }));
+  assert.deepEqual(run(0), ["waiting_item"]);
+  item.status = "needs_you";
+  assert.deepEqual(run(1), []);
+  item.status = "waiting";
+  item.wait = { at: ago(-2) };
+  assert.deepEqual(run(241), []);
+  assert.deepEqual(run(242), ["waiting_item"]);
+  assert.deepEqual(run(243), []);
+});
+
+test("waiting_item retira só o aviso agendado após leitura completa e volta ao vencer o lembrete", (t) => {
   const { stateFile } = files(t);
   const input = clean();
   const item = { ...waitingItem };
@@ -1766,13 +1800,15 @@ test("waiting_item retira só o aviso agendado após leitura completa e conta 60
   assert.deepEqual(readJson(stateFile).last_alerts, [original.last_alerts[1]]);
   assert.deepEqual(readJson(stateFile).alert_history, original.alert_history);
   runWatchdog({ stateFile, now: iso(-30) });
-  assert.equal(run(45).suppressed_count, 2);
+  assert.deepEqual(run(45).alerts.map((a) => a.target_id), ["item"]);
   assert.equal(run(59).alert_count, 0);
-  assert.deepEqual(run(60).alerts.map((a) => a.target_id), ["item", "other"]);
+  assert.equal(run(60).suppressed_count, 2);
+  assert.deepEqual(readJson(stateFile).last_alerts.map((a) => a.target_id), ["item"]);
   item.links = [{ ...reminder, wakesAt: ago(-150) }];
   entry.once.by = ago(-150);
-  assert.equal(run(125).alerts[0].target_id, "other");
+  assert.equal(run(125).alert_count, 0);
   assert.deepEqual(run(150).alerts.map((a) => a.target_id), ["item"]);
+  assert.equal(run(151).suppressed_count, 2);
 });
 
 test("deduplicação preserva o destino de produção sem redirecionar waiting_item e idle_worktrees", (t) => {
