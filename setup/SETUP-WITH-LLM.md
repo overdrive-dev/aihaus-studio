@@ -81,6 +81,8 @@ Em falha crítica de produção, o Vigia avisa PM Global e SRE. O PM Global avis
 
 O bloco `autonomy_policy` em `organizations[].projects[]` substitui o da raiz por inteiro. Projeto sem bloco usa o resultado da raiz. Campos ausentes no bloco escolhido usam `autonomous`, inclusive em perfis antigos.
 
+Se `autonomy_policy.memory` faltar, use `needs_you` só para editar `SOUL.md`. Essa é uma exceção à regra geral de `autonomous` para campos ausentes.
+
 Se o bloco for inválido, pause e corrija a configuração. Nunca use o padrão autônomo para contornar o erro.
 
 Exemplo de raiz restritiva e projeto com ajuste parcial

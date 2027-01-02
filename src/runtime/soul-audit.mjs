@@ -42,15 +42,12 @@ function readText(file) {
   } finally { closeSync(fd); }
 }
 
-function loadProfile(file) {
-  const data = JSON.parse(readText(file));
-  const { ok, autonomy_policy } = validateAutonomyConfig(data);
+function loadProfile(data) {
+  const { ok } = validateAutonomyConfig(data);
   if (!ok || data.organizations?.some(org => !Array.isArray(org.projects))) return null;
   const projects = data.organizations?.flatMap(org => org.projects) ?? data.projects;
   if (projects?.some(p => typeof p.id !== "string" || !p.id.trim())) return null;
-  const vault = typeof data.vault_dir === "string" && data.vault_dir
-    ? path.resolve(data.vault_dir.replace(/^~(?=[\\/])/, os.homedir())).toLowerCase() : null;
-  return { projects, vault, policy: autonomy_policy, spoc: data.needs_you_spoc };
+  return { projects, policy: data.autonomy_policy ?? {}, spoc: data.needs_you_spoc };
 }
 
 function commandTable(usage) {
@@ -72,8 +69,9 @@ const outputFlag = /^--(?:out(?:put)?|[\w-]+-out|output-file|log-file|dest(?:ina
 const systemDrive = path.parse(process.env.SystemRoot ?? "").root.toLowerCase();
 
 function checkPath(token, vault, line, add) {
-  token = token.replace(/[,;]+$/, "").replace(/(?:#.*|:\d+)$/, "");
+  token = token.replace(/[,;]+$/, "").replace(/#.*$/, "").replace(/:\d+(?:[:-]\d+)?$/, "");
   if (!path.isAbsolute(token) || unsafe.test(token) || /[<>*?[\]{}$%|]|(?:AAAA|YYYY)-MM-DD/i.test(token)) return;
+  if (/vault|cofre/i.test(token)) return;
   // Uma letra arbitrária pode apontar para um compartilhamento. Não sonde a unidade.
   if (process.platform === "win32") {
     if (!systemDrive || path.parse(token).root.replace("/", "\\").toLowerCase() !== systemDrive) return;
@@ -88,7 +86,7 @@ function checkPath(token, vault, line, add) {
   }
 }
 
-function checkCode(code, line, table, vault, add) {
+function checkCode(code, line, table, vault, add, creating = false) {
   const tokens = code.match(/(?:--[\w-]+=)?(?:"[^"]*"|'[^']*')|&&|\|\||[;|]|[^\s;|]+/g) ?? [];
   let options;
   for (let i = 0; i < tokens.length; i++) {
@@ -99,7 +97,7 @@ function checkCode(code, line, table, vault, add) {
     const token = value.replace(/^(["'])(.*)\1$/, "$2");
     const executable = /(?:^|[\\/])aihaus-studio(?:\.mjs|\.cmd)?$/.test(token);
     const ambiguous = token === value && tokens[i + 1] && !/^(?:--|#|[;|&])/.test(tokens[i + 1]);
-    if ((!ambiguous || executable) && !outputFlag.test(raw) && !outputFlag.test(tokens[i - 1])) {
+    if (!creating && (!ambiguous || executable) && !outputFlag.test(raw) && !outputFlag.test(tokens[i - 1])) {
       checkPath(token, vault, line, add);
     }
     if (executable && (!i || /^(?:node|npx|&&|\|\||[;|$])$/.test(tokens[i - 1]))) {
@@ -112,22 +110,23 @@ function checkCode(code, line, table, vault, add) {
       options = undefined;
     } else if (options && /^--[a-z][\w-]*(?:=|$)/.test(raw)) {
       const key = raw.split("=", 1)[0];
-      if (!options.has(key)) add(line, "unknown_option", filtered(key));
+      if (key !== "--help" && !options.has(key)) add(line, "unknown_option", filtered(key));
     }
   }
 }
 
-const negative = /\b(?:nunca|não|jamais|sem|evite|proibid[oa]s?|proibiç(?:ão|ões)|exemplo|se|caso|never|vedad[oa]s?|vetad[oa]s?)\b/i;
-const historical = /\b(?:antig[oa]s?|revogad[oa]s?|substituíd[oa]s?|obsolet[oa]s?|histórico|descontinuad[oa]s?)\b/i;
+const negative = /\b(?:nunca|n[aã]o|jamais|evite|proibid[oa]s?|proibiç(?:ão|ões)|never|vedad[oa]s?|vetad[oa]s?|ningu[eé]m usa)\b/i;
+const historical = /\b(?:antig[oa]s?|revogad[oa]s?|substitu[ií]d[oa]s?|obsolet[oa]s?|histórico|descontinuad[oa]s?|foi removid[oa]|deixou de existir|em vez de|depreciad[oa]s?)\b/i;
+const conditional = /\b(?:se|sem|caso|exemplo)\b/i;
 const prefix = /^\s*(?:[-+*]\s+|\d+[.)]\s+)?/;
 const incomplete = [
   { code: "missing_checks_green", detail: "--checks-green", required: /--checks-green\b/,
-    trigger: /^(?:(?:para o|no) (?:portão|gate|verify-gate),?\s+)?(?:rode|execute|use|aplique)\s+.*\bdiff-check\b/i,
+    trigger: /^(?:(?:para o|no) (?:portão|gate|verify-gate),?\s+)?(?:rode|execute|use|aplique)\s.*\bdiff-check\b/i,
     context: /\b(?:portão|gate|verify-gate|revisão final)\b/i },
   { code: "missing_reserve_reviewer", detail: "--reserve reviewer", required: /--reserve(?:\s+|=)<?(?:worker\|)?reviewer\b/i,
     trigger: /--reserve\b/, context: /\b(?:despach\w*|dispar\w*|acion\w*|cham\w*|deleg\w*)\s+(?:(?:os?|um|dois|três|\d+)\s+)?revisor(?:es)?\b/i },
   { code: "missing_heavy_run", detail: "heavy-run", required: /\bheavy-run\b/,
-    trigger: /^(?:rode|execute|dispare|enfileire)\s+(?:(?:builds?,?\s+(?:e\s+)?)?(?:todos? (?:os )?|os )?testes?|npm (?:run )?test|node --(?:run test|test))\b/i },
+    trigger: /^(?!.*\b(?:no|pelo) CI\b)(?:rode|execute|dispare|enfileire)\s+(?:(?:builds?,?\s+(?:e\s+)?)?(?:todos? (?:os )?|os )?testes?|npm (?:run )?test|node --(?:run test|test))\b/i },
 ];
 
 function checkProfile(lines, profile, add, bot) {
@@ -141,11 +140,11 @@ function checkProfile(lines, profile, add, bot) {
     const project = projects.find(p => p.id.toLowerCase() === match[1].toLowerCase());
     if (!project) add(i + 1, "project_unknown", "project_id", "decision");
     if (!project || (scope && scope !== project)) policy = null;
-    else if (project.autonomy_policy && policy) policy = validateAutonomyConfig(project, { scope: "project" }).autonomy_policy;
+    else if (project.autonomy_policy && policy) policy = project.autonomy_policy;
     scope = project;
   }
   for (const [i, plain] of lines.entries()) {
-    if (spoc && !isSpoc && /^(?:abra|abrir)\s+(?:(?:um\s+)?cards?\s+)?needs you\s+(?:diret(?:o|amente)\s+)?(?:ao|para o)\s+titular[.!]?$/i.test(plain)) {
+    if (spoc && !isSpoc && /^abra\s+(?:(?:um\s+)?cards?\s+)?needs you\s+(?:diret(?:o|amente)\s+)?(?:ao|para o)\s+titular[.!]?$/i.test(plain)) {
       add(i + 1, "spoc_bypass", "needs_you_spoc", "decision");
     }
     const count = plain.match(/^total de projetos:\s*(\d+)\.?$/i);
@@ -157,62 +156,87 @@ function checkProfile(lines, profile, add, bot) {
   }
 }
 
-// Preserve os números das linhas. Uma proibição no título também vale para as subseções.
+function excluded(prose) {
+  const swap = prose.search(/\btroque\b/i);
+  return negative.test(prose) || historical.test(prose) || (swap >= 0 && /\bpor\b/i.test(prose.slice(swap)));
+}
+
+// A máscara mantém as posições e deixa a pontuação do código fora da divisão em frases.
 function instructions(lines, check) {
-  let blockedHeading = 0, blockedList = false, continuation = false, fence, skipFence;
+  let blockedHeading = 0, list = false, continuation = false, fence, skipFence;
   return lines.map((line, i) => {
     if (line.length > 8192) return "";
     const marker = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
     if (fence) {
       if (marker === fence) fence = null;
-      else if (!skipFence && !line.trimStart().startsWith("#")) check(line, i + 1);
+      else if (!skipFence && !line.trimStart().startsWith("#")) check(line, i + 1, true);
       return "";
     }
-    if (marker) {
-      fence = marker;
-      skipFence = blockedHeading || blockedList || continuation;
+    const heading = line.match(/^\s*(#{1,6})\s/)?.[1].length;
+    const item = /^\s*(?:[-+*]|\d+[.)])\s/.test(line);
+    if (heading) {
+      if (blockedHeading === 1 || heading <= blockedHeading) blockedHeading = 0;
+      list = continuation = false;
+    }
+    if (!line.trim()) {
+      if (list) list = "pending";
       continuation = false;
       return "";
     }
-    // Uma segunda ordem negativa não invalida uma ordem de teste ou portão.
-    if (/^(?:no portão|para o portão|rode|execute|enfileire)\s/i.test(line.replace(prefix, ""))) {
-      line = line.split(/(?<=\.)\s+(?=(?:não|nunca|jamais)\b)/i, 1)[0];
+    if (list === "pending") list = item || Boolean(marker);
+    if (marker) {
+      fence = marker;
+      skipFence = blockedHeading || list || continuation;
+      continuation = false;
+      return "";
     }
-    const prose = line.replace(/`[^`]*`/g, "").trim();
-    const heading = prose.match(/^(#{1,6})\s/)?.[1].length;
-    const excluded = negative.test(prose) || historical.test(prose);
-    if (heading) {
-      if (heading <= blockedHeading) blockedHeading = 0;
-      if (!blockedHeading && excluded) blockedHeading = heading;
-      blockedList = continuation = false;
-    }
-    if (blockedHeading) return "";
-    const label = line.replace(/\*/g, "").trim();
-    if (excluded && (label.endsWith(":") || /^(?:nunca(?: faça)?|never|proibições)$/i.test(label))) blockedList = true;
-    if (blockedList) return "";
+    if (blockedHeading || list) return "";
+    const masked = line.replace(/`[^`]*`/g, code => "·".repeat(code.length));
     const next = lines[i + 1]?.trim() ?? "";
-    const skip = excluded || continuation || /^(?:regra antiga|foi substituíd|é (?:vetado|exclusivo)|por meio do PM Global|na ausência do PM Global)/i.test(next);
-    continuation = excluded && !/[.!?;]$/.test(line.trim());
-    if (skip) return "";
-    for (const [, code] of line.matchAll(/`([^`]+)`/g)) check(code, i + 1);
-    return line;
+    let offset = 0, allowed = "";
+    for (const prose of masked.split(/(?<=[.!?;])(?=\s)/)) {
+      const part = line.slice(offset, offset + prose.length);
+      offset += prose.length;
+      const blocked = excluded(prose);
+      // Uma ressalva entre parênteses não proíbe a lista inteira.
+      const label = prose.replace(/\([^()]*\)|\*/g, "").trim();
+      if (heading && blocked) blockedHeading = heading;
+      if ((label.endsWith(":") && excluded(label)) ||
+          /^(?:nunca(?: faça)?|never|proibições)$/i.test(label)) list = "pending";
+      const skip = continuation || blocked || (offset === line.length && !/[.!?;]$/.test(label) &&
+        /^(?:foi (?:substituíd|removid)|deixou de existir)/i.test(next));
+      continuation = blocked && !/[.!?;:]$/.test(prose.trim()) && (!item || !/^(?:[-+*]|\d+[.)])\s/.test(next));
+      if (skip) continue;
+      check(part, i + 1, false, prose);
+      if (!conditional.test(prose)) allowed += part;
+    }
+    return /^(?:regra antiga|foi substituíd|é (?:vetado|exclusivo)|por meio do PM Global|na ausência do PM Global)/i.test(next) ? "" : allowed;
   });
 }
 
-function inspect(text, profile, table, add, bot, today) {
+function inspect(text, profile, table, add, bot, today, vault) {
   const source = text.replace(/\n$/, "").split("\n");
   if (source.length > MAX_LINES) add(MAX_LINES + 1, "line_budget_exceeded", String(MAX_LINES));
-  const lines = instructions(source, (code, line) => checkCode(code, line, table, profile?.vault, add));
+  const lines = instructions(source, (part, line, fenced, prose) => {
+    if (fenced) checkCode(part, line, table, vault, add);
+    else {
+      const creation = prose.search(/\b(?:salve|grave|crie)\b/i);
+      for (const match of part.matchAll(/`([^`]+)`/g)) {
+        checkCode(match[1], line, table, vault, add, creation >= 0 && creation < match.index);
+      }
+    }
+    for (const [, date] of part.matchAll(/\b(?:expira|expires|validade|válid[ao] até)\s{0,8}:?\s{0,8}(\d{4}-\d\d-\d\d)\b/gi)) {
+      if (date < today && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date)) {
+        add(line, "expired_rule", "validade");
+      }
+    }
+  });
   const seen = new Set();
   let start = 0;
   for (const [i, line] of lines.entries()) {
-    const date = line.match(/\b(?:expira|expires|validade|válid[ao] até)\s{0,8}:?\s{0,8}(\d{4}-\d\d-\d\d)\b/i)?.[1];
-    if (date && date < today && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date)) {
-      add(i + 1, "expired_rule", "validade");
-    }
     if (!line.trim() || /^#/.test(line)) { start = i + 1; continue; }
     if (!lines[i + 1]?.trim() || /^#/.test(lines[i + 1])) {
-      const paragraph = lines.slice(start, i + 1).join(" ").trim().replace(/\s+/g, " ");
+      const paragraph = source.slice(start, i + 1).join(" ").trim().replace(/\s+/g, " ");
       if (paragraph.length >= 40 && seen.has(paragraph)) add(start + 1, "duplicate_paragraph", "parágrafo");
       seen.add(paragraph);
       start = i + 1;
@@ -225,7 +249,12 @@ function inspect(text, profile, table, add, bot, today) {
     const index = plain.findIndex(line => line.split(/[.;]\s+/).some(part => trigger.test(part) && (!context || context.test(part))));
     if (index >= 0) add(index + 1, code, detail);
   }
-  if (profile) checkProfile(plain, profile, add, bot);
+  // Uma frase isolada não basta para declarar uma contradição com o perfil.
+  if (profile) checkProfile(plain.map((line, i) => {
+    const previous = source[i - 1]?.trim() ?? "";
+    if (conditional.test(previous) && !/[.!?;]$/.test(previous)) return "";
+    return lines[i] === source[i] ? line : "";
+  }), profile, add, bot);
 }
 
 export function auditSouls({ souls, profile, mirror, usage }) {
@@ -236,8 +265,14 @@ export function auditSouls({ souls, profile, mirror, usage }) {
   let files_scanned = 0, total = 0, decision = 0;
   const now = new Date();
   const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, "0")).join("-");
-  let config;
-  try { config = loadProfile(profile); } catch { /* A auditoria técnica independe do perfil. */ }
+  let config, vault;
+  try {
+    const data = JSON.parse(readText(profile));
+    if (typeof data?.vault_dir === "string" && data.vault_dir) {
+      vault = path.resolve(data.vault_dir.replace(/^~(?=[\\/])/, os.homedir())).toLowerCase();
+    }
+    config = loadProfile(data);
+  } catch { /* A auditoria técnica independe do perfil. */ }
   if (!config) issues.push("invalid_profile");
 
   function list(dir, issue) {
@@ -262,7 +297,7 @@ export function auditSouls({ souls, profile, mirror, usage }) {
       total++;
       if (kind === "decision") decision++;
       by_code[code] = (by_code[code] ?? 0) + 1;
-      if (++count <= 50) findings.push({ bot, line, code, class: kind, detail });
+      if (kind === "decision" || ++count <= 50) findings.push({ bot, line, code, class: kind, detail });
     };
     function read(dir, folder, side) {
       if (!folder) { add(1, side + "_missing", "SOUL.md"); return null; }
@@ -278,7 +313,7 @@ export function auditSouls({ souls, profile, mirror, usage }) {
     const text = read(souls, active.get(key), "soul");
     if (text !== null) {
       files_scanned++;
-      inspect(text, config, table, add, bot, today);
+      inspect(text, config, table, add, bot, today, vault);
     }
     if (mirror && !issues.includes("mirror_unavailable") && text !== null) {
       const other = read(mirror, copies.get(key), "mirror");

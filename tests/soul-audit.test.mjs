@@ -267,13 +267,13 @@ test("proibições e histórico cobrem títulos, listas, cercas e frases quebrad
     "- Despache revisores com `--reserve worker`.", "- project_id: ausente", "- Total de projetos: 2",
     "- `autonomy_policy.memory = needs_you`", "- Expira: 2000-01-01",
     "- `" + path.join(root, "ausente.txt") + "`", "~~~sh", "aihaus-studio cleanup", "~~~",
-    "", "Um parágrafo bem longo que aparece duas vezes nesta lista de proibições.",
-    "", "Um parágrafo bem longo que aparece duas vezes nesta lista de proibições.",
+    "", "- Um parágrafo bem longo que aparece duas vezes nesta lista de proibições.",
+    "", "- Um parágrafo bem longo que aparece duas vezes nesta lista de proibições.",
   ];
   for (const [i, header] of ["## Never", "## Nunca faça", "Nunca:", "**Nunca:**", "Proibições:", "Nunca faça"].entries()) {
     bot("lista-" + i, [header, "", ...items].join("\n"));
   }
-  for (const [i, word] of ["Nunca", "Não", "Jamais", "Sem", "Evite", "Proibido", "Proibição", "Exemplo", "Se", "Caso", "Never", "Vedado", "Vetado"].entries()) {
+  for (const [i, word] of ["Nunca", "Não", "Nao", "Jamais", "Evite", "Proibido", "Proibição", "Never", "Vedado", "Vetado", "Ninguém usa"].entries()) {
     bot("negacao-" + i, word + "\nAbra Needs you direto ao titular.\n" + word + " use `aihaus-studio cleanup`.");
   }
   bot("historico", "`aihaus-studio limpar` foi substituído por `aihaus-studio p02`.\nNunca use\n`aihaus-studio cleanup`.");
@@ -281,6 +281,80 @@ test("proibições e histórico cobrem títulos, listas, cercas e frases quebrad
   assert.deepEqual(codes(await run(0)), []);
   bot("positivo", "## Nunca\n- `aihaus-studio cleanup`\n## Agora\n~~~sh\naihaus-studio cleanup\n~~~");
   assert.deepEqual(codes(await run(3)), ["unknown_command"]);
+});
+
+test("cada frase conserva comandos, opções, caminhos e validades das ordens afirmativas", async t => {
+  const { bot, run, root } = fixture(t);
+  const file = path.join(root, "ausente.md");
+  const defect = "rode `aihaus-studio retirado` e `aihaus-studio doctor --retirada` com `" + file + "` (expira: 2000-01-01)";
+  const lines = [
+    "Não altere o perfil. Se houver falha, " + defect + ".",
+    "Sem reserva, " + defect + ". Nunca ignore o recibo.",
+    "Caso o portão falhe, " + defect + "; não encerre a rodada.",
+    "Exemplo: " + defect + ".",
+    "Antes do despacho (use a cópia, nunca o original), siga esta ordem:",
+    "- Antes dos testes, " + defect + ". Depois, não repita a revisão.",
+  ];
+  bot("agente", lines.join("\n"));
+  const result = await run(3);
+  assert.deepEqual(result.summary.by_code, { unknown_command: 5, unknown_option: 5, missing_path: 5, expired_rule: 5 });
+  for (const line of [1, 2, 3, 4, 6]) assert.equal(result.findings.filter(f => f.line === line).length, 4);
+  bot("agente", [
+    ...["Nunca", "Não", "Nao", "Jamais", "Evite", "Proibido", "Vedado", "Vetado", "Never", "Ninguém usa", "Em vez de"].map(s => s + " " + defect + "."),
+    ...["foi substituído", "foi removido", "deixou de existir", "depreciado"].map(s => defect + " " + s + "."),
+    "Troque " + defect + " por `aihaus-studio doctor`.",
+  ].join("\n"));
+  assert.deepEqual(codes(await run(0)), []);
+});
+
+test("o título principal e a lista de proibições têm alcance limitado", async t => {
+  const { bot, run } = fixture(t);
+  const cmd = "`aihaus-studio retirado`";
+  bot("agente", [
+    "# Nunca publique sem revisão", "## Operação", cmd, "Nunca:", "- " + cmd, "", "1. " + cmd,
+    "", "Use " + cmd, "Não use:", "Rode " + cmd, "## Se necessário", cmd, "Sem reserva:", "- " + cmd,
+    "Exemplo:", "- " + cmd, "Caso falhe:", "- " + cmd, "Nunca use", cmd, "## Nunca", cmd, "### Detalhes", cmd,
+  ].join("\n"));
+  assert.deepEqual((await run(3)).findings.map(f => f.line), [3, 9, 11, 13, 15, 17, 19]);
+});
+
+test("a decisão exige ordem direta e política explícita no bloco aplicável", async t => {
+  const { bot, run, profile } = fixture(t, { needs_you_spoc: "pm_global" });
+  const policy = "autonomy_policy.memory = needs_you";
+  bot("agente", "Abrir Needs you direto ao titular.\nSem o PM Global,\nAbra Needs you direto ao titular.\n" + policy);
+  assert.deepEqual(codes(await run(0)), []);
+  writeFileSync(profile, JSON.stringify({ autonomy_policy: { memory: "autonomous" },
+    organizations: [{ projects: [{ id: "alfa", autonomy_policy: { hygiene: "needs_you" } }] }] }));
+  bot("local", "project_id: alfa\n" + policy);
+  assert.deepEqual((await run(4)).findings.map(f => [f.bot, f.code]), [["agente", "policy_mismatch"]]);
+});
+
+test("perfil inválido preserva o cofre personalizado e evita sondas a caminhos de cofre", async t => {
+  const { bot, run, root, profile } = fixture(t);
+  const dirs = ["reserva", "cofre-local", "meu-vault"].map(dir => path.join(root, dir));
+  const stat = fs.lstatSync;
+  let probes = 0;
+  const mock = t.mock.method(fs, "lstatSync", (file, ...args) => {
+    if (dirs.some(dir => file.startsWith(dir))) probes++;
+    return stat(file, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  writeFileSync(profile, JSON.stringify({ vault_dir: dirs[0], needs_you_spoc: "invalido" }));
+  const code = dir => "`" + path.join(dir, "arquivo.md") + "`";
+  bot("leitor", [...dirs, root].map(code).join("\n"));
+  assert.deepEqual(codes(await run(2)), ["missing_path"]);
+  writeFileSync(profile, "{");
+  bot("leitor", dirs.slice(1).map(code).join("\n"));
+  assert.deepEqual(codes(await run(2)), []);
+  assert.equal(probes, 0);
+});
+
+test("o gatilho do portão aceita espaços longos sem consumir a ordem seguinte", async t => {
+  const { bot, run } = fixture(t);
+  const prefix = "Para o portão rode" + " ".repeat(8000);
+  bot("executor", prefix + "outro comando.\n" + prefix + "`diff-check`.");
+  assert.deepEqual((await run(3)).findings.map(f => [f.line, f.code]), [[2, "missing_checks_green"]]);
 });
 
 test("ressalvas e rótulos informais não são decisões do perfil", async t => {
@@ -305,6 +379,7 @@ test("o comando termina no separador ou no comentário e a ordem cabe ao própri
     "`aihaus-studio watchdog; outro --antiga`", "`aihaus-studio p02 --repo .; outro --opcao`",
     "`aihaus-studio doctor --dir . # --opcao`", "`# aihaus-studio cleanup`",
     "Só o CI pode executar os testes.", "O PO deve rodar testes.", "Quem roda `npm test` é o CI.",
+    "Execute os testes no CI.", "Execute os testes somente pelo CI.", "`aihaus-studio watchdog --help`",
     "Responsabilidades do CI", "Executar os testes.",
     "Rode `diff-check` antes dos testes.", "O revisor cuida do portão.", "O portão usa `diff-check`.",
   ].join("\n"));
@@ -329,7 +404,8 @@ test("não sonda saídas, exemplos, comandos de chat e unidades incertas", async
   syncBuiltinESMExports();
   t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
   bot("caminhos", [
-    ...[":12", "#titulo", ",", ";"].map(s => "`" + profile + s + "`"),
+    ...[":12", ":12:3", ":12-20", "#titulo", ",", ";"].map(s => "`" + profile + s + "`"),
+    ...["Salve", "Grave", "Crie"].map(s => s + " o arquivo `" + absent + "`."),
     "`" + absent + " com espaço.md`", "`" + absent + "-AAAA-MM-DD.md`",
     ...["--receipt-out", "--out", "--output", "--log-file"].map(o => "`node exemplo " + o + " " + absent + "`"),
     "`node exemplo --out=" + absent + "`", "`/comando`",
@@ -368,8 +444,9 @@ test("limita só a lista por bot e preserva totais e decisões além do corte", 
   assert.equal(report.summary.by_code.unknown_command, 100);
   assert.equal(report.summary.decision, 1);
   assert.equal(report.summary.truncated, true);
-  assert.equal(report.summary.omitted_findings, 51);
-  assert.equal(report.findings.length, 51);
+  assert.equal(report.summary.omitted_findings, 50);
+  assert.equal(report.findings.length, 52);
+  assert.equal(report.findings[50].code, "mirror_diff");
   assert.equal(report.findings.at(-1).code, "binary_file");
   assert.deepEqual((await run(4, "--mirror", mirror, "--summary")).summary, report.summary);
 });
