@@ -182,7 +182,7 @@ Use um único perfil privado por máquina, fora do Git. Revise [a capacidade do 
 
 Antes de configurar as rotinas do piloto, apresente as quatro partes ao titular e pergunte **“Quais delas você quer ativar?”**
 
-- **Vigia sem IA** verifica alertas por projeto a cada 10–30 minutos e coleta sinais do host a cada 15 minutos, com até 180 segundos para o precheck.
+- **Vigia sem IA** verifica cada projeto a cada 10–30 minutos e coleta sinais do host a cada 15 minutos. A verificação inicial leva até 180 segundos. Um alerta aciona um agente com IA.
 - **Varredura horária do Otimizador** confere o relatório em leitura e aponta desvios. Às 21h encerra antes da leitura.
 - **Melhoria diária do Otimizador** analisa falhas e lições às 21h locais, faz a poda de memórias com `memory-prune` e audita os `SOUL.md` com `soul-audit`.
 - **Guias sob demanda** orientam revisões pontuais sem agendamento. No perfil Complexo, sugira o [guia da suíte de testes](../docs/ROUTINES-AND-GOVERNANCE.md#higiene-e-otimização-da-suíte-de-testes).
