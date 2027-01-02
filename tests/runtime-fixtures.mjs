@@ -11,7 +11,7 @@ export const STUDIO_ROOT = path.resolve(import.meta.dirname, "..");
 if (process.platform === "win32") {
   process.env.NoDefaultCurrentDirectoryInExePath = "1";
   const safeDir = (dir) => /^[a-z]:[\\/]/i.test(dir) && path.relative(process.cwd(), dir) !== "";
-  process.env.PATH = process.env.PATH.split(path.delimiter).filter(safeDir).join(path.delimiter);
+  process.env.PATH = process.env.PATH.split(path.delimiter).map((dir) => dir.replace(/^"(.*)"$/, "$1")).filter(safeDir).join(path.delimiter);
   // No Git for Windows, evite o processo intermediário de cmd/git.exe.
   if (!process.env.GIT_EXEC_PATH) {
     const result = spawnSync("git", ["--exec-path"], { encoding: "utf8" });
@@ -48,7 +48,10 @@ function repoTemplate(p02, initArgs = []) {
   const key = JSON.stringify([p02, ...initArgs]);
   if (templates.has(key)) return templates.get(key);
   const dir = mkdtempSync(path.join(templateRoot, "repo-"));
-  const git = gitIn(dir, { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  delete env.GIT_TEMPLATE_DIR;
+  delete env.GIT_CONFIG_COUNT;
+  const git = gitIn(dir, env);
   const model = { dir };
   git("init", "-b", "main", ...initArgs);
   git("config", "user.email", "test@example.com");

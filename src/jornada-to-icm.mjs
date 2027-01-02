@@ -36,6 +36,10 @@ const WORKFLOW_LABELS = {
 
 const ILLUSTRATIVE_NODE_IDS = new Set(["a_ex_atlas", "a_ex_studio", "a_ex_commerce", "a_ex_personal"]);
 
+function processStep(node) {
+  return (node.icm_binding?.process_step ?? node.sublabel ?? node.label).trim();
+}
+
 function sanitizeCell(text) {
   return String(text ?? "").replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim();
 }
@@ -524,8 +528,10 @@ export function translateJornadaToIcm(input) {
     }
 
     const measurement = key === "optimizer" || key === "self-improvement";
-    const candidates = isMulti ? essentialSteps[key] : undefined;
-    const essential = key === "tribunal" && !groupNodes.some((n) => candidates?.includes(n.id)) ? undefined : candidates;
+    let essential = isMulti ? essentialSteps[key] : undefined;
+    const third = nodeById.get("r_c_r3");
+    if (key === "tribunal" && (third?.icm_binding?.workflow !== "self-improvement" ||
+      !essential?.every((id) => groupNodes.some((n) => n.id === id)))) essential = undefined;
     const stepsFile = essential ? `core/governance/etapas-${key}.md` : "core/governance/etapas-de-autonomia.md";
     const stepsHref = relativePolicyHref(targetFile, stepsFile, headingKey(title));
     const compact = !!essential || measurement || key === "pm_global" || key === "po";
@@ -545,14 +551,13 @@ export function translateJornadaToIcm(input) {
       }
 
       const tag = isMulti ? ` *(${n._diagramId})*` : "";
-      const stepText = (n.icm_binding?.process_step ?? n.sublabel ?? n.label).trim();
+      const stepText = processStep(n);
       if (essential?.includes(n.id)) {
         const label = key === "tribunal" ? `**${n.label}** ` : "";
         processLines.push("- " + label + stepText);
         // A terceira rodada também orienta o Tribunal, mas pertence à auto-melhoria.
         if (key === "tribunal" && n.id === "r_c_r2") {
-          const third = nodeById.get("r_c_r3");
-          if (third?.icm_binding?.workflow === "self-improvement") processLines.push(`- **${third.label}** ${third.icm_binding.process_step}`);
+          processLines.push(`- **${third.label}** ${processStep(third)}`);
         }
       }
       const outs = outgoing.get(n.id) ?? [];

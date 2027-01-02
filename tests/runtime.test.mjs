@@ -26,7 +26,7 @@ function createTestRepo(cwd, env) {
   assert.equal(result.status, 0, result.stderr);
 }
 
-test("o modelo Git ignora os modelos globais e do sistema", (t) => {
+test("o modelo Git ignora modelos globais, do sistema e do ambiente", (t) => {
   const dir = tempDir("modelo-");
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
   const template = path.join(dir, "modelo");
@@ -34,8 +34,16 @@ test("o modelo Git ignora os modelos globais e do sistema", (t) => {
   writeFileSync(path.join(template, "marca"), "prova");
   const config = path.join(dir, "config");
   writeFileSync(config, `[init]\n templateDir = "${template.replaceAll("\\", "/")}"\n`);
-  createTestRepo(dir, { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_SYSTEM: config, GIT_CONFIG_NOSYSTEM: "0" });
-  assert.equal(existsSync(path.join(dir, "repo", ".git", "marca")), false);
+  for (const overrides of [
+    { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_SYSTEM: config, GIT_CONFIG_NOSYSTEM: "0" },
+    { GIT_TEMPLATE_DIR: template },
+    { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "init.templateDir", GIT_CONFIG_VALUE_0: template },
+  ]) {
+    const cwd = path.join(dir, Object.keys(overrides)[0]);
+    mkdirSync(cwd);
+    createTestRepo(cwd, { ...process.env, ...overrides });
+    assert.equal(existsSync(path.join(cwd, "repo", ".git", "marca")), false, Object.keys(overrides)[0]);
+  }
 });
 
 test("Windows ignora Git da pasta atual e de caminho sem unidade", { skip: process.platform !== "win32" }, (t) => {
@@ -48,7 +56,8 @@ test("Windows ignora Git da pasta atual e de caminho sem unidade", { skip: proce
   delete env.NoDefaultCurrentDirectoryInExePath;
   delete env.GIT_EXEC_PATH;
   const key = Object.keys(env).find((name) => name.toUpperCase() === "PATH");
-  env[key] = [cwd, dir.slice(2), env[key]].join(path.delimiter);
+  const quoted = env[key].split(path.delimiter).map((entry) => `"${entry}"`);
+  env[key] = [cwd, dir.slice(2), `"${cwd}"`, `"${dir.slice(2)}"`, ...quoted].join(path.delimiter);
   createTestRepo(cwd, env);
 });
 
@@ -1294,8 +1303,10 @@ test("gates: verifyGate, planBundle, verifyBundle, testQueue e p02 em Git real",
     const badBundle = verifyBundle({ repo, baseRef: baseSha, candidateRef: "HEAD", manifest: { cards: [{ id: "c1", commits: [shaA] }] } });
     assert.equal(badBundle.ok, false);
     assert.ok(badBundle.violations.some((v) => v.code === "unapproved_commit"));
-    assert.ok(badBundle.violations.some((v) => v.code === "unauthorized_tree_entry" && v.path === "a.txt" &&
-      v.pair === "100644:" + git("rev-parse", "HEAD:a.txt")));
+    for (const file of ["a.txt", "sneaky.txt"]) {
+      assert.ok(badBundle.violations.some((v) => v.code === "unauthorized_tree_entry" && v.path === file &&
+        v.pair === "100644:" + git("rev-parse", "HEAD:" + file)), file);
+    }
 
     // planBundle isolates migration
     const plan = planBundle({

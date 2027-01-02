@@ -228,7 +228,6 @@ function outputPathIssues(graph) {
     "core/CONTEXT.md", "core/roles/CONTEXT.md", "core/workflows/CONTEXT.md", "core/governance/CONTEXT.md",
     "core/models/CONTEXT.md", "core/models/hierarchy.json", "core/roles/templates/AGENTS.md",
     "core/roles/templates/CLAUDE.md", "core/roles/templates/SOUL.md", PIPELINE_POLICY, INFRA_POLICY,
-    ...Object.keys(instructionFiles(true)), "core/governance/etapas-tribunal.md",
     "adapters/orca/blueprint.json", "adapters/orca/README.md", "adapters/orca/SKILL.md",
   ].map((file) => ({ file }));
   const bindings = new Set();
@@ -254,6 +253,8 @@ function outputPathIssues(graph) {
       }
     }
   }
+  const hasSuite = outputs.some(({ file }) => file === "core/workflows/test-suite-hygiene.md");
+  for (const file of Object.keys(instructionFiles(hasSuite))) outputs.push({ file });
   const names = outputs.map(({ file }) => typeof file === "string" ? file : "");
   const conflicts = conflictingOutputs(names);
   for (const [i, { node, file }] of outputs.entries()) {
@@ -267,7 +268,7 @@ function outputPathIssues(graph) {
 
 export function assertGraphPaths(graph) {
   const [issue] = outputPathIssues(graph);
-  if (issue) throw new Error(issue.code + ": " + issue.message);
+  if (issue) throw new Error(issue.code + ": " + issue.message + " " + JSON.stringify(issue.file));
 }
 
 function contractFileOf(node) {

@@ -823,13 +823,27 @@ test("Vigia separa ambientes, etapas e execuções simultâneas e confirma por i
   assert.equal(run(1200).alert_count, 4);
 });
 
+test("Vigia só alerta após 60 minutos de pausa sem decisão", () => {
+  const target = { id: "p", status: "paused", blocked_since: iso(60) };
+  const snapshot = { flow_watch: { targets: [target] } };
+  assert.deepEqual(rules(runWatchdog({ snapshot, now: iso(0) })), []);
+  const now = new Date(ms + 1).toISOString();
+  const result = runWatchdog({ snapshot, now });
+  assert.deepEqual(rules(result), ["queue_deadlock"]);
+  assert.equal(result.alerts[0].reason, "paused_without_decision");
+  target.decision_id = "d";
+  assert.deepEqual(rules(runWatchdog({ snapshot, now })), []);
+});
+
 test("Vigia descarta só o recibo malformado e preserva o prazo original entre execuções", (t) => {
   const { run, stateFile } = pipelineRounds(t, ms);
   const first = run(0, deployment);
   const state = readJson(stateFile);
   const [entry] = Object.values(state.capacity_alert_history);
   const receipt = { by: "pm_global", at: first.checked_at, fingerprint: entry.fingerprint, emitted_at: first.checked_at };
-  for (const invalid of [{ by: "sre" }, { fingerprint: "a".repeat(64) }, { emitted_at: first.checked_at.slice(0, -1) },
+  const local = new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, -1);
+  assert.equal(Date.parse(local), ms);
+  for (const invalid of [{ by: "sre" }, { fingerprint: "a".repeat(64) }, { emitted_at: local },
     { at: first.checked_at.replace("T", " ") }, { at: iso(1 + 1 / 60) }, { at: iso(-6 - 1 / 60) }]) {
     entry.acknowledgement = { ...receipt, ...invalid };
     writeJsonAtomic(stateFile, state);
