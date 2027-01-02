@@ -324,6 +324,7 @@ function collectOrca({ input, read, command, sources, now, projects, limits, pen
         if (item.snoozedUntil > now) continue;
         const since = Math.max(item.lastActivityAt, time(item.wait?.at) ? item.wait.at : 0);
         const row = { id: item.uid, bot: identity, since };
+        if (item.snoozedUntil != null) row.wakes_at = item.snoozedUntil;
         waiting.push(row);
         for (const link of Array.isArray(item.links) ? item.links : []) {
           if (link?.kind === "automation" && link.active === true && id(link.ref) && id(bot.id)) {

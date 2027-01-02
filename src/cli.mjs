@@ -686,7 +686,17 @@ export async function main(argv) {
         print(res);
         return res.ok ? 0 : 3;
       }
-      const snapshot = flags.input ? readGraph(flags.input) : null;
+      let snapshot = null;
+      if (flags.input) {
+        try { snapshot = readGraph(flags.input); }
+        catch (err) {
+          if (err instanceof SyntaxError) throw new Error("JSON inválido na entrada --input.");
+          throw err;
+        }
+        if ((snapshot !== null || !watchdogFile) && (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot))) {
+          throw new Error("A entrada --input deve ser um objeto JSON.");
+        }
+      }
       const res = runWatchdog({
         stateFile: watchdogFile || null,
         snapshot: profileConflict ? {} : snapshot, observed, profile, profileError, stateConflict,
