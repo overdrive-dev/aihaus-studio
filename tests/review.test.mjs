@@ -1,38 +1,36 @@
 import assert from "node:assert/strict";
-import childProcess, { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import childProcess, { spawnSync } from "node:child_process";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { inspectGitDiff, runDiffCheck } from "../src/runtime/diff-check.mjs";
 import { verifyGate } from "../src/runtime/gates.mjs";
+import { STUDIO_ROOT, initGitRepo, runCli, tempDir } from "./runtime-fixtures.mjs";
 
 const binary = Buffer.from([0, 1, 2]);
 const attrSource = spawnSync("git", ["--attr-source=HEAD", "--version"]).status === 0;
 
-function repository(t, files = {}) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "review-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+function repository(t, files) {
+  const dir = tempDir("review-");
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
   const repo = path.join(dir, "repo");
-  mkdirSync(repo);
-  const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: "pipe" }).trim();
-  git("init", "-b", "main");
+  const git = initGitRepo(repo);
   git("config", "core.autocrlf", "false");
   const write = (name, data) => writeFileSync(path.join(repo, name), data);
   function commit(entries) {
     for (const [name, data] of Object.entries(entries)) write(name, data);
     git("add", ".");
-    git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "teste");
+    git("commit", "-m", "teste");
   }
-  commit(files);
+  if (files) commit(files);
   return { dir, repo, git, commit, write };
 }
 
-function cli(args, env = process.env, status = 0) {
-  const result = spawnSync(process.execPath, [path.resolve(import.meta.dirname, "../bin/aihaus-studio.mjs"), ...args],
+function cliWithEnv(env, ...args) {
+  const result = spawnSync(process.execPath, [path.join(STUDIO_ROOT, "bin/aihaus-studio.mjs"), ...args],
     { encoding: "utf8", env });
-  assert.equal(result.status, status, result.stderr || result.stdout);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
   return JSON.parse(result.stdout);
 }
 
@@ -159,11 +157,11 @@ test("CLI: Git herdado não muda a conferência do diff nem do portão", (t) => 
   const other = repository(t).repo;
   commit({ "a.md": "a\n" });
   const env = { ...process.env, GIT_DIR: path.join(other, ".git"), GIT_WORK_TREE: other, GIT_INDEX_FILE: path.join(other, ".git/index") };
-  const report = cli(["diff-check", "--repo", repo, "--base", "HEAD~1", "--checks-green"], env);
+  const report = cliWithEnv(env, "diff-check", "--repo", repo, "--base", "HEAD~1", "--checks-green");
   assert.equal(report.head_sha, git("rev-parse", "HEAD"));
   const input = path.join(dir, "gate.json");
   writeFileSync(input, JSON.stringify(gate(report)));
-  assert.equal(cli(["verify-gate", "--repo", repo, "--input", input], env).status, "pass");
+  assert.equal(cliWithEnv(env, "verify-gate", "--repo", repo, "--input", input).status, "pass");
 });
 
 test("CLI: --sensitive e --initial-level aceitam valor com igual", (t) => {
@@ -172,10 +170,10 @@ test("CLI: --sensitive e --initial-level aceitam valor com igual", (t) => {
   writeFileSync(input, JSON.stringify({ files: ["a.md"], checks_green: true }));
   const args = ["diff-check", "--input", input];
   for (const [flag, value] of [["sensitive", "a.md"], ["initial-level", "tribunal_3_3"]]) {
-    assert.equal(cli([...args, "--" + flag + "=" + value]).level, "tribunal_3_3");
-    assert.match(cli([...args, "--" + flag + "="], process.env, 2).error, new RegExp(flag));
+    assert.equal(runCli(0, ...args, "--" + flag + "=" + value).level, "tribunal_3_3");
+    assert.match(runCli(2, ...args, "--" + flag + "=").error, new RegExp(flag));
   }
-  assert.match(cli([...args, "--initial-level=x"], process.env, 2).error, /initial-level/);
+  assert.match(runCli(2, ...args, "--initial-level=x").error, /initial-level/);
 });
 
 function gate(diffReport = { level: "single_reviewer", checks_green: true, head_sha: "a".repeat(40), base_sha: "b".repeat(40) }) {
